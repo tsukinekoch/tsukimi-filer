@@ -1,0 +1,16 @@
+//! Tsukimi core: the single file-operation engine behind the GUI, the CLI and
+//! the MCP server. Every change goes through [`Engine`], so every change is
+//! journaled and can be undone no matter which front end made it.
+
+mod dirsize;
+mod engine;
+mod error;
+mod journal;
+mod scope;
+mod trash;
+
+pub use dirsize::{dir_size, DirSize};
+pub use engine::{Engine, EntryInfo, EntryKind};
+pub use error::{Error, Result};
+pub use journal::{Actor, JournalEntry, Op};
+pub use scope::Scope;

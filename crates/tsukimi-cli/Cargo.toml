@@ -1,0 +1,15 @@
+[package]
+name = "tsukimi-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "JSON command line interface to the Tsukimi engine, for scripts and AI agents"
+
+[[bin]]
+name = "tsukimi"
+path = "src/main.rs"
+
+[dependencies]
+tsukimi-core = { path = "../tsukimi-core" }
+serde_json.workspace = true
+clap.workspace = true
