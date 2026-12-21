@@ -562,6 +562,11 @@ $("rows").addEventListener("mousedown", (ev) => {
   if (!it || ev.button === 1) return;
   const t = tab();
   const i = +it.dataset.index;
+  // Double-click: read the click count the OS gives the second press.
+  // The "dblclick" event cannot be used: the first click redraws the rows,
+  // so the second press lands on a new element and the browser never
+  // pairs the two clicks.
+  if (ev.button === 0 && ev.detail === 2 && !ev.shiftKey && !ev.ctrlKey) { t.cursor = i; return openEntry(t, t.view[i]); }
   if (ev.button === 2 && t.selected.has(t.view[i].path)) { t.cursor = i; return; }
   // Keep a multi-selection when starting a drag on one of its items.
   if (ev.button === 0 && !ev.shiftKey && !ev.ctrlKey && t.selected.has(t.view[i].path) && t.selected.size > 1) { t.cursor = i; return; }
@@ -571,10 +576,6 @@ $("rows").addEventListener("click", (ev) => {
   const it = itemAt(ev.target);
   const t = tab();
   if (it && !ev.shiftKey && !ev.ctrlKey && t.selected.size > 1) setCursor(t, +it.dataset.index);
-});
-$("rows").addEventListener("dblclick", (ev) => {
-  const it = itemAt(ev.target);
-  if (it) openEntry(tab(), tab().view[+it.dataset.index]);
 });
 $("rows").addEventListener("auxclick", (ev) => {
   const it = itemAt(ev.target);
