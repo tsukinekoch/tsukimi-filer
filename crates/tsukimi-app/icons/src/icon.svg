@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <mask id="moon"><rect width="512" height="512" fill="#000"/>
+      <circle cx="240" cy="272" r="124" fill="#fff"/>
+      <circle cx="290" cy="236" r="108" fill="#000"/></mask>
+  </defs>
+  <!-- page with a folded top-right corner -->
+  <path d="M132 20 H322 L444 142 V448 Q444 492 400 492 H132 Q88 492 88 448 V64 Q88 20 132 20 Z" fill="#181a30" stroke="#4a5080" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M322 20 V106 Q322 142 358 142 H444 Z" fill="#3a3f66"/>
+  <rect width="512" height="512" fill="#f5d678" mask="url(#moon)"/>
+  <rect x="146" y="392" width="228" height="38" rx="13" fill="#f5d678"/>
+</svg>
