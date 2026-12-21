@@ -174,6 +174,24 @@ async fn undo_last(state: State<'_, AppState>) -> CmdResult<JournalEntry> {
     blocking(&state, |e| e.undo_last(Actor::Human)).await
 }
 
+/// Let the person choose an image for the background. `None` when they
+/// close the dialog without choosing.
+#[tauri::command]
+async fn pick_image(app: tauri::AppHandle) -> CmdResult<Option<PathBuf>> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("背景画像")
+            .add_filter("画像", &["png", "jpg", "jpeg", "gif", "webp", "bmp"])
+            .blocking_pick_file()
+            .map(|p| p.into_path().map_err(|e| e.to_string()))
+            .transpose()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn open_path(app: tauri::AppHandle, path: PathBuf) -> CmdResult<()> {
     use tauri_plugin_opener::OpenerExt;
@@ -213,6 +231,7 @@ fn drives() -> Vec<Place> {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = default_data_dir();
             let engine = Engine::open(&dir, Scope::unrestricted())?;
@@ -236,7 +255,8 @@ fn main() {
             save_settings,
             mkdir,
             undo_last,
-            open_path
+            open_path,
+            pick_image
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Tsukimi");
