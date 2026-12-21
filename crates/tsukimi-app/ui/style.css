@@ -2,7 +2,7 @@
   --chrome: #d9dce6; --ext: #b07a12; --folder: #e8b84a;
   --bg: #f7f7fa; --panel: #ffffff; --panel2: #eef0f5; --text: #1d1f27; --muted: #6b7080;
   --accent: #c8962e; --sel: #f3e3bd; --sel-text: #1d1f27; --border: #dcdfe8; --hover: #f0f1f6;
-  --danger: #c0392b; --row: 26px;
+  --danger: #c0392b; --row: 26px; --zt: 1;
   color-scheme: light;
 }
 :root[data-theme="dark"] {
@@ -93,13 +93,13 @@ body.resizing, body.resizing * { cursor: col-resize !important; }
 #list { position: relative; overflow-y: auto; outline: none; }
 #spacer { width: 1px; }
 #rows { position: absolute; inset: 0 0 auto 0; }
-.row { position: absolute; left: 0; right: 0; height: var(--row); padding: 0; cursor: default; }
+.row { position: absolute; left: 0; right: 0; height: var(--row); padding: 0; cursor: default; font-size: calc(13px * var(--zt)); }
 .row > div { padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row:hover { background: var(--hover); }
 .row.selected { background: var(--sel); color: var(--sel-text); }
 .row.cursor { box-shadow: inset 2px 0 0 var(--accent); }
 .row > .namecell { display: flex; align-items: center; gap: 6px; padding-left: 8px; }
-.row .namecell .icon { flex: none; width: 18px; height: 18px; }
+.row .namecell .icon { flex: none; width: calc(18px * var(--zt)); height: calc(18px * var(--zt)); }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 !important; }
 .ext { color: var(--ext); opacity: .9; }
 .row.selected .ext, .tile.selected .ext { color: inherit; opacity: .75; }
@@ -147,8 +147,8 @@ dialog menu button { padding: 0 14px; border-color: var(--border); }
    whatever the theme. */
 .thumb.image { background: repeating-conic-gradient(#c9ccd6 0 25%, #f4f5f8 0 50%) 50% / 16px 16px; }
 .thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
-.tile .label { width: 100%; text-align: center; font-size: 12px; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-all; }
-.tile .meta { font-size: 11px; color: var(--muted); }
+.tile .label { width: 100%; text-align: center; font-size: calc(12px * var(--zt)); line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-all; flex: none; height: 2.6em; }
+.tile .meta { font-size: calc(11px * var(--zt)); color: var(--muted); }
 .row .location { color: var(--muted); }
 
 /* ---- context menu ---- */

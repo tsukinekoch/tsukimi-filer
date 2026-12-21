@@ -17,9 +17,9 @@ import { iconFor, extOf, IMAGE_EXTS } from "./icons.js";
 import { initSidebar, renderSidebar, pinMenu, MIME_PATHS } from "./sidebar.js";
 import { applyLook, openAppearance, setBackgroundImage } from "./appearance.js";
 import { openBatchRename } from "./rename-dialog.js";
+import { clampZoom, wheelFactor, metrics, textScale, anchoredScrollTop } from "./zoom.js";
 
-const ROW = 26;
-const TILE = { tiles: { w: 112, h: 120 }, large: { w: 200, h: 214 } };
+const GRID_PAD = 4;
 const SIZE_WORKERS = 2;
 
 const state = { tabs: [], active: null, nextId: 1 };
@@ -29,6 +29,8 @@ let sizeRunning = 0;
 
 const tab = () => state.tabs.find((t) => t.id === state.active);
 const mode = () => settings.view.mode;
+const zoomOf = (m = mode()) => clampZoom(m, settings.view.zoom?.[m] ?? 1);
+const rowH = () => metrics("details", zoomOf("details")).row;
 
 // ---------- tabs ----------
 function newTab(path, activate = true) {
@@ -175,13 +177,18 @@ function columns(t) {
 
 function applyColumns(t) {
   const cols = columns(t);
-  $("view").style.setProperty("--cols", cols.map(([, , w]) => w + "px").join(" ") + " 1fr");
+  // Widths are stored at 100%. The short columns grow with the details
+  // zoom so sizes and dates are not cut off; the name column keeps its
+  // width (long names already end in "…") so the row still fits.
+  const z = zoomOf("details");
+  const px = ([key, , w]) => Math.round(key === "name" ? w : w * z);
+  $("view").style.setProperty("--cols", cols.map((c) => px(c) + "px").join(" ") + " 1fr");
 }
 
 function gridMetrics() {
   const list = $("list");
-  const { w, h } = TILE[mode()];
-  const perRow = Math.max(1, Math.floor((list.clientWidth - 8) / w));
+  const { w, h } = metrics(mode(), zoomOf());
+  const perRow = Math.max(1, Math.floor((list.clientWidth - 2 * GRID_PAD) / w));
   return { w, h, perRow };
 }
 
@@ -220,6 +227,7 @@ function renderList() {
   const grid = mode() !== "details";
   $("view").classList.toggle("grid-mode", grid);
   $("rows").className = grid ? "grid " + mode() : "";
+  applyZoomStyle();
   $("header").hidden = grid;
   if (!grid) {
     applyColumns(t);
@@ -232,9 +240,9 @@ function renderList() {
   const n = t.view.length;
   if (grid) {
     const { h, perRow } = gridMetrics();
-    $("spacer").style.height = Math.ceil(n / perRow) * h + 8 + "px";
+    $("spacer").style.height = Math.ceil(n / perRow) * h + 2 * GRID_PAD + "px";
   } else {
-    $("spacer").style.height = n * ROW + "px";
+    $("spacer").style.height = n * rowH() + "px";
   }
   const msg = $("message");
   const s = t.search;
@@ -279,6 +287,7 @@ function renderRows() {
   const list = $("list");
   const frag = document.createDocumentFragment();
   if (mode() === "details") {
+    const ROW = rowH();
     const first = Math.max(0, Math.floor(list.scrollTop / ROW) - 8);
     const last = Math.min(t.view.length, Math.ceil((list.scrollTop + list.clientHeight) / ROW) + 8);
     for (let i = first; i < last; i++) {
@@ -316,8 +325,8 @@ function renderRows() {
         dataset: { index: i }, draggable: "true", title: e.path,
       }, thumb, nameCell(e, "label"),
       mode() === "large" ? el("div", { class: "meta" }, sizeText(e).text) : null);
-      tile.style.left = 4 + (i % perRow) * w + "px";
-      tile.style.top = 4 + Math.floor(i / perRow) * h + "px";
+      tile.style.left = GRID_PAD + (i % perRow) * w + "px";
+      tile.style.top = GRID_PAD + Math.floor(i / perRow) * h + "px";
       tile.style.width = w - 6 + "px";
       tile.style.height = h - 6 + "px";
       frag.append(tile);
@@ -417,11 +426,68 @@ function setMode(m) {
   ensureVisible(t, t.cursor);
 }
 
+// ---------- zoom (Ctrl + wheel, Ctrl+- / Ctrl+= / Ctrl+0) ----------
+function applyZoomStyle() {
+  const m = mode();
+  const view = $("view");
+  view.style.setProperty("--row", rowH() + "px");
+  view.style.setProperty("--zt", textScale(m, zoomOf(m)));
+}
+
+// Item height, items per row and top padding of the current layout, for
+// keeping the item under the pointer in place while zooming.
+function layoutShape() {
+  if (mode() === "details") return { itemH: rowH(), perRow: 1, pad: 0 };
+  const { h, perRow } = gridMetrics();
+  return { itemH: h, perRow, pad: GRID_PAD };
+}
+
+let zoomFactor = 1, zoomY = null, zoomScheduled = false;
+/** Multiply the current mode's zoom. `y` is the pointer's offset in the list, or null for the middle. */
+function zoomBy(factor, y = null) {
+  zoomFactor *= factor;
+  zoomY = y;
+  if (zoomScheduled) return;
+  zoomScheduled = true;
+  // Many wheel events can arrive in one frame (touchpad pinch): apply once.
+  requestAnimationFrame(() => {
+    zoomScheduled = false;
+    setZoom(zoomOf() * zoomFactor, zoomY);
+    zoomFactor = 1;
+  });
+}
+
+function setZoom(z, y = null) {
+  const m = mode();
+  const next = clampZoom(m, z);
+  const prev = zoomOf(m);
+  if (next === prev) return;
+  const list = $("list");
+  const at = y ?? list.clientHeight / 2;
+  const before = layoutShape();
+  settings.view.zoom = { ...settings.view.zoom, [m]: next };
+  renderList();
+  list.scrollTop = anchoredScrollTop(list.scrollTop, at, before, layoutShape());
+  renderRows();
+  saveSettings();
+  if (Math.round(next * 100) !== Math.round(prev * 100)) toast(`大きさ ${Math.round(next * 100)}%`);
+}
+
+$("view").addEventListener("wheel", (ev) => {
+  if (!ev.ctrlKey) return;
+  // Without this the browser would scroll (or zoom the whole page).
+  ev.preventDefault();
+  const list = $("list");
+  const r = list.getBoundingClientRect();
+  const y = Math.min(list.clientHeight, Math.max(0, ev.clientY - r.top));
+  zoomBy(wheelFactor(ev.deltaY, ev.deltaMode), y);
+}, { passive: false });
+
 // ---------- selection ----------
 function ensureVisible(t, i) {
   const list = $("list");
   let top, bottom;
-  if (mode() === "details") { top = i * ROW; bottom = top + ROW; }
+  if (mode() === "details") { const ROW = rowH(); top = i * ROW; bottom = top + ROW; }
   else { const { h, perRow } = gridMetrics(); top = Math.floor(i / perRow) * h; bottom = top + h + 8; }
   if (top < list.scrollTop) list.scrollTop = top;
   else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
@@ -478,6 +544,7 @@ function backgroundMenu(ev) {
     { label: (mode() === "details" ? "● " : "　") + "詳細", key: "Ctrl+Shift+1", action: () => setMode("details") },
     { label: (mode() === "tiles" ? "● " : "　") + "ボックス", key: "Ctrl+Shift+2", action: () => setMode("tiles") },
     { label: (mode() === "large" ? "● " : "　") + "大きいボックス", key: "Ctrl+Shift+3", action: () => setMode("large") },
+    { label: `　大きさを戻す（今 ${Math.round(zoomOf() * 100)}%）`, key: "Ctrl+0", action: () => setZoom(1) },
     "-",
     { label: "このフォルダをサイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, t.path) },
     { label: "見た目の設定…", action: openAppearance },
@@ -554,7 +621,7 @@ $("header").addEventListener("pointerdown", (ev) => {
   document.body.classList.add("resizing");
   grip.setPointerCapture(ev.pointerId);
   const move = (e) => {
-    settings.view.cols[col] = Math.max(50, Math.min(2000, Math.round(startW + e.clientX - startX)));
+    settings.view.cols[col] = Math.max(50, Math.min(2000, Math.round(startW + (e.clientX - startX) / (col === "name" ? 1 : zoomOf("details")))));
     applyColumns(tab());
   };
   const up = () => {
@@ -616,6 +683,9 @@ document.addEventListener("keydown", (ev) => {
   if (ctrl && key.toLowerCase() === "l") { handled(); return $("address").focus(); }
   if (ctrl && key.toLowerCase() === "f") { handled(); return $("search").focus(); }
   if (key === "F5") { handled(); return refreshAll(); }
+  if (ctrl && !typing && (key === "-" || ev.code === "NumpadSubtract")) { handled(); return zoomBy(1 / 1.1); }
+  if (ctrl && !typing && (key === "=" || key === "+" || ev.code === "NumpadAdd")) { handled(); return zoomBy(1.1); }
+  if (ctrl && !typing && (key === "0" || ev.code === "Numpad0")) { handled(); return setZoom(1); }
   if (typing) return;
 
   const grid = mode() !== "details";
@@ -632,7 +702,7 @@ document.addEventListener("keydown", (ev) => {
   if (key === "End") { handled(); return setCursor(t, t.view.length - 1, { extend: ev.shiftKey }); }
   if (key === "PageDown" || key === "PageUp") {
     handled();
-    const page = grid ? perRow * Math.max(1, Math.floor($("list").clientHeight / gridMetrics().h)) : Math.max(1, Math.floor($("list").clientHeight / ROW) - 1);
+    const page = grid ? perRow * Math.max(1, Math.floor($("list").clientHeight / gridMetrics().h)) : Math.max(1, Math.floor($("list").clientHeight / rowH()) - 1);
     return setCursor(t, t.cursor + (key === "PageDown" ? page : -page), { extend: ev.shiftKey });
   }
   if (key === "Enter") { handled(); return openEntry(t, cursorEntry(t)); }
