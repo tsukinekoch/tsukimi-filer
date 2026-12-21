@@ -1,4 +1,3 @@
-"use strict";
 // Tsukimi UI.
 //
 // Stability rules (the whole point of this app):
@@ -10,61 +9,31 @@
 //    awaits anything, so it cannot hang.
 // 4. Large folders are rendered virtually: only visible rows exist in the DOM.
 
-const invoke = window.__TAURI__.core.invoke;
-const $ = (id) => document.getElementById(id);
-const ROW = 26;
+import {
+  $, el, invoke, convertFileSrc, parentOf, join, baseName, fmtSize, fmtDate, toast, ask,
+  showMenu, settings, loadSettings, saveSettings,
+} from "./common.js";
+import { iconFor, extOf, IMAGE_EXTS } from "./icons.js";
+import { initSidebar, renderSidebar, pinMenu, MIME_PATHS } from "./sidebar.js";
+import { applyLook, openAppearance, setBackgroundImage } from "./appearance.js";
+import { openBatchRename } from "./rename-dialog.js";
 
-const state = {
-  tabs: [],
-  active: null,
-  nextId: 1,
-  places: [],
-  sort: { key: "name", desc: false },
-};
-const sizeCache = new Map(); // folder path -> DirSize
-const sizeQueue = [];
-let sizeRunning = 0;
+const ROW = 26;
+const TILE = { tiles: { w: 112, h: 120 }, large: { w: 200, h: 214 } };
 const SIZE_WORKERS = 2;
 
-// ---------- path helpers ----------
-const sepOf = (p) => (p.includes("\\") ? "\\" : "/");
-function parentOf(p) {
-  const sep = sepOf(p);
-  let s = p.length > 1 && p.endsWith(sep) && !/^[A-Za-z]:\\$/.test(p) ? p.slice(0, -1) : p;
-  if (/^[A-Za-z]:\\?$/.test(s) || s === "/") return null;
-  const i = s.lastIndexOf(sep);
-  if (i < 0) return null;
-  const parent = s.slice(0, i);
-  if (/^[A-Za-z]:$/.test(parent)) return parent + "\\";
-  return parent === "" ? "/" : parent;
-}
-function join(dir, name) {
-  const sep = sepOf(dir);
-  return dir.endsWith(sep) ? dir + name : dir + sep + name;
-}
-function baseName(p) {
-  const sep = sepOf(p);
-  const s = p.endsWith(sep) && p.length > 3 ? p.slice(0, -1) : p;
-  return s.slice(s.lastIndexOf(sep) + 1) || s;
-}
+const state = { tabs: [], active: null, nextId: 1 };
+const sizeCache = new Map(); // folder path -> DirSize | null
+const sizeQueue = [];
+let sizeRunning = 0;
 
-// ---------- formatting ----------
-function fmtSize(n) {
-  if (n == null) return "";
-  const u = ["B", "KB", "MB", "GB", "TB"];
-  let i = 0;
-  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-  return (i === 0 ? n : n.toFixed(n < 10 ? 1 : 0)) + " " + u[i];
-}
-const dateFmt = new Intl.DateTimeFormat("ja-JP", { dateStyle: "short", timeStyle: "short" });
-const fmtDate = (ms) => (ms == null ? "" : dateFmt.format(new Date(ms)));
+const tab = () => state.tabs.find((t) => t.id === state.active);
+const mode = () => settings.view.mode;
 
 // ---------- tabs ----------
-function tab() { return state.tabs.find((t) => t.id === state.active); }
-
 function newTab(path, activate = true) {
   const t = {
-    id: state.nextId++, path, back: [], fwd: [], entries: [], view: [],
+    id: state.nextId++, path, back: [], fwd: [], entries: [], view: [], filter: "", search: null,
     status: "loading", error: null, seq: 0, selected: new Set(), cursor: 0, anchor: 0, scrollTop: 0,
   };
   state.tabs.push(t);
@@ -101,6 +70,7 @@ function navigate(t, path, { push = true } = {}) {
   if (!path) return;
   if (push && t.path !== path) { t.back.push(t.path); t.fwd = []; }
   t.path = path;
+  t.filter = ""; t.search = null;
   t.selected.clear(); t.cursor = 0; t.anchor = 0; t.scrollTop = 0;
   load(t);
   if (t.id === state.active) { $("list").scrollTop = 0; renderAll(); }
@@ -121,29 +91,66 @@ async function load(t, { keepSelection = false } = {}) {
     if (seq !== t.seq || !state.tabs.includes(t)) return;
     t.entries = []; t.status = "error"; t.error = String(e);
   }
-  sortTab(t);
+  rebuildView(t);
   if (t.id === state.active) { renderAll(); queueSizes(t); }
   else renderTabs();
 }
 
-function sortTab(t) {
-  const { key, desc } = state.sort;
+function rebuildView(t) {
+  let items = t.search ? t.search.hits : t.entries;
+  if (!t.search && t.filter) {
+    const terms = t.filter.toLowerCase().split(/\s+/).filter(Boolean);
+    items = items.filter((e) => terms.every((x) => e.name.toLowerCase().includes(x)));
+  }
+  const { key, desc } = settings.sort;
   const size = (e) => (e.kind === "dir" ? sizeCache.get(e.path)?.bytes ?? -1 : e.size ?? -1);
+  const byName = (a, b) => a.name.localeCompare(b.name, "ja", { numeric: true, sensitivity: "base" });
   const cmp = {
-    name: (a, b) => a.name.localeCompare(b.name, "ja", { numeric: true, sensitivity: "base" }),
+    name: byName,
     size: (a, b) => size(a) - size(b),
     modified: (a, b) => (a.modified_unix_ms ?? 0) - (b.modified_unix_ms ?? 0),
-  }[key];
-  t.view = [...t.entries].sort((a, b) => {
+    location: (a, b) => a.path.localeCompare(b.path, "ja", { numeric: true }),
+  }[key] ?? byName;
+  t.view = [...items].sort((a, b) => {
     const da = a.kind === "dir" ? 0 : 1, db = b.kind === "dir" ? 0 : 1;
     if (da !== db) return da - db;
     return desc ? -cmp(a, b) : cmp(a, b);
   });
+  t.cursor = Math.min(t.cursor, Math.max(0, t.view.length - 1));
+}
+
+// ---------- search ----------
+async function deepSearch(t, query) {
+  if (!query.trim()) return;
+  const seq = ++t.seq;
+  t.search = { query, status: "loading", hits: [], truncated: false };
+  t.selected.clear(); t.cursor = 0;
+  rebuildView(t); renderAll();
+  try {
+    const r = await invoke("search", { root: t.path, query });
+    if (seq !== t.seq || !state.tabs.includes(t) || !t.search) return;
+    if (r.cancelled) return;
+    t.search = { query, status: "ok", hits: r.hits, truncated: r.truncated };
+  } catch (e) {
+    if (seq !== t.seq || !t.search) return;
+    t.search = { query, status: "error", hits: [], truncated: false, error: String(e) };
+  }
+  rebuildView(t);
+  if (t.id === state.active) renderAll(); else renderTabs();
+}
+
+function clearSearch(t) {
+  $("search").value = "";
+  const hadSearch = !!t.search;
+  t.filter = ""; t.search = null;
+  if (hadSearch) { invoke("cancel_search"); t.seq++; t.status = "ok"; }
+  rebuildView(t); renderAll();
 }
 
 // ---------- folder sizes (background, never blocking) ----------
 function queueSizes(t) {
   sizeQueue.length = 0; // only the folder on screen matters
+  if (t.search) return;
   for (const e of t.view) if (e.kind === "dir" && !sizeCache.has(e.path)) sizeQueue.push(e.path);
   pumpSizes();
 }
@@ -158,68 +165,89 @@ function pumpSizes() {
   }
 }
 
+// ---------- layout ----------
+function columns(t) {
+  const c = settings.view.cols;
+  const cols = [["name", "名前", c.name], ["size", "サイズ", c.size], ["modified", "更新日時", c.modified]];
+  if (t.search) cols.push(["location", "場所", c.location]);
+  return cols;
+}
+
+function applyColumns(t) {
+  const cols = columns(t);
+  $("view").style.setProperty("--cols", cols.map(([, , w]) => w + "px").join(" ") + " 1fr");
+}
+
+function gridMetrics() {
+  const list = $("list");
+  const { w, h } = TILE[mode()];
+  const perRow = Math.max(1, Math.floor((list.clientWidth - 8) / w));
+  return { w, h, perRow };
+}
+
 // ---------- rendering ----------
 function renderAll() {
   renderTabs(); renderToolbar(); renderSidebar(); renderList(); renderStatus();
 }
 
 function renderTabs() {
-  const box = $("tabs");
-  box.replaceChildren(...state.tabs.map((t) => {
-    const el = document.createElement("div");
-    el.className = "tab" + (t.id === state.active ? " active" : "");
-    el.title = t.path;
-    el.onmousedown = (ev) => {
+  $("tabs").replaceChildren(...state.tabs.map((t) => {
+    const e = el("div", { class: "tab" + (t.id === state.active ? " active" : ""), title: t.path },
+      el("span", { class: "title" }, (t.search ? "🔍 " : "") + baseName(t.path)),
+      t.status === "loading" || t.search?.status === "loading" ? el("span", { class: "busy" }) : null,
+      el("button", { class: "close", title: "閉じる (Ctrl+W)", onclick: () => closeTab(t.id) }, "✕"));
+    e.onmousedown = (ev) => {
       if (ev.button === 1) { ev.preventDefault(); closeTab(t.id); }
       else if (ev.button === 0 && !ev.target.closest(".close")) activate(t.id);
     };
-    const title = document.createElement("span");
-    title.className = "title"; title.textContent = baseName(t.path);
-    el.append(title);
-    if (t.status === "loading") { const b = document.createElement("span"); b.className = "busy"; el.append(b); }
-    const x = document.createElement("button");
-    x.className = "close"; x.textContent = "✕"; x.title = "閉じる (Ctrl+W)";
-    x.onclick = () => closeTab(t.id);
-    el.append(x);
-    return el;
+    return e;
   }));
 }
 
 function renderToolbar() {
   const t = tab();
   if (document.activeElement !== $("address")) $("address").value = t.path;
+  if (document.activeElement !== $("search")) $("search").value = t.search?.query ?? t.filter;
+  $("search-clear").hidden = !(t.filter || t.search);
   $("back").disabled = !t.back.length;
   $("forward").disabled = !t.fwd.length;
   $("up").disabled = !parentOf(t.path);
-  const theme = document.documentElement.dataset.theme;
-  $("theme").textContent = { system: "◐", light: "☀", dark: "☾" }[theme];
-  $("theme").title = "テーマ: " + { system: "システムに合わせる", light: "ライト", dark: "ダーク" }[theme];
-}
-
-function renderSidebar() {
-  const t = tab();
-  $("sidebar").replaceChildren(...state.places.map((p) => {
-    const b = document.createElement("button");
-    b.className = "place" + (p.path === t.path ? " active" : "");
-    b.textContent = p.name; b.title = p.path;
-    b.onclick = () => navigate(tab(), p.path);
-    return b;
-  }));
+  for (const b of $("viewmodes").children) b.classList.toggle("on", b.dataset.mode === mode());
 }
 
 function renderList() {
   const t = tab();
-  for (const h of $("header").children) {
-    h.classList.toggle("sorted", h.dataset.sort === state.sort.key);
-    h.classList.toggle("desc", state.sort.desc);
+  const grid = mode() !== "details";
+  $("view").classList.toggle("grid-mode", grid);
+  $("rows").className = grid ? "grid " + mode() : "";
+  $("header").hidden = grid;
+  if (!grid) {
+    applyColumns(t);
+    $("header").replaceChildren(...columns(t).map(([key, label]) => {
+      const h = el("div", { dataset: { sort: key, col: key }, class: settings.sort.key === key ? "sorted" + (settings.sort.desc ? " desc" : "") : "" },
+        label, el("span", { class: "grip", dataset: { col: key }, title: "ドラッグで幅を変える" }));
+      return h;
+    }));
   }
-  $("spacer").style.height = t.view.length * ROW + "px";
+  const n = t.view.length;
+  if (grid) {
+    const { h, perRow } = gridMetrics();
+    $("spacer").style.height = Math.ceil(n / perRow) * h + 8 + "px";
+  } else {
+    $("spacer").style.height = n * ROW + "px";
+  }
   const msg = $("message");
-  msg.classList.toggle("error", t.status === "error");
-  if (t.status === "error") { msg.hidden = false; msg.textContent = "開けなかった: " + t.error; }
-  else if (t.status === "loading" && !t.view.length) { msg.hidden = false; msg.textContent = "読み込み中…"; }
-  else if (t.status === "ok" && !t.view.length) { msg.hidden = false; msg.textContent = "空のフォルダ"; }
-  else msg.hidden = true;
+  const s = t.search;
+  let text = null, error = false;
+  if (s?.status === "error") { text = "検索できなかった: " + s.error; error = true; }
+  else if (s?.status === "loading" && !n) text = `「${s.query}」をサブフォルダまで検索中…`;
+  else if (s?.status === "ok" && !n) text = `「${s.query}」は見つからなかった`;
+  else if (!s && t.status === "error") { text = "開けなかった: " + t.error; error = true; }
+  else if (!s && t.status === "loading" && !n) text = "読み込み中…";
+  else if (!s && t.status === "ok" && !n) text = t.filter ? `「${t.filter}」に合うものはない（Enter でサブフォルダも検索）` : "空のフォルダ";
+  msg.hidden = text === null;
+  msg.classList.toggle("error", error);
+  msg.textContent = text ?? "";
   renderRows();
 }
 
@@ -230,35 +258,83 @@ function scheduleRows() {
   requestAnimationFrame(() => { rowsScheduled = false; renderRows(); renderStatus(); });
 }
 
+function nameCell(e, cls) {
+  // Extension in its own span so it can have its own color.
+  if (e.kind === "dir") return el("div", { class: cls }, el("span", { class: "stem" }, e.name));
+  const dot = e.name.lastIndexOf(".");
+  return el("div", { class: cls },
+    el("span", { class: "stem" }, dot > 0 ? e.name.slice(0, dot) : e.name),
+    dot > 0 ? el("span", { class: "ext" }, e.name.slice(dot)) : null);
+}
+
+function sizeText(e) {
+  if (e.kind !== "dir") return { text: fmtSize(e.size) };
+  const s = sizeCache.get(e.path);
+  if (s === undefined) return { text: "…", pending: true };
+  return { text: s ? fmtSize(s.bytes) : "—" };
+}
+
 function renderRows() {
   const t = tab();
   const list = $("list");
-  const first = Math.max(0, Math.floor(list.scrollTop / ROW) - 8);
-  const last = Math.min(t.view.length, Math.ceil((list.scrollTop + list.clientHeight) / ROW) + 8);
   const frag = document.createDocumentFragment();
-  for (let i = first; i < last; i++) {
-    const e = t.view[i];
-    const row = document.createElement("div");
-    row.className = "row " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "");
-    row.style.top = i * ROW + "px";
-    row.dataset.index = i;
-    const name = document.createElement("div"); name.className = "name"; name.textContent = e.name;
-    const size = document.createElement("div"); size.className = "size";
-    if (e.kind === "dir") {
-      const s = sizeCache.get(e.path);
-      if (s === undefined) { size.textContent = "…"; size.classList.add("pending"); }
-      else size.textContent = s ? fmtSize(s.bytes) : "—";
-    } else size.textContent = fmtSize(e.size);
-    const mod = document.createElement("div"); mod.className = "modified"; mod.textContent = fmtDate(e.modified_unix_ms);
-    row.append(name, size, mod);
-    frag.append(row);
+  if (mode() === "details") {
+    const first = Math.max(0, Math.floor(list.scrollTop / ROW) - 8);
+    const last = Math.min(t.view.length, Math.ceil((list.scrollTop + list.clientHeight) / ROW) + 8);
+    for (let i = first; i < last; i++) {
+      const e = t.view[i];
+      const sz = sizeText(e);
+      const row = el("div", {
+        class: "row " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : ""),
+        dataset: { index: i }, draggable: "true",
+      },
+      el("div", { class: "namecell" }, iconFor(e), nameCell(e, "name")),
+      el("div", { class: "size" + (sz.pending ? " pending" : "") }, sz.text),
+      el("div", { class: "modified" }, fmtDate(e.modified_unix_ms)),
+      t.search ? el("div", { class: "location", title: e.path }, parentOf(e.path) ?? "") : null);
+      row.style.top = i * ROW + "px";
+      frag.append(row);
+    }
+  } else {
+    const { w, h, perRow } = gridMetrics();
+    const firstRow = Math.max(0, Math.floor(list.scrollTop / h) - 2);
+    const lastRow = Math.ceil((list.scrollTop + list.clientHeight) / h) + 2;
+    const first = firstRow * perRow;
+    const last = Math.min(t.view.length, lastRow * perRow);
+    for (let i = first; i < last; i++) {
+      const e = t.view[i];
+      const ext = extOf(e.name);
+      const isImage = e.kind === "file" && IMAGE_EXTS.has(ext);
+      const thumb = el("div", { class: "thumb" + (isImage ? " image" : "") },
+        isImage ? el("img", { src: convertFileSrc(e.path), loading: "lazy", decoding: "async", alt: "", draggable: "false" }) : iconFor(e));
+      if (isImage) {
+        const img = thumb.firstChild;
+        img.onerror = () => { thumb.className = "thumb"; thumb.replaceChildren(iconFor(e)); };
+      }
+      const tile = el("div", {
+        class: "tile " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : ""),
+        dataset: { index: i }, draggable: "true", title: e.path,
+      }, thumb, nameCell(e, "label"),
+      mode() === "large" ? el("div", { class: "meta" }, sizeText(e).text) : null);
+      tile.style.left = 4 + (i % perRow) * w + "px";
+      tile.style.top = 4 + Math.floor(i / perRow) * h + "px";
+      tile.style.width = w - 6 + "px";
+      tile.style.height = h - 6 + "px";
+      frag.append(tile);
+    }
   }
   $("rows").replaceChildren(frag);
 }
 
 function renderStatus() {
   const t = tab();
-  const parts = [`${t.view.length} 項目`];
+  const parts = [];
+  if (t.search) {
+    const s = t.search;
+    parts.push(s.status === "loading" ? `「${s.query}」を検索中…` : `「${s.query}」${t.view.length} 件${s.truncated ? "（多すぎるので途中まで）" : ""}`);
+  } else {
+    parts.push(t.filter ? `${t.view.length} / ${t.entries.length} 項目` : `${t.view.length} 項目`);
+  }
   if (t.selected.size) {
     let bytes = 0;
     for (const e of t.view) if (t.selected.has(e.path)) bytes += e.kind === "dir" ? sizeCache.get(e.path)?.bytes ?? 0 : e.size ?? 0;
@@ -268,33 +344,13 @@ function renderStatus() {
   $("status").textContent = parts.join("　");
 }
 
-let toastTimer;
-function toast(text) {
-  const el = $("toast");
-  el.textContent = text; el.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (el.hidden = true), 3000);
-}
-
-function ask(label, value = "") {
-  return new Promise((resolve) => {
-    const d = $("ask");
-    $("ask-label").textContent = label;
-    const input = $("ask-input");
-    input.value = value;
-    input.onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); d.close("ok"); } };
-    d.onclose = () => resolve(d.returnValue === "ok" && input.value.trim() ? input.value.trim() : null);
-    d.returnValue = "";
-    d.showModal();
-    input.focus();
-    const dot = value.lastIndexOf(".");
-    input.setSelectionRange(0, dot > 0 ? dot : value.length);
-  });
-}
-
 // ---------- actions ----------
-function selectedEntries(t) { return t.view.filter((e) => t.selected.has(e.path)); }
-function cursorEntry(t) { return t.view[t.cursor]; }
+const selectedEntries = (t) => t.view.filter((e) => t.selected.has(e.path));
+const cursorEntry = (t) => t.view[t.cursor];
+function targets(t) {
+  const sel = selectedEntries(t);
+  return sel.length ? sel : [cursorEntry(t)].filter(Boolean);
+}
 
 function openEntry(t, e) {
   if (!e) return;
@@ -304,24 +360,30 @@ function openEntry(t, e) {
 
 async function trashSelected() {
   const t = tab();
-  const items = selectedEntries(t).length ? selectedEntries(t) : [cursorEntry(t)].filter(Boolean);
+  const items = targets(t);
   if (!items.length) return;
   try {
     await invoke("trash", { paths: items.map((e) => e.path) });
     toast(`${items.length} 個をゴミ箱へ移動（Ctrl+Z で戻せる）`);
   } catch (e) { toast("移動できなかった: " + e); }
-  refreshPath(t.path);
+  refreshAll();
 }
 
-async function renameCursor() {
+async function renameItems() {
   const t = tab();
-  const e = cursorEntry(t);
-  if (!e) return;
+  const items = targets(t);
+  if (!items.length) return;
+  if (items.length > 1) {
+    const parents = new Set(items.map((e) => parentOf(e.path)));
+    if (parents.size > 1) return toast("一括変更は同じフォルダの中のものだけ選んでね");
+    return openBatchRename(items, t.search ? items : t.entries, [...parents][0], refreshAll);
+  }
+  const e = items[0];
   const name = await ask("新しい名前", e.name);
   if (!name || name === e.name) return;
   try { await invoke("rename", { path: e.path, newName: name }); }
   catch (err) { toast("名前を変えられなかった: " + err); }
-  refreshPath(t.path);
+  refreshAll();
 }
 
 async function newFolder() {
@@ -330,21 +392,41 @@ async function newFolder() {
   if (!name) return;
   try { await invoke("mkdir", { path: join(t.path, name) }); }
   catch (err) { toast("作れなかった: " + err); }
-  refreshPath(t.path);
+  refreshAll();
 }
 
 async function undo() {
   try { await invoke("undo_last"); toast("元に戻した"); }
   catch (err) { toast("戻せなかった: " + err); }
-  for (const t of state.tabs) load(t, { keepSelection: true });
+  refreshAll();
 }
 
-function refreshPath(path) {
-  sizeCache.delete(path);
-  for (const t of state.tabs) if (t.path === path) load(t, { keepSelection: true });
+function refreshAll() {
+  sizeCache.clear();
+  for (const t of state.tabs) {
+    if (t.search) deepSearch(t, t.search.query);
+    else load(t, { keepSelection: true });
+  }
+}
+
+function setMode(m) {
+  const t = tab();
+  settings.view.mode = m;
+  saveSettings();
+  renderAll();
+  ensureVisible(t, t.cursor);
 }
 
 // ---------- selection ----------
+function ensureVisible(t, i) {
+  const list = $("list");
+  let top, bottom;
+  if (mode() === "details") { top = i * ROW; bottom = top + ROW; }
+  else { const { h, perRow } = gridMetrics(); top = Math.floor(i / perRow) * h; bottom = top + h + 8; }
+  if (top < list.scrollTop) list.scrollTop = top;
+  else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+}
+
 function setCursor(t, i, { extend = false, toggle = false } = {}) {
   if (!t.view.length) return;
   i = Math.max(0, Math.min(t.view.length - 1, i));
@@ -361,61 +443,164 @@ function setCursor(t, i, { extend = false, toggle = false } = {}) {
     t.selected = new Set([t.view[i].path]);
     t.anchor = i;
   }
-  const list = $("list");
-  if (i * ROW < list.scrollTop) list.scrollTop = i * ROW;
-  else if ((i + 1) * ROW > list.scrollTop + list.clientHeight) list.scrollTop = (i + 1) * ROW - list.clientHeight;
+  ensureVisible(t, i);
   scheduleRows();
+}
+
+// ---------- context menus ----------
+function itemMenu(ev, e) {
+  const t = tab();
+  const items = targets(t);
+  const many = items.length > 1;
+  const isImage = e.kind === "file" && IMAGE_EXTS.has(extOf(e.name));
+  showMenu(ev.clientX, ev.clientY, [
+    { label: "開く", key: "Enter", action: () => openEntry(t, e) },
+    e.kind === "dir" ? { label: "新しいタブで開く", key: "中クリック", action: () => newTab(e.path, false) } : null,
+    t.search ? { label: "この場所を開く", action: () => navigate(t, parentOf(e.path)) } : null,
+    "-",
+    { label: many ? `${items.length} 件の名前を一括変更` : "名前の変更", key: "F2", action: renameItems },
+    { label: "ゴミ箱へ", key: "Delete", action: trashSelected },
+    "-",
+    e.kind === "dir" ? { label: "サイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, e.path) } : null,
+    isImage ? { label: "背景画像にする", action: () => setBackgroundImage(e.path) } : null,
+    { label: "パスをコピー", action: () => navigator.clipboard.writeText(items.map((x) => x.path).join("\r\n")).then(() => toast("パスをコピーした")) },
+  ].filter(Boolean));
+}
+
+function backgroundMenu(ev) {
+  const t = tab();
+  showMenu(ev.clientX, ev.clientY, [
+    { label: "新しいフォルダ", key: "Ctrl+Shift+N", action: newFolder },
+    { label: "すべて選択", key: "Ctrl+A", action: () => { t.selected = new Set(t.view.map((e) => e.path)); scheduleRows(); } },
+    { label: "再読み込み", key: "F5", action: refreshAll },
+    "-",
+    { header: "表示" },
+    { label: (mode() === "details" ? "● " : "　") + "詳細", key: "Ctrl+Shift+1", action: () => setMode("details") },
+    { label: (mode() === "tiles" ? "● " : "　") + "ボックス", key: "Ctrl+Shift+2", action: () => setMode("tiles") },
+    { label: (mode() === "large" ? "● " : "　") + "大きいボックス", key: "Ctrl+Shift+3", action: () => setMode("large") },
+    "-",
+    { label: "このフォルダをサイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, t.path) },
+    { label: "見た目の設定…", action: openAppearance },
+  ]);
 }
 
 // ---------- events ----------
 $("list").addEventListener("scroll", scheduleRows, { passive: true });
-new ResizeObserver(scheduleRows).observe($("list"));
+new ResizeObserver(() => { if (mode() !== "details") renderList(); else scheduleRows(); }).observe($("list"));
+
+const itemAt = (target) => target.closest(".row, .tile");
 
 $("rows").addEventListener("mousedown", (ev) => {
-  const row = ev.target.closest(".row");
-  if (!row) return;
-  setCursor(tab(), +row.dataset.index, { extend: ev.shiftKey, toggle: ev.ctrlKey });
+  const it = itemAt(ev.target);
+  if (!it || ev.button === 1) return;
+  const t = tab();
+  const i = +it.dataset.index;
+  if (ev.button === 2 && t.selected.has(t.view[i].path)) { t.cursor = i; return; }
+  // Keep a multi-selection when starting a drag on one of its items.
+  if (ev.button === 0 && !ev.shiftKey && !ev.ctrlKey && t.selected.has(t.view[i].path) && t.selected.size > 1) { t.cursor = i; return; }
+  setCursor(t, i, { extend: ev.shiftKey, toggle: ev.ctrlKey });
+});
+$("rows").addEventListener("click", (ev) => {
+  const it = itemAt(ev.target);
+  const t = tab();
+  if (it && !ev.shiftKey && !ev.ctrlKey && t.selected.size > 1) setCursor(t, +it.dataset.index);
 });
 $("rows").addEventListener("dblclick", (ev) => {
-  const row = ev.target.closest(".row");
-  if (row) openEntry(tab(), tab().view[+row.dataset.index]);
+  const it = itemAt(ev.target);
+  if (it) openEntry(tab(), tab().view[+it.dataset.index]);
 });
 $("rows").addEventListener("auxclick", (ev) => {
-  const row = ev.target.closest(".row");
-  if (ev.button === 1 && row) {
-    const e = tab().view[+row.dataset.index];
+  const it = itemAt(ev.target);
+  if (ev.button === 1 && it) {
+    const e = tab().view[+it.dataset.index];
     if (e.kind === "dir") newTab(e.path, false);
   }
 });
+$("rows").addEventListener("dragstart", (ev) => {
+  const t = tab();
+  const dirs = targets(t).filter((e) => e.kind === "dir").map((e) => e.path);
+  if (!dirs.length) return ev.preventDefault();
+  ev.dataTransfer.setData(MIME_PATHS, JSON.stringify(dirs));
+  ev.dataTransfer.effectAllowed = "link";
+});
+$("list").addEventListener("contextmenu", (ev) => {
+  ev.preventDefault();
+  const it = itemAt(ev.target);
+  if (it) itemMenu(ev, tab().view[+it.dataset.index]);
+  else backgroundMenu(ev);
+});
+$("list").addEventListener("mousedown", (ev) => {
+  if (ev.button === 0 && !itemAt(ev.target) && !ev.ctrlKey && !ev.shiftKey) { tab().selected.clear(); scheduleRows(); }
+});
+document.addEventListener("contextmenu", (ev) => { if (!ev.target.closest("input")) ev.preventDefault(); });
 
+// Column sort and resize.
 $("header").addEventListener("click", (ev) => {
-  const key = ev.target.dataset.sort;
+  if (ev.target.classList.contains("grip")) return;
+  const key = ev.target.closest("[data-sort]")?.dataset.sort;
   if (!key) return;
-  state.sort = { key, desc: state.sort.key === key ? !state.sort.desc : false };
-  for (const t of state.tabs) sortTab(t);
+  settings.sort = { key, desc: settings.sort.key === key ? !settings.sort.desc : false };
+  saveSettings();
+  for (const t of state.tabs) rebuildView(t);
   renderList();
+});
+$("header").addEventListener("pointerdown", (ev) => {
+  const grip = ev.target.closest(".grip");
+  if (!grip) return;
+  ev.preventDefault();
+  const col = grip.dataset.col;
+  const startX = ev.clientX;
+  const startW = settings.view.cols[col];
+  document.body.classList.add("resizing");
+  grip.setPointerCapture(ev.pointerId);
+  const move = (e) => {
+    settings.view.cols[col] = Math.max(50, Math.min(2000, Math.round(startW + e.clientX - startX)));
+    applyColumns(tab());
+  };
+  const up = () => {
+    document.body.classList.remove("resizing");
+    grip.removeEventListener("pointermove", move);
+    saveSettings();
+  };
+  grip.addEventListener("pointermove", move);
+  grip.addEventListener("pointerup", up, { once: true });
+  grip.addEventListener("pointercancel", up, { once: true });
 });
 
 $("new-tab").onclick = () => newTab(tab().path);
 $("back").onclick = () => { const t = tab(); if (t.back.length) { t.fwd.push(t.path); navigate(t, t.back.pop(), { push: false }); } };
 $("forward").onclick = () => { const t = tab(); if (t.fwd.length) { t.back.push(t.path); navigate(t, t.fwd.pop(), { push: false }); } };
 $("up").onclick = () => navigate(tab(), parentOf(tab().path));
-$("reload").onclick = () => refreshPath(tab().path);
+$("reload").onclick = refreshAll;
 $("undo").onclick = undo;
-$("theme").onclick = () => {
-  const order = ["system", "light", "dark"];
-  const next = order[(order.indexOf(document.documentElement.dataset.theme) + 1) % 3];
-  document.documentElement.dataset.theme = next; // CSS variables: instant, no reload
-  localStorage.setItem("theme", next);
-  renderToolbar();
-};
+$("theme").onclick = openAppearance;
+$("pin").onclick = (ev) => { const r = ev.currentTarget.getBoundingClientRect(); pinMenu(r.left, r.bottom + 4, tab().path); };
+for (const b of $("viewmodes").children) b.onclick = () => setMode(b.dataset.mode);
+
 $("address").addEventListener("keydown", (ev) => {
   if (ev.key === "Enter") { navigate(tab(), ev.target.value.trim()); $("list").focus(); }
   if (ev.key === "Escape") { ev.target.value = tab().path; $("list").focus(); }
 });
 $("address").addEventListener("focus", (ev) => ev.target.select());
 
+// Search box: typing filters this folder instantly; Enter searches subfolders.
+$("search").addEventListener("input", (ev) => {
+  const t = tab();
+  if (t.search) { invoke("cancel_search"); t.search = null; t.seq++; t.status = "ok"; }
+  t.filter = ev.target.value;
+  t.cursor = 0;
+  rebuildView(t); renderList(); renderStatus(); renderToolbar();
+});
+$("search").addEventListener("keydown", (ev) => {
+  const t = tab();
+  if (ev.key === "Enter") { ev.preventDefault(); deepSearch(t, ev.target.value); }
+  if (ev.key === "Escape") { ev.preventDefault(); clearSearch(t); $("list").focus(); }
+  if (ev.key === "ArrowDown") { ev.preventDefault(); $("list").focus(); setCursor(t, 0); }
+});
+$("search-clear").onclick = () => { clearSearch(tab()); $("list").focus(); };
+
 document.addEventListener("keydown", (ev) => {
+  if (document.querySelector("dialog[open]")) return;
   const typing = ev.target.tagName === "INPUT";
   const t = tab();
   const ctrl = ev.ctrlKey || ev.metaKey;
@@ -426,38 +611,48 @@ document.addEventListener("keydown", (ev) => {
   if (ctrl && key === "Tab") { handled(); return cycleTab(ev.shiftKey ? -1 : 1); }
   if (ctrl && key.toLowerCase() === "t") { handled(); return newTab(t.path); }
   if (ctrl && key.toLowerCase() === "w") { handled(); return closeTab(t.id); }
-  if (ctrl && /^[1-9]$/.test(key)) { handled(); const i = key === "9" ? state.tabs.length - 1 : +key - 1; if (state.tabs[i]) activate(state.tabs[i].id); return; }
+  if (ctrl && ev.shiftKey && /^Digit[1-3]$/.test(ev.code)) { handled(); return setMode(["details", "tiles", "large"][+ev.code.slice(5) - 1]); }
+  if (ctrl && !ev.shiftKey && /^[1-9]$/.test(key)) { handled(); const i = key === "9" ? state.tabs.length - 1 : +key - 1; if (state.tabs[i]) activate(state.tabs[i].id); return; }
   if (ctrl && key.toLowerCase() === "l") { handled(); return $("address").focus(); }
-  if (key === "F5") { handled(); return refreshPath(t.path); }
-  if (typing || $("ask").open) return;
+  if (ctrl && key.toLowerCase() === "f") { handled(); return $("search").focus(); }
+  if (key === "F5") { handled(); return refreshAll(); }
+  if (typing) return;
 
+  const grid = mode() !== "details";
+  const perRow = grid ? gridMetrics().perRow : 1;
   if (ev.altKey && key === "ArrowLeft") { handled(); return $("back").onclick(); }
   if (ev.altKey && key === "ArrowRight") { handled(); return $("forward").onclick(); }
   if ((ev.altKey && key === "ArrowUp") || key === "Backspace") { handled(); return $("up").onclick(); }
-  if (key === "ArrowDown") { handled(); return setCursor(t, t.cursor + 1, { extend: ev.shiftKey }); }
-  if (key === "ArrowUp") { handled(); return setCursor(t, t.cursor - 1, { extend: ev.shiftKey }); }
+  if (key === "Escape" && (t.filter || t.search)) { handled(); return clearSearch(t); }
+  if (key === "ArrowDown") { handled(); return setCursor(t, t.cursor + perRow, { extend: ev.shiftKey }); }
+  if (key === "ArrowUp") { handled(); return setCursor(t, t.cursor - perRow, { extend: ev.shiftKey }); }
+  if (grid && key === "ArrowRight") { handled(); return setCursor(t, t.cursor + 1, { extend: ev.shiftKey }); }
+  if (grid && key === "ArrowLeft") { handled(); return setCursor(t, t.cursor - 1, { extend: ev.shiftKey }); }
   if (key === "Home") { handled(); return setCursor(t, 0, { extend: ev.shiftKey }); }
   if (key === "End") { handled(); return setCursor(t, t.view.length - 1, { extend: ev.shiftKey }); }
   if (key === "PageDown" || key === "PageUp") {
     handled();
-    const page = Math.max(1, Math.floor($("list").clientHeight / ROW) - 1);
+    const page = grid ? perRow * Math.max(1, Math.floor($("list").clientHeight / gridMetrics().h)) : Math.max(1, Math.floor($("list").clientHeight / ROW) - 1);
     return setCursor(t, t.cursor + (key === "PageDown" ? page : -page), { extend: ev.shiftKey });
   }
   if (key === "Enter") { handled(); return openEntry(t, cursorEntry(t)); }
   if (key === "Delete") { handled(); return trashSelected(); }
-  if (key === "F2") { handled(); return renameCursor(); }
+  if (key === "F2") { handled(); return renameItems(); }
   if (ctrl && key.toLowerCase() === "z") { handled(); return undo(); }
   if (ctrl && key.toLowerCase() === "a") { handled(); t.selected = new Set(t.view.map((e) => e.path)); return scheduleRows(); }
   if (ctrl && ev.shiftKey && key.toLowerCase() === "n") { handled(); return newFolder(); }
 });
 
-// Follow the OS theme live when in "system" mode (CSS handles colors; this
-// only refreshes the toolbar icon).
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderToolbar);
-
 // ---------- start ----------
 (async () => {
-  state.places = await invoke("places");
-  newTab(state.places[0]?.path ?? "/");
+  await loadSettings();
+  applyLook();
+  const places = await invoke("places");
+  initSidebar(places, {
+    navigate: (p) => navigate(tab(), p),
+    openInNewTab: (p) => newTab(p, false),
+    currentPath: () => tab()?.path ?? "",
+  });
+  newTab(places.find((p) => p.kind === "folder")?.path ?? places[0]?.path ?? "/");
   $("list").focus();
 })();

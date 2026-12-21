@@ -6,11 +6,15 @@ mod dirsize;
 mod engine;
 mod error;
 mod journal;
+mod rename;
+mod search;
 mod scope;
 mod trash;
 
 pub use dirsize::{dir_size, DirSize};
 pub use engine::{Engine, EntryInfo, EntryKind};
 pub use error::{Error, Result};
-pub use journal::{Actor, JournalEntry, Op};
+pub use journal::{Actor, JournalEntry, Op, RenamePair};
+pub use rename::validate_name;
+pub use search::SearchResult;
 pub use scope::Scope;

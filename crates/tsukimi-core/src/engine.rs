@@ -7,7 +7,11 @@ use serde::Serialize;
 
 use crate::dirsize::{dir_size, DirSize};
 use crate::error::{Error, IoContext, Result};
-use crate::journal::{Actor, Journal, JournalEntry, Op};
+use std::sync::atomic::AtomicBool;
+
+use crate::journal::{Actor, Journal, JournalEntry, Op, RenamePair};
+use crate::rename::{apply_batch, check_batch, validate_name};
+use crate::search::{self, SearchResult};
 use crate::scope::Scope;
 use crate::trash::Trash;
 
@@ -83,6 +87,19 @@ impl Engine {
         Ok(dir_size(&self.scope.existing(path)?))
     }
 
+    /// Name search below `root`. Set `cancel` from another thread to stop
+    /// early (for example when the person types a newer query).
+    pub fn search(
+        &self,
+        root: &Path,
+        query: &str,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> Result<SearchResult> {
+        let root = self.scope.existing(root)?;
+        Ok(search::search(&root, query, limit, cancel))
+    }
+
     pub fn history(&self) -> Result<Vec<JournalEntry>> {
         self.journal.entries()
     }
@@ -115,6 +132,28 @@ impl Engine {
         self.journal.record(actor, Op::Trash { path: display(&path), trash_id })
     }
 
+    /// Rename many entries inside their own folders as one undoable step.
+    /// `items` are (existing path, new file name). Unchanged names are
+    /// skipped. Nothing is touched unless the whole batch is valid.
+    pub fn rename_batch(&self, items: &[(PathBuf, String)], actor: Actor) -> Result<JournalEntry> {
+        let mut pairs = Vec::new();
+        for (path, new_name) in items {
+            validate_name(new_name)?;
+            let from = self.writable_existing(path)?;
+            let to = from.with_file_name(new_name);
+            if from.file_name() != to.file_name() {
+                pairs.push((from, to));
+            }
+        }
+        check_batch(&pairs)?;
+        apply_batch(&pairs)?;
+        let pairs = pairs
+            .iter()
+            .map(|(f, t)| RenamePair { from: display(f), to: display(t) })
+            .collect();
+        self.journal.record(actor, Op::RenameBatch { pairs })
+    }
+
     /// Reverse one journal entry. The reversal is itself journaled.
     pub fn undo(&self, id: &str, actor: Actor) -> Result<JournalEntry> {
         let entries = self.journal.entries()?;
@@ -141,6 +180,11 @@ impl Engine {
             }
             Op::Trash { trash_id, .. } => {
                 self.trash.restore(trash_id)?;
+            }
+            Op::RenameBatch { pairs } => {
+                let back: Vec<_> = pairs.iter().map(|p| (p.to.clone(), p.from.clone())).collect();
+                check_batch(&back)?;
+                apply_batch(&back)?;
             }
             Op::Undo { .. } => return Err(Error::NotUndoable(id.to_owned())),
         }
@@ -206,7 +250,7 @@ fn ensure_free(path: &Path) -> Result<()> {
     }
 }
 
-fn info(path: PathBuf, meta: Option<fs::Metadata>) -> EntryInfo {
+pub(crate) fn info(path: PathBuf, meta: Option<fs::Metadata>) -> EntryInfo {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

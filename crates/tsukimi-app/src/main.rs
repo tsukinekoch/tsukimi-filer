@@ -9,15 +9,22 @@
 //! can never freeze the window or the other tabs.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::{Manager, State};
-use tsukimi_core::{Actor, DirSize, Engine, EntryInfo, JournalEntry, Scope};
+use tsukimi_core::{Actor, DirSize, Engine, EntryInfo, JournalEntry, Scope, SearchResult};
 
 struct AppState {
     engine: Arc<Engine>,
+    /// Cancel flag of the search in progress. Starting a new search sets
+    /// the old one, so fast typing never piles up disk walks.
+    search_cancel: Mutex<Arc<AtomicBool>>,
+    settings_path: PathBuf,
 }
+
+const SEARCH_LIMIT: usize = 5000;
 
 type CmdResult<T> = Result<T, String>;
 
@@ -38,6 +45,8 @@ where
 struct Place {
     name: String,
     path: PathBuf,
+    /// "folder" for the person's own folders, "drive" for drives/roots.
+    kind: &'static str,
 }
 
 #[tauri::command]
@@ -57,6 +66,7 @@ async fn places() -> Vec<Place> {
                     out.push(Place {
                         name: name.into(),
                         path: p,
+                        kind: "folder",
                     });
                 }
             }
@@ -99,6 +109,62 @@ async fn rename(state: State<'_, AppState>, path: PathBuf, new_name: String) -> 
 }
 
 #[tauri::command]
+async fn rename_batch(
+    state: State<'_, AppState>,
+    items: Vec<(PathBuf, String)>,
+) -> CmdResult<JournalEntry> {
+    blocking(&state, move |e| e.rename_batch(&items, Actor::Human)).await
+}
+
+#[tauri::command]
+async fn search(state: State<'_, AppState>, root: PathBuf, query: String) -> CmdResult<SearchResult> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Ok(mut cur) = state.search_cancel.lock() {
+        cur.store(true, Ordering::Relaxed);
+        *cur = cancel.clone();
+    }
+    blocking(&state, move |e| e.search(&root, &query, SEARCH_LIMIT, &cancel)).await
+}
+
+#[tauri::command]
+async fn cancel_search(state: State<'_, AppState>) -> CmdResult<()> {
+    if let Ok(cur) = state.search_cancel.lock() {
+        cur.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+/// UI settings (sidebar, view mode, column widths…) as an opaque JSON
+/// document. Kept next to the journal rather than in WebView storage so it
+/// survives WebView resets and can be backed up with the rest.
+#[tauri::command]
+async fn load_settings(state: State<'_, AppState>) -> CmdResult<serde_json::Value> {
+    let path = state.settings_path.clone();
+    tauri::async_runtime::spawn_blocking(move || match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Value::Null),
+        Err(e) => Err(e.to_string()),
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn save_settings(state: State<'_, AppState>, settings: serde_json::Value) -> CmdResult<()> {
+    let path = state.settings_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Write to a temporary file and rename, so a crash mid-write can
+        // never leave a half-written settings file.
+        let tmp = path.with_extension("json.tmp");
+        let bytes = serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?;
+        std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn mkdir(state: State<'_, AppState>, path: PathBuf) -> CmdResult<JournalEntry> {
     blocking(&state, move |e| e.mkdir(&path, Actor::Human)).await
 }
@@ -130,6 +196,7 @@ fn drives() -> Vec<Place> {
         .map(|d| Place {
             name: d.clone(),
             path: d.into(),
+            kind: "drive",
         })
         .collect()
 }
@@ -139,6 +206,7 @@ fn drives() -> Vec<Place> {
     vec![Place {
         name: "/".into(),
         path: "/".into(),
+        kind: "drive",
     }]
 }
 
@@ -156,9 +224,12 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let engine = Engine::open(&data_dir(), Scope::unrestricted())?;
+            let dir = data_dir();
+            let engine = Engine::open(&dir, Scope::unrestricted())?;
             app.manage(AppState {
                 engine: Arc::new(engine),
+                search_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
+                settings_path: dir.join("settings.json"),
             });
             Ok(())
         })
@@ -168,6 +239,11 @@ fn main() {
             folder_size,
             trash,
             rename,
+            rename_batch,
+            search,
+            cancel_search,
+            load_settings,
+            save_settings,
             mkdir,
             undo_last,
             open_path

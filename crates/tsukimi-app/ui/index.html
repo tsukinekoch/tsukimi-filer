@@ -5,11 +5,16 @@
   <title>Tsukimi</title>
   <link rel="stylesheet" href="style.css">
   <script>
-    // Apply the saved theme before the first paint so there is no flash.
-    document.documentElement.dataset.theme = localStorage.getItem("theme") || "system";
+    // Apply the saved look before the first paint so there is no flash.
+    try {
+      const look = JSON.parse(localStorage.getItem("look") || "null");
+      document.documentElement.dataset.theme = look?.base || "system";
+      for (const [k, v] of Object.entries(look?.vars || {})) document.documentElement.style.setProperty(k, v);
+    } catch { document.documentElement.dataset.theme = "system"; }
   </script>
 </head>
 <body>
+  <div id="bgimage"></div>
   <div id="tabbar" role="tablist">
     <div id="tabs"></div>
     <button id="new-tab" title="新しいタブ (Ctrl+T)">＋</button>
@@ -20,23 +25,34 @@
     <button id="up" title="上の階層 (Alt+↑)">↑</button>
     <button id="reload" title="再読み込み (F5)">⟳</button>
     <input id="address" spellcheck="false" autocomplete="off" title="アドレス (Ctrl+L)">
+    <button id="pin" title="このフォルダをサイドバーに追加">☆</button>
+    <div id="viewmodes" role="radiogroup" title="表示の切り替え (Ctrl+Shift+1〜3)">
+      <button data-mode="details" title="詳細 (Ctrl+Shift+1)">☰</button>
+      <button data-mode="tiles" title="ボックス (Ctrl+Shift+2)">▦</button>
+      <button data-mode="large" title="大きいボックス (Ctrl+Shift+3)">⬚</button>
+    </div>
+    <div id="searchbox">
+      <input id="search" spellcheck="false" autocomplete="off" placeholder="検索（Enterでサブフォルダも）" title="検索 (Ctrl+F)">
+      <button id="search-clear" title="検索をやめる (Esc)" hidden>✕</button>
+    </div>
     <button id="undo" title="元に戻す (Ctrl+Z)">↶</button>
-    <button id="theme" title="テーマ切り替え"></button>
+    <button id="theme" title="見た目の設定（色・背景画像・プリセット）">◐</button>
   </div>
   <div id="main">
-    <nav id="sidebar"></nav>
+    <nav id="sidebar">
+      <div id="categories"></div>
+      <button id="add-category">＋ カテゴリを追加</button>
+      <div id="drives"></div>
+    </nav>
     <section id="view">
-      <div id="header">
-        <div data-sort="name">名前</div>
-        <div data-sort="size">サイズ</div>
-        <div data-sort="modified">更新日時</div>
-      </div>
+      <div id="header"></div>
       <div id="list" tabindex="0"><div id="spacer"></div><div id="rows"></div></div>
       <div id="message" hidden></div>
     </section>
   </div>
   <div id="status"></div>
   <div id="toast" hidden></div>
+  <div id="menu" hidden></div>
   <dialog id="ask">
     <form method="dialog">
       <label id="ask-label"></label>
@@ -44,6 +60,45 @@
       <menu><button value="cancel">キャンセル</button><button id="ask-ok" value="ok">OK</button></menu>
     </form>
   </dialog>
-  <script src="main.js"></script>
+  <dialog id="rename">
+    <form method="dialog" id="rename-form">
+      <h2>一括で名前を変更 <span id="rename-count"></span></h2>
+      <div class="rename-grid">
+        <label>ルール <input id="rn-template" spellcheck="false" autocomplete="off"></label>
+        <div class="tokens">使える記号：
+          <button type="button" data-token="{name}">{name} 元の名前</button>
+          <button type="button" data-token="{ext}">{ext} 拡張子</button>
+          <button type="button" data-token="{n}">{n} 連番</button>
+          <button type="button" data-token="{n:3}">{n:3} 3桁連番</button>
+          <button type="button" data-token="{date}">{date} 更新日</button>
+          <button type="button" data-token="{time}">{time} 更新時刻</button>
+          <button type="button" data-token="{parent}">{parent} フォルダ名</button>
+        </div>
+        <label>検索 <input id="rn-find" spellcheck="false" autocomplete="off" placeholder="元の名前から探す文字"></label>
+        <label>置換 <input id="rn-replace" spellcheck="false" autocomplete="off" placeholder="置き換える文字（空なら削除）"></label>
+        <div class="opts">
+          <label><input type="checkbox" id="rn-regex"> 正規表現</label>
+          <label><input type="checkbox" id="rn-case"> 大文字小文字を区別</label>
+          <label>開始 <input type="number" id="rn-start" value="1"></label>
+          <label>増分 <input type="number" id="rn-step" value="1"></label>
+          <label>桁数 <input type="number" id="rn-pad" value="0" min="0" max="10" title="0は自動"></label>
+          <label>名前 <select id="rn-casemode"><option value="none">そのまま</option><option value="lower">小文字</option><option value="upper">大文字</option></select></label>
+          <label>拡張子 <select id="rn-extmode"><option value="keep">そのまま</option><option value="lower">小文字</option><option value="upper">大文字</option></select></label>
+        </div>
+        <div class="presets">
+          <select id="rn-presets"><option value="">保存したルール…</option></select>
+          <button type="button" id="rn-save">このルールを保存</button>
+          <button type="button" id="rn-delete">削除</button>
+        </div>
+      </div>
+      <div id="rn-preview"></div>
+      <menu>
+        <span id="rn-summary"></span>
+        <button value="cancel">キャンセル</button>
+        <button id="rn-apply" value="ok">変更する</button>
+      </menu>
+    </form>
+  </dialog>
+  <script type="module" src="main.js"></script>
 </body>
 </html>

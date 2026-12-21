@@ -23,7 +23,15 @@ pub enum Op {
     Move { from: PathBuf, to: PathBuf },
     Copy { from: PathBuf, to: PathBuf },
     Trash { path: PathBuf, trash_id: String },
+    /// Several renames inside their own folders, applied and undone as one.
+    RenameBatch { pairs: Vec<RenamePair> },
     Undo { target: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenamePair {
+    pub from: PathBuf,
+    pub to: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

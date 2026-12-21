@@ -125,3 +125,81 @@ fn folder_size_counts_nested_files() {
     assert_eq!(size.files, 3);
     assert_eq!(size.dirs, 3);
 }
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn rename_batch_swaps_and_undoes_as_one() {
+    let (tmp, engine) = setup(None);
+    let w = tmp.path().join("work");
+    write(&w.join("a.txt"), "A");
+    write(&w.join("b.txt"), "B");
+    let entry = engine
+        .rename_batch(
+            &[(w.join("a.txt"), "b.txt".into()), (w.join("b.txt"), "a.txt".into())],
+            agent(),
+        )
+        .unwrap();
+    assert_eq!(fs::read_to_string(w.join("a.txt")).unwrap(), "B");
+    assert_eq!(fs::read_to_string(w.join("b.txt")).unwrap(), "A");
+    engine.undo(&entry.id, Actor::Human).unwrap();
+    assert_eq!(fs::read_to_string(w.join("a.txt")).unwrap(), "A");
+    assert_eq!(names(&w), vec!["a.txt", "b.txt"]);
+}
+
+#[test]
+fn rename_batch_rejects_collisions_without_touching_anything() {
+    let (tmp, engine) = setup(None);
+    let w = tmp.path().join("work");
+    write(&w.join("a.txt"), "A");
+    write(&w.join("b.txt"), "B");
+    write(&w.join("keep.txt"), "K");
+    // Two sources to the same name (case-insensitively).
+    let err = engine
+        .rename_batch(&[(w.join("a.txt"), "x.txt".into()), (w.join("b.txt"), "X.txt".into())], agent())
+        .unwrap_err();
+    assert!(matches!(err, Error::AlreadyExists(_)));
+    // Onto a file that is not part of the batch.
+    let err = engine.rename_batch(&[(w.join("a.txt"), "keep.txt".into())], agent()).unwrap_err();
+    assert!(matches!(err, Error::AlreadyExists(_)));
+    // Names Windows cannot store.
+    for bad in ["a/b", "x?.txt", "CON.txt", "trail.", ""] {
+        assert!(engine.rename_batch(&[(w.join("a.txt"), bad.into())], agent()).is_err(), "{bad}");
+    }
+    assert_eq!(names(&w), vec!["a.txt", "b.txt", "keep.txt"]);
+}
+
+#[test]
+fn rename_batch_allows_case_only_change() {
+    let (tmp, engine) = setup(None);
+    let w = tmp.path().join("work");
+    write(&w.join("photo.JPG"), "p");
+    engine.rename_batch(&[(w.join("photo.JPG"), "photo.jpg".into())], agent()).unwrap();
+    assert_eq!(names(&w), vec!["photo.jpg"]);
+}
+
+#[test]
+fn search_matches_all_terms_case_insensitively() {
+    let (tmp, engine) = setup(None);
+    let w = tmp.path().join("work");
+    fs::create_dir_all(w.join("deep/er")).unwrap();
+    write(&w.join("Report 2026.pdf"), "");
+    write(&w.join("deep/er/report-draft-2026.docx"), "");
+    write(&w.join("deep/report-2025.docx"), "");
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let r = engine.search(&w, "REPORT 2026", 100, &cancel).unwrap();
+    let mut found: Vec<_> = r.hits.iter().map(|h| h.name.clone()).collect();
+    found.sort();
+    assert_eq!(found, vec!["Report 2026.pdf", "report-draft-2026.docx"]);
+    assert!(!r.truncated);
+    let r = engine.search(&w, "report", 1, &cancel).unwrap();
+    assert_eq!(r.hits.len(), 1);
+    assert!(r.truncated);
+}
