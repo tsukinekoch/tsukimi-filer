@@ -46,3 +46,18 @@ test("the item under the pointer stays under the pointer (boxes reflow)", () => 
   assert.equal(Math.floor((top + y - 4) / 240), 20);
   assert.equal(anchoredScrollTop(0, 0, before, after), 0, "never scrolls above the top");
 });
+
+test("list view fills columns top to bottom", async () => {
+  const { listShape, metrics } = await import("../ui/zoom.js");
+  assert.deepEqual(metrics("list", 1), { row: 26, w: 240 });
+  assert.deepEqual(listShape(260, 25, 26, 240), { perCol: 10, cols: 3, width: 720 });
+  assert.equal(listShape(10, 3, 26, 240).perCol, 1, "a tiny window still shows one item per column");
+  assert.equal(listShape(260, 0, 26, 240).cols, 0);
+});
+
+test("list zoom keeps the first visible item in view", async () => {
+  const { anchoredScrollLeft } = await import("../ui/zoom.js");
+  // 10 per column, scrolled to column 3 (item 30). Bigger rows: 5 per column -> column 6.
+  assert.equal(anchoredScrollLeft(720, { perCol: 10, colW: 240 }, { perCol: 5, colW: 300 }), 1800);
+  assert.equal(anchoredScrollLeft(0, { perCol: 10, colW: 240 }, { perCol: 5, colW: 300 }), 0);
+});

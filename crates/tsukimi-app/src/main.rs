@@ -192,6 +192,15 @@ async fn pick_image(app: tauri::AppHandle) -> CmdResult<Option<PathBuf>> {
     .map_err(|e| e.to_string())?
 }
 
+/// Start of a text file for the side panel; `None` when it is not text.
+#[tauri::command]
+async fn preview_text(path: PathBuf) -> CmdResult<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || tsukimi_core::read_text_preview(&path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn open_path(app: tauri::AppHandle, path: PathBuf) -> CmdResult<()> {
     use tauri_plugin_opener::OpenerExt;
@@ -256,7 +265,8 @@ fn main() {
             mkdir,
             undo_last,
             open_path,
-            pick_image
+            pick_image,
+            preview_text
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Tsukimi");
