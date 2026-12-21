@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/tsukimi-core", "crates/tsukimi-cli"]
+members = ["crates/tsukimi-core", "crates/tsukimi-cli", "crates/tsukimi-app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,3 +14,7 @@ thiserror = "2"
 rayon = "1"
 tempfile = "3"
 clap = { version = "4", features = ["derive"] }
+dunce = "1"
+tauri = { version = "2", features = ["custom-protocol"] }
+tauri-build = { version = "2", features = [] }
+tauri-plugin-opener = "2"

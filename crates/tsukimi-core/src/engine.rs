@@ -92,27 +92,27 @@ impl Engine {
     pub fn mkdir(&self, path: &Path, actor: Actor) -> Result<JournalEntry> {
         let path = self.writable_target(path)?;
         fs::create_dir(&path).at(&path)?;
-        self.journal.record(actor, Op::Mkdir { path })
+        self.journal.record(actor, Op::Mkdir { path: display(&path) })
     }
 
     pub fn move_path(&self, from: &Path, to: &Path, actor: Actor) -> Result<JournalEntry> {
         let from = self.writable_existing(from)?;
         let to = self.writable_target(to)?;
         move_any(&from, &to)?;
-        self.journal.record(actor, Op::Move { from, to })
+        self.journal.record(actor, Op::Move { from: display(&from), to: display(&to) })
     }
 
     pub fn copy(&self, from: &Path, to: &Path, actor: Actor) -> Result<JournalEntry> {
         let from = self.scope.existing(from)?;
         let to = self.writable_target(to)?;
         copy_any(&from, &to)?;
-        self.journal.record(actor, Op::Copy { from, to })
+        self.journal.record(actor, Op::Copy { from: display(&from), to: display(&to) })
     }
 
     pub fn trash(&self, path: &Path, actor: Actor) -> Result<JournalEntry> {
         let path = self.writable_existing(path)?;
         let trash_id = self.trash.put(&path)?;
-        self.journal.record(actor, Op::Trash { path, trash_id })
+        self.journal.record(actor, Op::Trash { path: display(&path), trash_id })
     }
 
     /// Reverse one journal entry. The reversal is itself journaled.
@@ -191,6 +191,13 @@ impl Engine {
     }
 }
 
+/// Paths are resolved in Windows' verbatim form (`\\?\C:\...`) so that
+/// long paths work and comparisons are exact; people and agents read the
+/// ordinary form whenever it is representable.
+fn display(path: &Path) -> PathBuf {
+    dunce::simplified(path).to_owned()
+}
+
 fn ensure_free(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(_) => Err(Error::AlreadyExists(path.to_owned())),
@@ -212,13 +219,13 @@ fn info(path: PathBuf, meta: Option<fs::Metadata>) -> EntryInfo {
     };
     EntryInfo {
         name,
+        path: display(&path),
         size: meta.as_ref().filter(|m| m.is_file()).map(|m| m.len()),
         modified_unix_ms: meta
             .as_ref()
             .and_then(|m| m.modified().ok())
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_millis() as u64),
-        path,
         kind,
     }
 }
