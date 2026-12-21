@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::{Manager, State};
-use tsukimi_core::{Actor, DirSize, Engine, EntryInfo, JournalEntry, Scope, SearchResult};
+use tsukimi_core::{default_data_dir, Actor, DirSize, Engine, EntryInfo, JournalEntry, Scope, SearchResult};
 
 struct AppState {
     engine: Arc<Engine>,
@@ -174,6 +174,24 @@ async fn undo_last(state: State<'_, AppState>) -> CmdResult<JournalEntry> {
     blocking(&state, |e| e.undo_last(Actor::Human)).await
 }
 
+/// Let the person choose an image for the background. `None` when they
+/// close the dialog without choosing.
+#[tauri::command]
+async fn pick_image(app: tauri::AppHandle) -> CmdResult<Option<PathBuf>> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("背景画像")
+            .add_filter("画像", &["png", "jpg", "jpeg", "gif", "webp", "bmp"])
+            .blocking_pick_file()
+            .map(|p| p.into_path().map_err(|e| e.to_string()))
+            .transpose()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn open_path(app: tauri::AppHandle, path: PathBuf) -> CmdResult<()> {
     use tauri_plugin_opener::OpenerExt;
@@ -210,21 +228,12 @@ fn drives() -> Vec<Place> {
     }]
 }
 
-fn data_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("TSUKIMI_DATA_DIR") {
-        return d.into();
-    }
-    if let Some(d) = std::env::var_os("LOCALAPPDATA") {
-        return PathBuf::from(d).join("tsukimi");
-    }
-    home_dir().unwrap_or_default().join(".local/share/tsukimi")
-}
-
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let dir = data_dir();
+            let dir = default_data_dir();
             let engine = Engine::open(&dir, Scope::unrestricted())?;
             app.manage(AppState {
                 engine: Arc::new(engine),
@@ -246,7 +255,8 @@ fn main() {
             save_settings,
             mkdir,
             undo_last,
-            open_path
+            open_path,
+            pick_image
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Tsukimi");

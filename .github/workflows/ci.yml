@@ -19,9 +19,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
-      - run: node --test crates/tsukimi-app/ui-tests/rename-rules.test.mjs
+      - run: node --test crates/tsukimi-app/ui-tests/rename-rules.test.mjs crates/tsukimi-app/ui-tests/zoom.test.mjs
       - if: runner.os == 'Windows'
-        run: cargo build --release -p tsukimi-app -p tsukimi-cli
+        run: cargo build --release -p tsukimi-app -p tsukimi-cli -p tsukimi-mcp
       - if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
@@ -29,3 +29,4 @@ jobs:
           path: |
             target/release/tsukimi-app.exe
             target/release/tsukimi.exe
+            target/release/tsukimi-mcp.exe

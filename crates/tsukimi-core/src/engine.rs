@@ -1,4 +1,4 @@
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -107,12 +107,14 @@ impl Engine {
     // ---- changes (all journaled) ----------------------------------------
 
     pub fn mkdir(&self, path: &Path, actor: Actor) -> Result<JournalEntry> {
+        let _lock = self.lock()?;
         let path = self.writable_target(path)?;
         fs::create_dir(&path).at(&path)?;
         self.journal.record(actor, Op::Mkdir { path: display(&path) })
     }
 
     pub fn move_path(&self, from: &Path, to: &Path, actor: Actor) -> Result<JournalEntry> {
+        let _lock = self.lock()?;
         let from = self.writable_existing(from)?;
         let to = self.writable_target(to)?;
         move_any(&from, &to)?;
@@ -120,6 +122,7 @@ impl Engine {
     }
 
     pub fn copy(&self, from: &Path, to: &Path, actor: Actor) -> Result<JournalEntry> {
+        let _lock = self.lock()?;
         let from = self.scope.existing(from)?;
         let to = self.writable_target(to)?;
         copy_any(&from, &to)?;
@@ -127,6 +130,7 @@ impl Engine {
     }
 
     pub fn trash(&self, path: &Path, actor: Actor) -> Result<JournalEntry> {
+        let _lock = self.lock()?;
         let path = self.writable_existing(path)?;
         let trash_id = self.trash.put(&path)?;
         self.journal.record(actor, Op::Trash { path: display(&path), trash_id })
@@ -136,6 +140,7 @@ impl Engine {
     /// `items` are (existing path, new file name). Unchanged names are
     /// skipped. Nothing is touched unless the whole batch is valid.
     pub fn rename_batch(&self, items: &[(PathBuf, String)], actor: Actor) -> Result<JournalEntry> {
+        let _lock = self.lock()?;
         let mut pairs = Vec::new();
         for (path, new_name) in items {
             validate_name(new_name)?;
@@ -156,6 +161,11 @@ impl Engine {
 
     /// Reverse one journal entry. The reversal is itself journaled.
     pub fn undo(&self, id: &str, actor: Actor) -> Result<JournalEntry> {
+        let _lock = self.lock()?;
+        self.undo_locked(id, actor)
+    }
+
+    fn undo_locked(&self, id: &str, actor: Actor) -> Result<JournalEntry> {
         let entries = self.journal.entries()?;
         let target = entries
             .iter()
@@ -196,8 +206,27 @@ impl Engine {
         )
     }
 
-    /// Undo the most recent change that has not been undone yet.
+    /// Undo the most recent change that has not been undone yet, whoever
+    /// made it.
     pub fn undo_last(&self, actor: Actor) -> Result<JournalEntry> {
+        self.undo_last_where(actor, |_| true)
+    }
+
+    /// Undo the most recent change made by `by` that has not been undone
+    /// yet. An agent uses this so that its "undo" never reverses what the
+    /// person (or another agent) did in the meantime.
+    pub fn undo_last_by(&self, by: &Actor, actor: Actor) -> Result<JournalEntry> {
+        self.undo_last_where(actor, |e| &e.actor == by)
+    }
+
+    fn undo_last_where(
+        &self,
+        actor: Actor,
+        pick: impl Fn(&JournalEntry) -> bool,
+    ) -> Result<JournalEntry> {
+        // Find and undo under one lock, so two front ends pressing undo at
+        // the same moment cannot both pick the same entry.
+        let _lock = self.lock()?;
         let entries = self.journal.entries()?;
         let undone: Vec<&str> = entries
             .iter()
@@ -209,9 +238,27 @@ impl Engine {
         let last = entries
             .iter()
             .rev()
-            .find(|e| !matches!(e.op, Op::Undo { .. }) && !undone.contains(&e.id.as_str()))
+            .find(|e| {
+                !matches!(e.op, Op::Undo { .. }) && !undone.contains(&e.id.as_str()) && pick(e)
+            })
             .ok_or_else(|| Error::EntryNotFound("nothing to undo".into()))?;
-        self.undo(&last.id.clone(), actor)
+        self.undo_locked(&last.id.clone(), actor)
+    }
+
+    /// Serialize changes across every process that shares this data folder
+    /// (the GUI, the CLI and MCP servers). The lock is released when the
+    /// returned handle is dropped. Without it, two processes could undo the
+    /// same entry at once and reverse it twice.
+    fn lock(&self) -> Result<File> {
+        let path = self.data_dir.join("lock");
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .at(&path)?;
+        file.lock().at(&path)?;
+        Ok(file)
     }
 
     fn writable_existing(&self, path: &Path) -> Result<PathBuf> {

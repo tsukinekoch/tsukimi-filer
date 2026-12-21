@@ -203,3 +203,34 @@ fn search_matches_all_terms_case_insensitively() {
     assert_eq!(r.hits.len(), 1);
     assert!(r.truncated);
 }
+
+#[test]
+fn simultaneous_undo_last_from_two_front_ends_undoes_two_entries() {
+    // The GUI and an MCP server (separate engines on one data folder) both
+    // ask for "undo the latest" at the same moment. Without the cross-process
+    // lock both pick the same entry: one undoes it and the other fails, so
+    // two presses undo only one change.
+    for round in 0..30 {
+        let (tmp, engine) = setup(None);
+        for n in 0..2 {
+            engine.mkdir(&tmp.path().join(format!("work/d{n}")), agent()).unwrap();
+        }
+        let data = tmp.path().join("data");
+        let barrier = std::sync::Barrier::new(2);
+        let ok = std::thread::scope(|s| {
+            let hs: Vec<_> = (0..2)
+                .map(|_| {
+                    let (data, barrier) = (data.clone(), &barrier);
+                    s.spawn(move || {
+                        let e = Engine::open(&data, Scope::unrestricted()).unwrap();
+                        barrier.wait();
+                        e.undo_last(Actor::Human).is_ok()
+                    })
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().unwrap()).filter(|ok| *ok).count()
+        });
+        assert_eq!(ok, 2, "round {round}: both undos must succeed");
+        assert!(!tmp.path().join("work/d0").exists() && !tmp.path().join("work/d1").exists());
+    }
+}

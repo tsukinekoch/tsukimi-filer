@@ -1,0 +1,27 @@
+[package]
+name = "tsukimi-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "MCP server exposing the Tsukimi engine as tools for AI agents"
+
+[[bin]]
+name = "tsukimi-mcp"
+path = "src/main.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+tsukimi-core = { path = "../tsukimi-core" }
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+rmcp.workspace = true
+schemars.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+rmcp = { workspace = true, features = ["client", "transport-async-rw"] }
+tokio = { workspace = true, features = ["io-util"] }
