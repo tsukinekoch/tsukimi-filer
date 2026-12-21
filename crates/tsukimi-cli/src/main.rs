@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
-use tsukimi_core::{Actor, Engine, Scope};
+use tsukimi_core::{default_data_dir, Actor, Engine, Scope};
 
 #[derive(Parser)]
 #[command(name = "tsukimi", version, about)]
@@ -91,15 +91,4 @@ fn run(cli: Cli) -> Result<Value, Box<dyn std::error::Error>> {
         }
     };
     Ok(v)
-}
-
-fn default_data_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("TSUKIMI_DATA_DIR") {
-        return d.into();
-    }
-    if let Some(d) = std::env::var_os("LOCALAPPDATA") {
-        return PathBuf::from(d).join("tsukimi");
-    }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    home.join(".local/share/tsukimi")
 }

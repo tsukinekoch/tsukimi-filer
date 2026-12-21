@@ -2,6 +2,7 @@
 //! the MCP server. Every change goes through [`Engine`], so every change is
 //! journaled and can be undone no matter which front end made it.
 
+mod data_dir;
 mod dirsize;
 mod engine;
 mod error;
@@ -11,6 +12,7 @@ mod search;
 mod scope;
 mod trash;
 
+pub use data_dir::default_data_dir;
 pub use dirsize::{dir_size, DirSize};
 pub use engine::{Engine, EntryInfo, EntryKind};
 pub use error::{Error, Result};

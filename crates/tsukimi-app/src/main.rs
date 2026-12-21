@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::{Manager, State};
-use tsukimi_core::{Actor, DirSize, Engine, EntryInfo, JournalEntry, Scope, SearchResult};
+use tsukimi_core::{default_data_dir, Actor, DirSize, Engine, EntryInfo, JournalEntry, Scope, SearchResult};
 
 struct AppState {
     engine: Arc<Engine>,
@@ -210,21 +210,11 @@ fn drives() -> Vec<Place> {
     }]
 }
 
-fn data_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("TSUKIMI_DATA_DIR") {
-        return d.into();
-    }
-    if let Some(d) = std::env::var_os("LOCALAPPDATA") {
-        return PathBuf::from(d).join("tsukimi");
-    }
-    home_dir().unwrap_or_default().join(".local/share/tsukimi")
-}
-
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let dir = data_dir();
+            let dir = default_data_dir();
             let engine = Engine::open(&dir, Scope::unrestricted())?;
             app.manage(AppState {
                 engine: Arc::new(engine),
