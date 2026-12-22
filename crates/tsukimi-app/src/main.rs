@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod clip;
+mod shellmenu;
 
 use serde::Serialize;
 use tauri::{Manager, State};
@@ -225,6 +226,36 @@ async fn longest_inside(state: State<'_, AppState>, paths: Vec<PathBuf>) -> CmdR
     .await
 }
 
+/// Explorer's own menu for `paths` at the point (x, y) of the window
+/// (CSS pixels). Returns whether something from it was run.
+#[tauri::command]
+async fn shell_menu(
+    window: tauri::WebviewWindow,
+    paths: Vec<PathBuf>,
+    x: f64,
+    y: f64,
+    extended: bool,
+) -> CmdResult<bool> {
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let pos = window.inner_position().map_err(|e| e.to_string())?;
+    let (sx, sy) = (pos.x + (x * scale) as i32, pos.y + (y * scale) as i32);
+    #[cfg(windows)]
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    #[cfg(not(windows))]
+    let hwnd = 0isize;
+    let (tx, rx) = std::sync::mpsc::channel();
+    // The menu runs its own message loop on the window's thread.
+    window
+        .run_on_main_thread(move || {
+            let _ = tx.send(shellmenu::show(hwnd, &paths, sx, sy, extended));
+        })
+        .map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || rx.recv())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn extract_all(
     state: State<'_, AppState>,
@@ -386,6 +417,7 @@ fn main() {
             mkdir_tree,
             extract_all,
             longest_inside,
+            shell_menu,
             compare,
             undo_last,
             open_path,

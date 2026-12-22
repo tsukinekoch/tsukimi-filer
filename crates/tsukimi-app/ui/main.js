@@ -743,7 +743,21 @@ function itemMenu(ev, e) {
     e.kind === "dir" && !many && !locked ? { label: "このフォルダの形を型にする", action: () => saveAsTemplate(e.path) } : null,
     isImage && !locked ? { label: "背景画像にする", action: () => setBackgroundImage(e.path) } : null,
     { label: "パスをコピー", action: () => navigator.clipboard.writeText(items.map((x) => x.path).join("\r\n")).then(() => toast("パスをコピーした")) },
+    SHELL_MENU && !inZip(e.path) ? "-" : null,
+    SHELL_MENU && !inZip(e.path) ? { label: "その他（Explorer のメニュー）", key: "Shift+右クリック", action: () => shellMenu(items, ev.clientX, ev.clientY, false) } : null,
   ].filter(Boolean));
+}
+
+// Explorer's own right-click menu (Windows): entries from other apps such
+// as 7-Zip or "Send to". What it does is not in Tsukimi's history, so
+// Ctrl+Z cannot take it back.
+const SHELL_MENU = /Windows/.test(navigator.userAgent);
+async function shellMenu(items, x, y, extended) {
+  if (new Set(items.map((x) => parentOf(x.path))).size > 1) return toast("Explorer のメニューは同じフォルダのものだけで出せる");
+  try {
+    const ran = await invoke("shell_menu", { paths: items.map((x) => x.path), x, y, extended });
+    if (ran) setTimeout(refreshAll, 400); // let the other app start its work
+  } catch (err) { toast("Explorer のメニューを出せなかった: " + err); }
 }
 
 function compareItems(t, items, ev) {
@@ -874,7 +888,10 @@ for (const host of [$("list"), $("tabs"), $("crumbs")]) {
 $("list").addEventListener("contextmenu", (ev) => {
   ev.preventDefault();
   const it = itemAt(ev.target);
-  if (it) itemMenu(ev, tab().view[+it.dataset.index]);
+  const e = it ? tab().view[+it.dataset.index] : null;
+  // Shift+right-click goes straight to Explorer's menu, with its extra entries.
+  if (e && ev.shiftKey && SHELL_MENU && !inZip(e.path)) shellMenu(targets(tab()), ev.clientX, ev.clientY, true);
+  else if (e) itemMenu(ev, e);
   else backgroundMenu(ev);
 });
 $("list").addEventListener("mousedown", (ev) => {

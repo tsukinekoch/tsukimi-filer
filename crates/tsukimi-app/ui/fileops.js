@@ -144,7 +144,7 @@ export async function transfer(mode, paths, dir) {
 async function longPathsOk(items) {
   if (!items.some((it) => it.to.includes("\\"))) return true; // not Windows
   let inside = [];
-  try { inside = await invoke("longest_inside", { paths: items.map((it) => it.from) }); } catch { /* check the names alone */ }
+  try { inside = (await invoke("longest_inside", { paths: items.map((it) => it.from) })) ?? []; } catch { /* check the names alone */ }
   const long = items.map((it, i) => ({ it, len: it.to.length + (inside[i] ?? 0) })).filter((x) => x.len >= MAX_PATH || tooLong(x.it.to));
   if (!long.length) return true;
   const worst = long.reduce((a, b) => (b.len > a.len ? b : a));
