@@ -61,6 +61,8 @@ claude mcp add tsukimi -- C:\path\to\tsukimi-mcp.exe --agent claude --root C:\Us
 | Enter / ダブルクリック | 開く（フォルダの中クリックは新しいタブ） |
 | Alt+← / Alt+→ / Alt+↑, Backspace | 戻る / 進む / 上へ |
 | Delete | Tsukimi のゴミ箱へ |
+| Ctrl+C / Ctrl+X / Ctrl+V | コピー / 切り取り / 貼り付け（Windows ではエクスプローラーとの間でも使える）。名前がぶつかったら「置き換え・両方残す・とばす」を選べる |
+| ドラッグ | フォルダやタブの上に落とすと移動（別のドライブならコピー。Ctrl でコピー、Shift で移動）。タブの上で少し待つとそのタブが開く |
 | F2 / Ctrl+Shift+N | 名前の変更 / 新しいフォルダ |
 | Ctrl+Z | 直前の操作を取り消す |
 | Ctrl+L / F5 | アドレス欄 / 再読み込み |

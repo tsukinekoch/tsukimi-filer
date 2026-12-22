@@ -12,6 +12,8 @@ pub enum Error {
     OutOfScope(PathBuf),
     #[error("invalid path: {0}")]
     InvalidPath(PathBuf),
+    #[error("cannot put a folder inside itself: {0}")]
+    IntoItself(PathBuf),
     #[error("destination already exists: {0}")]
     AlreadyExists(PathBuf),
     #[error("journal entry not found: {0}")]

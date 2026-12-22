@@ -234,3 +234,104 @@ fn simultaneous_undo_last_from_two_front_ends_undoes_two_entries() {
         assert!(!tmp.path().join("work/d0").exists() && !tmp.path().join("work/d1").exists());
     }
 }
+
+mod transfer {
+    use super::*;
+    use tsukimi_core::{TransferItem, TransferMode};
+
+    fn item(from: &Path, to: &Path, replace: bool) -> TransferItem {
+        TransferItem { from: from.into(), to: to.into(), replace }
+    }
+
+    #[test]
+    fn paste_of_several_files_undoes_in_one_step() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        fs::create_dir(w.join("dest")).unwrap();
+        write(&w.join("a.txt"), "a");
+        write(&w.join("b.txt"), "b");
+        let r = engine
+            .transfer(
+                TransferMode::Move,
+                &[item(&w.join("a.txt"), &w.join("dest/a.txt"), false), item(&w.join("b.txt"), &w.join("dest/b.txt"), false)],
+                Actor::Human,
+            )
+            .unwrap();
+        assert_eq!((r.done, r.failed.len()), (2, 0));
+        assert!(w.join("dest/a.txt").exists() && w.join("dest/b.txt").exists());
+        engine.undo_last(Actor::Human).unwrap();
+        assert!(w.join("a.txt").exists() && w.join("b.txt").exists(), "one undo brings both back");
+        assert!(!w.join("dest/a.txt").exists());
+    }
+
+    #[test]
+    fn replace_sends_the_old_file_to_the_trash_and_undo_brings_it_back() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        fs::create_dir(w.join("dest")).unwrap();
+        write(&w.join("a.txt"), "new");
+        write(&w.join("dest/a.txt"), "old");
+        let r = engine.transfer(TransferMode::Copy, &[item(&w.join("a.txt"), &w.join("dest/a.txt"), true)], Actor::Human).unwrap();
+        assert_eq!(r.done, 1);
+        assert_eq!(fs::read_to_string(w.join("dest/a.txt")).unwrap(), "new");
+        engine.undo_last(Actor::Human).unwrap();
+        assert_eq!(fs::read_to_string(w.join("dest/a.txt")).unwrap(), "old");
+    }
+
+    #[test]
+    fn a_taken_name_without_replace_fails_alone() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        fs::create_dir(w.join("dest")).unwrap();
+        write(&w.join("a.txt"), "a");
+        write(&w.join("b.txt"), "b");
+        write(&w.join("dest/a.txt"), "keep");
+        let r = engine
+            .transfer(
+                TransferMode::Copy,
+                &[item(&w.join("a.txt"), &w.join("dest/a.txt"), false), item(&w.join("b.txt"), &w.join("dest/b.txt"), false)],
+                Actor::Human,
+            )
+            .unwrap();
+        assert_eq!((r.done, r.failed.len()), (1, 1));
+        assert_eq!(fs::read_to_string(w.join("dest/a.txt")).unwrap(), "keep");
+        assert!(w.join("dest/b.txt").exists());
+    }
+
+    #[test]
+    fn a_folder_cannot_go_inside_itself() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        fs::create_dir_all(w.join("f/sub")).unwrap();
+        for mode in [TransferMode::Copy, TransferMode::Move] {
+            let r = engine.transfer(mode, &[item(&w.join("f"), &w.join("f/sub/f"), false)], Actor::Human).unwrap();
+            assert_eq!(r.done, 0);
+            assert!(r.failed[0].error.contains("inside itself"));
+            assert!(r.entry.is_none());
+        }
+        assert!(!w.join("f/sub/f").exists());
+    }
+
+    #[test]
+    fn copying_a_folder_copies_its_contents() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        fs::create_dir_all(w.join("f/sub")).unwrap();
+        write(&w.join("f/sub/x.txt"), "x");
+        engine.transfer(TransferMode::Copy, &[item(&w.join("f"), &w.join("g"), false)], Actor::Human).unwrap();
+        assert_eq!(fs::read_to_string(w.join("g/sub/x.txt")).unwrap(), "x");
+        assert!(w.join("f/sub/x.txt").exists());
+    }
+
+    #[test]
+    fn transfer_respects_the_scope() {
+        let (tmp, engine) = setup(Some("work"));
+        let w = tmp.path().join("work");
+        write(&w.join("a.txt"), "a");
+        let r = engine
+            .transfer(TransferMode::Move, &[item(&w.join("a.txt"), &tmp.path().join("work-secret/a.txt"), false)], agent())
+            .unwrap();
+        assert_eq!(r.done, 0);
+        assert!(w.join("a.txt").exists());
+    }
+}

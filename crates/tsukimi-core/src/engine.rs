@@ -24,6 +24,38 @@ pub enum EntryKind {
     Other,
 }
 
+/// One file or folder of a paste or a drop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct TransferItem {
+    pub from: PathBuf,
+    pub to: PathBuf,
+    /// Send what is already at `to` to the trash first.
+    #[serde(default)]
+    pub replace: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferMode {
+    Copy,
+    Move,
+}
+
+/// What a transfer did. Items that failed are listed; the rest were done
+/// and are undone together through `entry`.
+#[derive(Debug, Clone, Serialize)]
+pub struct TransferReport {
+    pub entry: Option<JournalEntry>,
+    pub done: usize,
+    pub failed: Vec<TransferFailure>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TransferFailure {
+    pub from: PathBuf,
+    pub error: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct EntryInfo {
     pub name: String,
@@ -129,6 +161,58 @@ impl Engine {
         self.journal.record(actor, Op::Copy { from: display(&from), to: display(&to) })
     }
 
+    /// Copy or move many items as one undoable step. An item that fails
+    /// (it vanished, its target is taken, a folder would go inside itself)
+    /// is reported and the others still go ahead.
+    pub fn transfer(&self, mode: TransferMode, items: &[TransferItem], actor: Actor) -> Result<TransferReport> {
+        let _lock = self.lock()?;
+        let mut steps = Vec::new();
+        let mut failed = Vec::new();
+        let mut done = 0;
+        for item in items {
+            match self.transfer_one(mode, item, &mut steps) {
+                Ok(()) => done += 1,
+                Err(e) => failed.push(TransferFailure { from: item.from.clone(), error: e.to_string() }),
+            }
+        }
+        let entry = if steps.is_empty() { None } else { Some(self.journal.record(actor, Op::Batch { steps })?) };
+        Ok(TransferReport { entry, done, failed })
+    }
+
+    fn transfer_one(&self, mode: TransferMode, item: &TransferItem, steps: &mut Vec<Op>) -> Result<()> {
+        let from = match mode {
+            TransferMode::Move => self.writable_existing(&item.from)?,
+            TransferMode::Copy => self.scope.existing(&item.from)?,
+        };
+        let to = self.guard_data_dir(self.scope.target(&item.to)?)?;
+        if to == from {
+            return Ok(()); // moving onto itself: nothing to do
+        }
+        if to.starts_with(&from) {
+            return Err(Error::IntoItself(from));
+        }
+        if item.replace && fs::symlink_metadata(&to).is_ok() {
+            let trash_id = self.trash.put(&to)?;
+            steps.push(Op::Trash { path: display(&to), trash_id });
+        }
+        ensure_free(&to)?;
+        match mode {
+            TransferMode::Copy => {
+                if let Err(e) = copy_any(&from, &to) {
+                    // Do not leave half a folder behind.
+                    let _ = remove_any(&to);
+                    return Err(e);
+                }
+                steps.push(Op::Copy { from: display(&from), to: display(&to) });
+            }
+            TransferMode::Move => {
+                move_any(&from, &to)?;
+                steps.push(Op::Move { from: display(&from), to: display(&to) });
+            }
+        }
+        Ok(())
+    }
+
     pub fn trash(&self, path: &Path, actor: Actor) -> Result<JournalEntry> {
         let _lock = self.lock()?;
         let path = self.writable_existing(path)?;
@@ -177,7 +261,20 @@ impl Engine {
         {
             return Err(Error::NotUndoable(id.to_owned()));
         }
-        match &target.op {
+        if matches!(target.op, Op::Undo { .. }) {
+            return Err(Error::NotUndoable(id.to_owned()));
+        }
+        self.reverse(&target.op)?;
+        self.journal.record(
+            actor,
+            Op::Undo {
+                target: id.to_owned(),
+            },
+        )
+    }
+
+    fn reverse(&self, op: &Op) -> Result<()> {
+        match op {
             Op::Mkdir { path } => fs::remove_dir(path).at(path)?,
             Op::Move { from, to } => {
                 ensure_free(from)?;
@@ -196,14 +293,14 @@ impl Engine {
                 check_batch(&back)?;
                 apply_batch(&back)?;
             }
-            Op::Undo { .. } => return Err(Error::NotUndoable(id.to_owned())),
+            Op::Batch { steps } => {
+                for step in steps.iter().rev() {
+                    self.reverse(step)?;
+                }
+            }
+            Op::Undo { .. } => {}
         }
-        self.journal.record(
-            actor,
-            Op::Undo {
-                target: id.to_owned(),
-            },
-        )
+        Ok(())
     }
 
     /// Undo the most recent change that has not been undone yet, whoever

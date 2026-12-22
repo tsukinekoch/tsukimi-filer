@@ -25,6 +25,9 @@ pub enum Op {
     Trash { path: PathBuf, trash_id: String },
     /// Several renames inside their own folders, applied and undone as one.
     RenameBatch { pairs: Vec<RenamePair> },
+    /// Several steps from one action (a paste or a drop), undone together
+    /// in reverse order.
+    Batch { steps: Vec<Op> },
     Undo { target: String },
 }
 

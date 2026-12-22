@@ -19,3 +19,6 @@ serde_json.workspace = true
 tauri.workspace = true
 tauri-plugin-opener.workspace = true
 tauri-plugin-dialog.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+clipboard-win = { version = "5", features = ["std"] }

@@ -12,9 +12,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod clip;
+
 use serde::Serialize;
 use tauri::{Manager, State};
-use tsukimi_core::{default_data_dir, Actor, DirSize, Engine, EntryInfo, JournalEntry, Scope, SearchResult};
+use tsukimi_core::{
+    default_data_dir, Actor, DirSize, Engine, EntryInfo, JournalEntry, Scope, SearchResult, TransferItem, TransferMode,
+    TransferReport,
+};
 
 struct AppState {
     engine: Arc<Engine>,
@@ -192,6 +197,34 @@ async fn pick_image(app: tauri::AppHandle) -> CmdResult<Option<PathBuf>> {
     .map_err(|e| e.to_string())?
 }
 
+/// Copy or move items as one undoable step (a paste or a drop).
+#[tauri::command]
+async fn transfer(state: State<'_, AppState>, mode: TransferMode, items: Vec<TransferItem>) -> CmdResult<TransferReport> {
+    blocking(&state, move |e| e.transfer(mode, &items, Actor::Human)).await
+}
+
+/// Look up several paths at once; `None` for a path that does not exist.
+/// Used to find name clashes before a paste.
+#[tauri::command]
+async fn stat_many(state: State<'_, AppState>, paths: Vec<PathBuf>) -> CmdResult<Vec<Option<EntryInfo>>> {
+    blocking(&state, move |e| Ok(paths.iter().map(|p| e.stat(p).ok()).collect())).await
+}
+
+#[tauri::command]
+async fn clip_write(paths: Vec<PathBuf>, cut: bool) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || clip::write(&paths, cut)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn clip_read() -> CmdResult<Option<clip::ClipFiles>> {
+    tauri::async_runtime::spawn_blocking(clip::read).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn clip_clear() -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(clip::clear).await.map_err(|e| e.to_string())?
+}
+
 /// Start of a text file for the side panel; `None` when it is not text.
 #[tauri::command]
 async fn preview_text(path: PathBuf) -> CmdResult<Option<String>> {
@@ -266,7 +299,12 @@ fn main() {
             undo_last,
             open_path,
             pick_image,
-            preview_text
+            preview_text,
+            transfer,
+            stat_many,
+            clip_write,
+            clip_read,
+            clip_clear
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Tsukimi");

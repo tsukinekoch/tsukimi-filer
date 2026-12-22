@@ -15,7 +15,7 @@ mod trash;
 
 pub use data_dir::default_data_dir;
 pub use dirsize::{dir_size, DirSize};
-pub use engine::{Engine, EntryInfo, EntryKind};
+pub use engine::{Engine, EntryInfo, EntryKind, TransferFailure, TransferItem, TransferMode, TransferReport};
 pub use error::{Error, Result};
 pub use journal::{Actor, JournalEntry, Op, RenamePair};
 pub use preview::{read_text_preview, text_preview, PREVIEW_BYTES};

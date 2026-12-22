@@ -21,6 +21,11 @@ import { openBatchRename } from "./rename-dialog.js";
 import { clampZoom, wheelFactor, metrics, textScale, anchoredScrollTop, listShape, anchoredScrollLeft } from "./zoom.js";
 import { MODES, initViewMenu, renderViewButton, isViewMenuOpen, closeViewMenu } from "./viewmenu.js";
 import { renderInfo, resetInfo } from "./infopanel.js";
+import { initFileOps, toClipboard, pasteInto, transfer, dropMode, isCut } from "./fileops.js";
+
+const MIME_FILES = "application/x-tsukimi-files";
+let dragging = null; // paths being dragged from this window
+let busyText = null;
 
 const GRID_PAD = 4;
 const LIST_PAD = 4;
@@ -221,6 +226,7 @@ function renderTabs() {
       el("span", { class: "title" }, (t.search ? "🔍 " : "") + baseName(t.path)),
       t.status === "loading" || t.search?.status === "loading" ? el("span", { class: "busy" }) : null,
       el("button", { class: "close", title: "閉じる (Ctrl+W)", onclick: () => closeTab(t.id) }, "✕"));
+    e.dataset.id = t.id;
     e.onmousedown = (ev) => {
       if (ev.button === 1) { ev.preventDefault(); closeTab(t.id); }
       else if (ev.button === 0 && !ev.target.closest(".close")) activate(t.id);
@@ -319,7 +325,7 @@ function renderRows() {
       const e = t.view[i];
       const sz = sizeText(e);
       const row = el("div", {
-        class: "row " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : ""),
+        class: "row " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (isCut(e.path) ? " cut" : ""),
         dataset: { index: i }, draggable: "true",
       },
       el("div", { class: "namecell" }, iconFor(e), nameCell(e, "name")),
@@ -337,7 +343,7 @@ function renderRows() {
     for (let i = firstCol * perCol; i < last; i++) {
       const e = t.view[i];
       const item = el("div", {
-        class: "item " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : ""),
+        class: "item " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (isCut(e.path) ? " cut" : ""),
         dataset: { index: i }, draggable: "true", title: e.path,
       }, iconFor(e), nameCell(e, "name"));
       item.style.left = LIST_PAD + Math.floor(i / perCol) * w + "px";
@@ -363,7 +369,7 @@ function renderRows() {
         img.onerror = () => { thumb.className = "thumb"; thumb.replaceChildren(iconFor(e)); };
       }
       const tile = el("div", {
-        class: "tile " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : ""),
+        class: "tile " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (isCut(e.path) ? " cut" : ""),
         dataset: { index: i }, draggable: "true", title: e.path,
       }, thumb, nameCell(e, "label"),
       mode() === "large" ? el("div", { class: "meta" }, sizeText(e).text) : null);
@@ -399,6 +405,7 @@ function renderStatus() {
     for (const e of t.view) if (t.selected.has(e.path)) bytes += e.kind === "dir" ? sizeCache.get(e.path)?.bytes ?? 0 : e.size ?? 0;
     parts.push(`${t.selected.size} 個選択 (${fmtSize(bytes)})`);
   }
+  if (busyText) parts.push(busyText);
   if (sizeQueue.length || sizeRunning) parts.push(`容量を計算中… 残り ${sizeQueue.length + sizeRunning}`);
   $("status").textContent = parts.join("　");
 }
@@ -609,6 +616,10 @@ function itemMenu(ev, e) {
     e.kind === "dir" ? { label: "新しいタブで開く", key: "中クリック", action: () => newTab(e.path, false) } : null,
     t.search ? { label: "この場所を開く", action: () => navigate(t, parentOf(e.path)) } : null,
     "-",
+    { label: "切り取り", key: "Ctrl+X", action: () => toClipboard(items.map((x) => x.path), true) },
+    { label: "コピー", key: "Ctrl+C", action: () => toClipboard(items.map((x) => x.path), false) },
+    e.kind === "dir" && !many ? { label: "このフォルダに貼り付け", action: () => pasteInto(e.path) } : null,
+    "-",
     { label: many ? `${items.length} 件の名前を一括変更` : "名前の変更", key: "F2", action: renameItems },
     { label: "ゴミ箱へ", key: "Delete", action: trashSelected },
     "-",
@@ -621,6 +632,7 @@ function itemMenu(ev, e) {
 function backgroundMenu(ev) {
   const t = tab();
   showMenu(ev.clientX, ev.clientY, [
+    { label: "貼り付け", key: "Ctrl+V", action: () => pasteInto(t.path) },
     { label: "新しいフォルダ", key: "Ctrl+Shift+N", action: newFolder },
     { label: "すべて選択", key: "Ctrl+A", action: () => { t.selected = new Set(t.view.map((e) => e.path)); scheduleRows(); } },
     { label: "再読み込み", key: "F5", action: refreshAll },
@@ -670,11 +682,64 @@ $("rows").addEventListener("auxclick", (ev) => {
 });
 $("rows").addEventListener("dragstart", (ev) => {
   const t = tab();
-  const dirs = targets(t).filter((e) => e.kind === "dir").map((e) => e.path);
-  if (!dirs.length) return ev.preventDefault();
-  ev.dataTransfer.setData(MIME_PATHS, JSON.stringify(dirs));
-  ev.dataTransfer.effectAllowed = "link";
+  const items = targets(t);
+  if (!items.length) return ev.preventDefault();
+  dragging = items.map((e) => e.path);
+  ev.dataTransfer.setData(MIME_FILES, JSON.stringify(dragging));
+  // Folders can also be dropped on the sidebar to pin them.
+  const dirs = items.filter((e) => e.kind === "dir").map((e) => e.path);
+  if (dirs.length) ev.dataTransfer.setData(MIME_PATHS, JSON.stringify(dirs));
+  ev.dataTransfer.effectAllowed = "all";
 });
+addEventListener("dragend", () => { dragging = null; clearDropMarks(); });
+
+// ---------- drop: onto a folder in the list, the list itself, or a tab ----------
+function clearDropMarks() { for (const x of document.querySelectorAll(".drop-target")) x.classList.remove("drop-target"); }
+
+/** Where a drop at this element would go, or null. */
+function dropDir(target) {
+  if (!dragging) return null;
+  const tabEl = target.closest?.(".tab");
+  if (tabEl) return state.tabs.find((x) => String(x.id) === tabEl.dataset.id)?.path ?? null;
+  const it = target.closest?.(".row, .tile, .item");
+  const t = tab();
+  if (it) {
+    const e = t.view[+it.dataset.index];
+    if (e?.kind === "dir" && !dragging.includes(e.path)) return e.path;
+    if (e && dragging.includes(e.path)) return null;
+  }
+  if (target.closest?.("#list") && !t.search) return t.path;
+  return null;
+}
+
+let springTimer = 0, springTab = null;
+for (const host of [$("list"), $("tabs")]) {
+  host.addEventListener("dragover", (ev) => {
+    const dir = dropDir(ev.target);
+    if (!dir || (dir === tab().path && dragging.every((p) => parentOf(p) === dir) && !ev.ctrlKey)) { clearDropMarks(); return; }
+    ev.preventDefault();
+    const mode = dropMode(ev, dragging, dir);
+    ev.dataTransfer.dropEffect = mode;
+    const mark = ev.target.closest(".tab, .row.dir, .tile.dir, .item.dir") ?? $("list");
+    if (!mark.classList.contains("drop-target")) { clearDropMarks(); mark.classList.add("drop-target"); }
+    // Hovering over a tab for a moment opens it, so you can drop deeper.
+    const tabEl = ev.target.closest(".tab");
+    if (tabEl && springTab !== tabEl.dataset.id) {
+      springTab = tabEl.dataset.id; clearTimeout(springTimer);
+      springTimer = setTimeout(() => { const x = state.tabs.find((y) => String(y.id) === springTab); if (x && dragging) activate(x.id); }, 700);
+    } else if (!tabEl) { springTab = null; clearTimeout(springTimer); }
+  });
+  host.addEventListener("drop", (ev) => {
+    const dir = dropDir(ev.target);
+    clearDropMarks(); clearTimeout(springTimer); springTab = null;
+    if (!dir) return;
+    ev.preventDefault();
+    const paths = dragging;
+    dragging = null;
+    transfer(dropMode(ev, paths, dir), paths, dir);
+  });
+}
+
 $("list").addEventListener("contextmenu", (ev) => {
   ev.preventDefault();
   const it = itemAt(ev.target);
@@ -728,6 +793,13 @@ $("undo").onclick = undo;
 $("theme").onclick = openAppearance;
 $("pin").onclick = (ev) => { const r = ev.currentTarget.getBoundingClientRect(); pinMenu(r.left, r.bottom + 4, tab().path); };
 initVideoPeek(() => scheduleRows());
+initFileOps({
+  refresh: refreshAll,
+  render: scheduleRows,
+  status: (text) => { busyText = text; renderStatus(); },
+  // After a paste, select what arrived in every tab showing that folder.
+  select: (dir, paths) => { for (const x of state.tabs) if (x.path === dir) x.selected = new Set(paths); },
+});
 addEventListener("blur", stopPeek);
 addEventListener("focus", () => scheduleRows());
 initViewMenu({ getMode: mode, setMode, getInfo: () => !!settings.view.info, toggleInfo });
@@ -801,6 +873,9 @@ document.addEventListener("keydown", (ev) => {
   if (key === "Delete") { handled(); return trashSelected(); }
   if (key === "F2") { handled(); return renameItems(); }
   if (ctrl && key.toLowerCase() === "z") { handled(); return undo(); }
+  if (ctrl && !ev.shiftKey && key.toLowerCase() === "c") { handled(); return toClipboard(targets(t).map((x) => x.path), false); }
+  if (ctrl && !ev.shiftKey && key.toLowerCase() === "x") { handled(); return toClipboard(targets(t).map((x) => x.path), true); }
+  if (ctrl && !ev.shiftKey && key.toLowerCase() === "v") { handled(); return pasteInto(t.path); }
   if (ctrl && key.toLowerCase() === "a") { handled(); t.selected = new Set(t.view.map((e) => e.path)); return scheduleRows(); }
   if (ctrl && ev.shiftKey && key.toLowerCase() === "n") { handled(); return newFolder(); }
 });
