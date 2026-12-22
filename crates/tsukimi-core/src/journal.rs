@@ -19,16 +19,33 @@ pub enum Actor {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Op {
-    Mkdir { path: PathBuf },
-    Move { from: PathBuf, to: PathBuf },
-    Copy { from: PathBuf, to: PathBuf },
-    Trash { path: PathBuf, trash_id: String },
+    Mkdir {
+        path: PathBuf,
+    },
+    Move {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    Copy {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    Trash {
+        path: PathBuf,
+        trash_id: String,
+    },
     /// Several renames inside their own folders, applied and undone as one.
-    RenameBatch { pairs: Vec<RenamePair> },
+    RenameBatch {
+        pairs: Vec<RenamePair>,
+    },
     /// Several steps from one action (a paste or a drop), undone together
     /// in reverse order.
-    Batch { steps: Vec<Op> },
-    Undo { target: String },
+    Batch {
+        steps: Vec<Op>,
+    },
+    Undo {
+        target: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,7 +71,11 @@ pub(crate) struct Journal {
 
 impl Journal {
     pub fn open(path: PathBuf) -> Result<Self> {
-        OpenOptions::new().create(true).append(true).open(&path).at(&path)?;
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .at(&path)?;
         Ok(Self { path })
     }
 

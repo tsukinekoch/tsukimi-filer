@@ -30,10 +30,17 @@ mod imp {
     pub fn write(paths: &[PathBuf], cut: bool) -> Result<(), String> {
         let _open = Clipboard::new_attempts(10).map_err(|e| e.to_string())?;
         raw::empty().map_err(|e| e.to_string())?;
-        let names: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        let names: Vec<String> = paths
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
         raw::set_file_list(&names).map_err(|e| e.to_string())?;
         if let Some(fmt) = drop_effect_format() {
-            let effect = if cut { DROPEFFECT_MOVE } else { DROPEFFECT_COPY };
+            let effect = if cut {
+                DROPEFFECT_MOVE
+            } else {
+                DROPEFFECT_COPY
+            };
             raw::set_without_clear(fmt, &effect.to_le_bytes()).map_err(|e| e.to_string())?;
         }
         Ok(())

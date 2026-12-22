@@ -66,7 +66,7 @@ claude mcp add tsukimi -- C:\path\to\tsukimi-mcp.exe --agent claude --root C:\Us
 | F2 / Ctrl+Shift+N | 名前の変更 / 新しいフォルダ |
 | Ctrl+Z | 直前の操作を取り消す |
 | Ctrl+L / F5 | アドレス欄 / 再読み込み |
-| Ctrl+F | 検索（入力で今のフォルダを絞り込み、Enter でサブフォルダまで検索、Esc でやめる） |
+| Ctrl+F | 検索（入力で今のフォルダを絞り込み、Enter でサブフォルダまで検索、Esc でやめる）。下に出る札で「今日・図面・10MB以上・中身も探す」などを足せる。☆ 保存でサイドバーに残る |
 | Ctrl+Shift+1 / 2 / 3 / 4 | 詳細 / 一覧 / ボックス / 大きいボックス表示（ツールバーの表示ボタンからも選べる） |
 | Space | 大きく見る（← → で前後、Enter で開く、Space / Esc で閉じる） |
 | Ctrl+P | 前に開いたフォルダへ名前の一部で飛ぶ（Ctrl+Enter で新しいタブ、Shift+Delete で候補から消す） |

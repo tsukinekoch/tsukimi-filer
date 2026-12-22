@@ -61,7 +61,10 @@ fn walk(dir: &Path) -> DirSize {
         .into_par_iter()
         .map(|entry| {
             let Ok(entry) = entry else {
-                return DirSize { errors: 1, ..Default::default() };
+                return DirSize {
+                    errors: 1,
+                    ..Default::default()
+                };
             };
             match entry.metadata() {
                 Ok(m) if m.is_dir() && !m.is_symlink() => walk(&entry.path()),
@@ -70,7 +73,10 @@ fn walk(dir: &Path) -> DirSize {
                     files: 1,
                     ..Default::default()
                 },
-                Err(_) => DirSize { errors: 1, ..Default::default() },
+                Err(_) => DirSize {
+                    errors: 1,
+                    ..Default::default()
+                },
             }
         })
         .reduce(DirSize::default, Add::add)

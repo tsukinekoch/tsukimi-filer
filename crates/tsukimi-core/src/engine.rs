@@ -11,8 +11,8 @@ use std::sync::atomic::AtomicBool;
 
 use crate::journal::{Actor, Journal, JournalEntry, Op, RenamePair};
 use crate::rename::{apply_batch, check_batch, validate_name};
-use crate::search::{self, SearchResult};
 use crate::scope::Scope;
+use crate::search::{self, SearchFilter, SearchResult};
 use crate::trash::Trash;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -128,8 +128,20 @@ impl Engine {
         limit: usize,
         cancel: &AtomicBool,
     ) -> Result<SearchResult> {
+        self.search_with(root, query, &SearchFilter::default(), limit, cancel)
+    }
+
+    /// [`Engine::search`] with extra conditions (type, date, size, contents).
+    pub fn search_with(
+        &self,
+        root: &Path,
+        query: &str,
+        filter: &SearchFilter,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> Result<SearchResult> {
         let root = self.scope.existing(root)?;
-        Ok(search::search(&root, query, limit, cancel))
+        Ok(search::search(&root, query, filter, limit, cancel))
     }
 
     pub fn history(&self) -> Result<Vec<JournalEntry>> {
@@ -142,7 +154,12 @@ impl Engine {
         let _lock = self.lock()?;
         let path = self.writable_target(path)?;
         fs::create_dir(&path).at(&path)?;
-        self.journal.record(actor, Op::Mkdir { path: display(&path) })
+        self.journal.record(
+            actor,
+            Op::Mkdir {
+                path: display(&path),
+            },
+        )
     }
 
     pub fn move_path(&self, from: &Path, to: &Path, actor: Actor) -> Result<JournalEntry> {
@@ -150,7 +167,13 @@ impl Engine {
         let from = self.writable_existing(from)?;
         let to = self.writable_target(to)?;
         move_any(&from, &to)?;
-        self.journal.record(actor, Op::Move { from: display(&from), to: display(&to) })
+        self.journal.record(
+            actor,
+            Op::Move {
+                from: display(&from),
+                to: display(&to),
+            },
+        )
     }
 
     pub fn copy(&self, from: &Path, to: &Path, actor: Actor) -> Result<JournalEntry> {
@@ -158,13 +181,24 @@ impl Engine {
         let from = self.scope.existing(from)?;
         let to = self.writable_target(to)?;
         copy_any(&from, &to)?;
-        self.journal.record(actor, Op::Copy { from: display(&from), to: display(&to) })
+        self.journal.record(
+            actor,
+            Op::Copy {
+                from: display(&from),
+                to: display(&to),
+            },
+        )
     }
 
     /// Copy or move many items as one undoable step. An item that fails
     /// (it vanished, its target is taken, a folder would go inside itself)
     /// is reported and the others still go ahead.
-    pub fn transfer(&self, mode: TransferMode, items: &[TransferItem], actor: Actor) -> Result<TransferReport> {
+    pub fn transfer(
+        &self,
+        mode: TransferMode,
+        items: &[TransferItem],
+        actor: Actor,
+    ) -> Result<TransferReport> {
         let _lock = self.lock()?;
         let mut steps = Vec::new();
         let mut failed = Vec::new();
@@ -172,14 +206,30 @@ impl Engine {
         for item in items {
             match self.transfer_one(mode, item, &mut steps) {
                 Ok(()) => done += 1,
-                Err(e) => failed.push(TransferFailure { from: item.from.clone(), error: e.to_string() }),
+                Err(e) => failed.push(TransferFailure {
+                    from: item.from.clone(),
+                    error: e.to_string(),
+                }),
             }
         }
-        let entry = if steps.is_empty() { None } else { Some(self.journal.record(actor, Op::Batch { steps })?) };
-        Ok(TransferReport { entry, done, failed })
+        let entry = if steps.is_empty() {
+            None
+        } else {
+            Some(self.journal.record(actor, Op::Batch { steps })?)
+        };
+        Ok(TransferReport {
+            entry,
+            done,
+            failed,
+        })
     }
 
-    fn transfer_one(&self, mode: TransferMode, item: &TransferItem, steps: &mut Vec<Op>) -> Result<()> {
+    fn transfer_one(
+        &self,
+        mode: TransferMode,
+        item: &TransferItem,
+        steps: &mut Vec<Op>,
+    ) -> Result<()> {
         let from = match mode {
             TransferMode::Move => self.writable_existing(&item.from)?,
             TransferMode::Copy => self.scope.existing(&item.from)?,
@@ -193,7 +243,10 @@ impl Engine {
         }
         if item.replace && fs::symlink_metadata(&to).is_ok() {
             let trash_id = self.trash.put(&to)?;
-            steps.push(Op::Trash { path: display(&to), trash_id });
+            steps.push(Op::Trash {
+                path: display(&to),
+                trash_id,
+            });
         }
         ensure_free(&to)?;
         match mode {
@@ -203,11 +256,17 @@ impl Engine {
                     let _ = remove_any(&to);
                     return Err(e);
                 }
-                steps.push(Op::Copy { from: display(&from), to: display(&to) });
+                steps.push(Op::Copy {
+                    from: display(&from),
+                    to: display(&to),
+                });
             }
             TransferMode::Move => {
                 move_any(&from, &to)?;
-                steps.push(Op::Move { from: display(&from), to: display(&to) });
+                steps.push(Op::Move {
+                    from: display(&from),
+                    to: display(&to),
+                });
             }
         }
         Ok(())
@@ -217,7 +276,13 @@ impl Engine {
         let _lock = self.lock()?;
         let path = self.writable_existing(path)?;
         let trash_id = self.trash.put(&path)?;
-        self.journal.record(actor, Op::Trash { path: display(&path), trash_id })
+        self.journal.record(
+            actor,
+            Op::Trash {
+                path: display(&path),
+                trash_id,
+            },
+        )
     }
 
     /// Rename many entries inside their own folders as one undoable step.
@@ -238,7 +303,10 @@ impl Engine {
         apply_batch(&pairs)?;
         let pairs = pairs
             .iter()
-            .map(|(f, t)| RenamePair { from: display(f), to: display(t) })
+            .map(|(f, t)| RenamePair {
+                from: display(f),
+                to: display(t),
+            })
             .collect();
         self.journal.record(actor, Op::RenameBatch { pairs })
     }
@@ -289,7 +357,10 @@ impl Engine {
                 self.trash.restore(trash_id)?;
             }
             Op::RenameBatch { pairs } => {
-                let back: Vec<_> = pairs.iter().map(|p| (p.to.clone(), p.from.clone())).collect();
+                let back: Vec<_> = pairs
+                    .iter()
+                    .map(|p| (p.to.clone(), p.from.clone()))
+                    .collect();
                 check_batch(&back)?;
                 apply_batch(&back)?;
             }

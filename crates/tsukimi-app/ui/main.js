@@ -11,7 +11,7 @@
 
 import {
   $, el, invoke, convertFileSrc, parentOf, join, baseName, fmtSize, fmtDate, toast, ask,
-  showMenu, settings, loadSettings, saveSettings,
+  showMenu, settings, loadSettings, saveSettings, uid,
 } from "./common.js";
 import { iconFor, extOf, IMAGE_EXTS, VIDEO_EXTS } from "./icons.js";
 import { initVideoPeek, wantPeek, peekFor, stopPeek } from "./videopeek.js";
@@ -23,6 +23,8 @@ import { MODES, initViewMenu, renderViewButton, isViewMenuOpen, closeViewMenu } 
 import { renderInfo, resetInfo } from "./infopanel.js";
 import { initBigView, openBigView, isBigViewOpen, bigViewKey } from "./bigview.js";
 import { initCrumbs, renderCrumbs, startEditing } from "./crumbs.js";
+import { initChips, renderChips } from "./chips.js";
+import { emptyChips, chipsActive, toFilter, passes, describe } from "./search-filter.js";
 import { initJump, openJump, isJumpOpen, noteVisit } from "./jump.js";
 import { initFileOps, toClipboard, pasteInto, transfer, dropMode, isCut } from "./fileops.js";
 
@@ -70,7 +72,7 @@ function saveSession() {
 
 function newTab(path, activate = true) {
   const t = {
-    id: state.nextId++, path, back: [], fwd: [], entries: [], view: [], filter: "", search: null,
+    id: state.nextId++, path, back: [], fwd: [], entries: [], view: [], filter: "", search: null, chips: emptyChips(), sseq: 0,
     status: "loading", error: null, seq: 0, selected: new Set(), cursor: 0, anchor: 0, scrollTop: 0, scrollLeft: 0,
   };
   state.tabs.push(t);
@@ -113,7 +115,8 @@ function navigate(t, path, { push = true } = {}) {
   if (push && t.path !== path) { t.back.push(t.path); t.fwd = []; }
   if (t.path !== path) noteVisit(path);
   t.path = path;
-  t.filter = ""; t.search = null;
+  if (t.search) { invoke("cancel_search"); t.sseq++; }
+  t.filter = ""; t.search = null; t.chips = emptyChips();
   t.selected.clear(); t.cursor = 0; t.anchor = 0; t.scrollTop = 0; t.scrollLeft = 0;
   load(t);
   saveSession();
@@ -146,6 +149,10 @@ function rebuildView(t) {
     const terms = t.filter.toLowerCase().split(/\s+/).filter(Boolean);
     items = items.filter((e) => terms.every((x) => e.name.toLowerCase().includes(x)));
   }
+  if (!t.search && chipsActive(t.chips)) {
+    const now = Date.now();
+    items = items.filter((e) => passes(e, t.chips, now));
+  }
   const { key, desc } = settings.sort;
   const size = (e) => (e.kind === "dir" ? sizeCache.get(e.path)?.bytes ?? -1 : e.size ?? -1);
   const byName = (a, b) => a.name.localeCompare(b.name, "ja", { numeric: true, sensitivity: "base" });
@@ -164,30 +171,66 @@ function rebuildView(t) {
 }
 
 // ---------- search ----------
+// Searches have their own sequence number, so a search never makes the
+// folder listing that is still loading look stale (and the other way round).
 async function deepSearch(t, query) {
-  if (!query.trim()) return;
-  const seq = ++t.seq;
-  t.search = { query, status: "loading", hits: [], truncated: false };
+  const filter = toFilter(t.chips, Date.now());
+  const narrows = filter.exts.length || filter.min_size != null || filter.modified_after_ms != null;
+  if (!query.trim() && !narrows) return;
+  const seq = ++t.sseq;
+  t.search = { query, label: describe(query, t.chips), status: "loading", hits: [], truncated: false };
   t.selected.clear(); t.cursor = 0;
   rebuildView(t); renderAll();
   try {
-    const r = await invoke("search", { root: t.path, query });
-    if (seq !== t.seq || !state.tabs.includes(t) || !t.search) return;
+    const r = await invoke("search", { root: t.path, query, filter });
+    if (seq !== t.sseq || !state.tabs.includes(t) || !t.search) return;
     if (r.cancelled) return;
-    t.search = { query, status: "ok", hits: r.hits, truncated: r.truncated };
+    t.search = { ...t.search, status: "ok", hits: r.hits, truncated: r.truncated };
   } catch (e) {
-    if (seq !== t.seq || !t.search) return;
-    t.search = { query, status: "error", hits: [], truncated: false, error: String(e) };
+    if (seq !== t.sseq || !t.search) return;
+    t.search = { ...t.search, status: "error", hits: [], truncated: false, error: String(e) };
   }
   rebuildView(t);
   if (t.id === state.active) renderAll(); else renderTabs();
 }
 
+// The chips show while the search box is in use, or while they narrow
+// the list, and fold away otherwise.
+const chipsWanted = (t) => document.activeElement === $("search") || !!t.search || chipsActive(t.chips);
+
+function changeChips(c) {
+  const t = tab();
+  t.chips = c ?? emptyChips();
+  t.cursor = 0;
+  if (t.search) deepSearch(t, t.search.query);
+  else { rebuildView(t); renderList(); renderStatus(); renderToolbar(); }
+}
+
+function saveSearch() {
+  const t = tab();
+  const query = t.search?.query ?? t.filter;
+  const name = describe(query, t.chips);
+  const list = settings.searches ?? [];
+  if (list.some((x) => x.root === t.path && x.query === query && JSON.stringify(x.chips) === JSON.stringify(t.chips))) return toast("もう保存してある");
+  settings.searches = [...list, { id: uid(), name, root: t.path, query, chips: structuredClone(t.chips) }];
+  saveSettings(); renderSidebar();
+  toast(`「${name}」をサイドバーに保存した`);
+}
+
+function runSaved(s, inNewTab) {
+  if (inNewTab) newTab(s.root);
+  const t = tab();
+  if (t.path !== s.root) navigate(t, s.root);
+  t.chips = { ...emptyChips(), ...structuredClone(s.chips ?? {}) };
+  t.filter = s.query;
+  deepSearch(t, s.query);
+}
+
 function clearSearch(t) {
   $("search").value = "";
   const hadSearch = !!t.search;
-  t.filter = ""; t.search = null;
-  if (hadSearch) { invoke("cancel_search"); t.seq++; t.status = "ok"; }
+  t.filter = ""; t.search = null; t.chips = emptyChips();
+  if (hadSearch) { invoke("cancel_search"); t.sseq++; }
   rebuildView(t); renderAll();
 }
 
@@ -271,7 +314,8 @@ function renderToolbar() {
   if (document.activeElement !== $("address")) $("address").value = t.path;
   renderCrumbs(t.path);
   if (document.activeElement !== $("search")) $("search").value = t.search?.query ?? t.filter;
-  $("search-clear").hidden = !(t.filter || t.search);
+  $("search-clear").hidden = !(t.filter || t.search || chipsActive(t.chips));
+  renderChips(chipsWanted(t));
   $("back").disabled = !t.back.length;
   $("forward").disabled = !t.fwd.length;
   $("up").disabled = !parentOf(t.path);
@@ -311,8 +355,8 @@ function renderList() {
   const s = t.search;
   let text = null, error = false;
   if (s?.status === "error") { text = "検索できなかった: " + s.error; error = true; }
-  else if (s?.status === "loading" && !n) text = `「${s.query}」をサブフォルダまで検索中…`;
-  else if (s?.status === "ok" && !n) text = `「${s.query}」は見つからなかった`;
+  else if (s?.status === "loading" && !n) text = `「${s.label}」をサブフォルダまで検索中…`;
+  else if (s?.status === "ok" && !n) text = `「${s.label}」は見つからなかった`;
   else if (!s && t.status === "error") { text = "開けなかった: " + t.error; error = true; }
   else if (!s && t.status === "loading" && !n) text = "読み込み中…";
   else if (!s && t.status === "ok" && !n) text = t.filter ? `「${t.filter}」に合うものはない（Enter でサブフォルダも検索）` : "空のフォルダ";
@@ -428,7 +472,7 @@ function renderStatus() {
   const parts = [];
   if (t.search) {
     const s = t.search;
-    parts.push(s.status === "loading" ? `「${s.query}」を検索中…` : `「${s.query}」${t.view.length} 件${s.truncated ? "（多すぎるので途中まで）" : ""}`);
+    parts.push(s.status === "loading" ? `「${s.label}」を検索中…` : `「${s.label}」${t.view.length} 件${s.truncated ? "（多すぎるので途中まで）" : ""}`);
   } else {
     parts.push(t.filter ? `${t.view.length} / ${t.entries.length} 項目` : `${t.view.length} 項目`);
   }
@@ -838,6 +882,14 @@ initBigView({
   open: (e) => openEntry(tab(), e),
   origin: () => document.querySelector(`#rows [data-index="${tab().cursor}"]`)?.getBoundingClientRect() ?? null,
 });
+initChips({
+  get: () => tab()?.chips,
+  change: changeChips,
+  save: saveSearch,
+  canSave: () => { const t = tab(); return !!t && (!!(t.search?.query ?? t.filter).trim() || chipsActive(t.chips)); },
+});
+$("search").addEventListener("focus", () => renderToolbar());
+$("search").addEventListener("blur", () => setTimeout(() => { if (state.tabs.length) renderToolbar(); }, 0));
 initCrumbs({ navigate: (p) => navigate(tab(), p) });
 initJump({ navigate: (p) => navigate(tab(), p), openInNewTab: (p) => newTab(p) });
 initFileOps({
@@ -860,7 +912,7 @@ $("address").addEventListener("focus", (ev) => ev.target.select());
 // Search box: typing filters this folder instantly; Enter searches subfolders.
 $("search").addEventListener("input", (ev) => {
   const t = tab();
-  if (t.search) { invoke("cancel_search"); t.search = null; t.seq++; t.status = "ok"; }
+  if (t.search) { invoke("cancel_search"); t.search = null; t.sseq++; }
   t.filter = ev.target.value;
   t.cursor = 0;
   rebuildView(t); renderList(); renderStatus(); renderToolbar();
@@ -940,6 +992,7 @@ document.addEventListener("keydown", (ev) => {
     navigate: (p) => navigate(tab(), p),
     openInNewTab: (p) => newTab(p, false),
     currentPath: () => tab()?.path ?? "",
+    runSearch: runSaved,
   });
   const home = places.find((p) => p.kind === "folder")?.path ?? places[0]?.path ?? "/";
   const saved = settings.session?.tabs?.filter((p) => typeof p === "string" && p) ?? [];

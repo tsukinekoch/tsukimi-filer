@@ -17,8 +17,8 @@ mod clip;
 use serde::Serialize;
 use tauri::{Manager, State};
 use tsukimi_core::{
-    default_data_dir, Actor, DirSize, Engine, EntryInfo, JournalEntry, Scope, SearchResult, TransferItem, TransferMode,
-    TransferReport,
+    default_data_dir, Actor, DirSize, Engine, EntryInfo, JournalEntry, Scope, SearchFilter,
+    SearchResult, TransferItem, TransferMode, TransferReport,
 };
 
 struct AppState {
@@ -66,7 +66,11 @@ async fn places() -> Vec<Place> {
                 ("ドキュメント", "Documents"),
                 ("ピクチャ", "Pictures"),
             ] {
-                let p = if sub.is_empty() { home.clone() } else { home.join(sub) };
+                let p = if sub.is_empty() {
+                    home.clone()
+                } else {
+                    home.join(sub)
+                };
                 if p.is_dir() {
                     out.push(Place {
                         name: name.into(),
@@ -102,7 +106,11 @@ async fn trash(state: State<'_, AppState>, paths: Vec<PathBuf>) -> CmdResult<Vec
 }
 
 #[tauri::command]
-async fn rename(state: State<'_, AppState>, path: PathBuf, new_name: String) -> CmdResult<JournalEntry> {
+async fn rename(
+    state: State<'_, AppState>,
+    path: PathBuf,
+    new_name: String,
+) -> CmdResult<JournalEntry> {
     blocking(&state, move |e| {
         let to = path.with_file_name(&new_name);
         if Path::new(&new_name).components().count() != 1 {
@@ -122,13 +130,22 @@ async fn rename_batch(
 }
 
 #[tauri::command]
-async fn search(state: State<'_, AppState>, root: PathBuf, query: String) -> CmdResult<SearchResult> {
+async fn search(
+    state: State<'_, AppState>,
+    root: PathBuf,
+    query: String,
+    filter: Option<SearchFilter>,
+) -> CmdResult<SearchResult> {
+    let filter = filter.unwrap_or_default();
     let cancel = Arc::new(AtomicBool::new(false));
     if let Ok(mut cur) = state.search_cancel.lock() {
         cur.store(true, Ordering::Relaxed);
         *cur = cancel.clone();
     }
-    blocking(&state, move |e| e.search(&root, &query, SEARCH_LIMIT, &cancel)).await
+    blocking(&state, move |e| {
+        e.search_with(&root, &query, &filter, SEARCH_LIMIT, &cancel)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -199,30 +216,46 @@ async fn pick_image(app: tauri::AppHandle) -> CmdResult<Option<PathBuf>> {
 
 /// Copy or move items as one undoable step (a paste or a drop).
 #[tauri::command]
-async fn transfer(state: State<'_, AppState>, mode: TransferMode, items: Vec<TransferItem>) -> CmdResult<TransferReport> {
+async fn transfer(
+    state: State<'_, AppState>,
+    mode: TransferMode,
+    items: Vec<TransferItem>,
+) -> CmdResult<TransferReport> {
     blocking(&state, move |e| e.transfer(mode, &items, Actor::Human)).await
 }
 
 /// Look up several paths at once; `None` for a path that does not exist.
 /// Used to find name clashes before a paste.
 #[tauri::command]
-async fn stat_many(state: State<'_, AppState>, paths: Vec<PathBuf>) -> CmdResult<Vec<Option<EntryInfo>>> {
-    blocking(&state, move |e| Ok(paths.iter().map(|p| e.stat(p).ok()).collect())).await
+async fn stat_many(
+    state: State<'_, AppState>,
+    paths: Vec<PathBuf>,
+) -> CmdResult<Vec<Option<EntryInfo>>> {
+    blocking(&state, move |e| {
+        Ok(paths.iter().map(|p| e.stat(p).ok()).collect())
+    })
+    .await
 }
 
 #[tauri::command]
 async fn clip_write(paths: Vec<PathBuf>, cut: bool) -> CmdResult<()> {
-    tauri::async_runtime::spawn_blocking(move || clip::write(&paths, cut)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || clip::write(&paths, cut))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 async fn clip_read() -> CmdResult<Option<clip::ClipFiles>> {
-    tauri::async_runtime::spawn_blocking(clip::read).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(clip::read)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 async fn clip_clear() -> CmdResult<()> {
-    tauri::async_runtime::spawn_blocking(clip::clear).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(clip::clear)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Start of a text file for the side panel; `None` when it is not text.

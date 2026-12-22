@@ -5,7 +5,9 @@ use tempfile::TempDir;
 use tsukimi_core::{Actor, Engine, Error, Op, Scope};
 
 fn agent() -> Actor {
-    Actor::Agent { name: "test".into() }
+    Actor::Agent {
+        name: "test".into(),
+    }
 }
 
 fn setup(scope_root: Option<&str>) -> (TempDir, Engine) {
@@ -44,8 +46,11 @@ fn dotdot_cannot_escape() {
 fn symlink_cannot_escape() {
     let (tmp, engine) = setup(Some("work"));
     write(&tmp.path().join("work-secret/key.txt"), "secret");
-    std::os::unix::fs::symlink(tmp.path().join("work-secret"), tmp.path().join("work/link")).unwrap();
-    let err = engine.stat(&tmp.path().join("work/link/key.txt")).unwrap_err();
+    std::os::unix::fs::symlink(tmp.path().join("work-secret"), tmp.path().join("work/link"))
+        .unwrap();
+    let err = engine
+        .stat(&tmp.path().join("work/link/key.txt"))
+        .unwrap_err();
     assert!(matches!(err, Error::OutOfScope(_)));
 }
 
@@ -59,7 +64,10 @@ fn trash_then_undo_restores_file() {
     engine.undo(&entry.id, Actor::Human).unwrap();
     assert_eq!(fs::read_to_string(&f).unwrap(), "hello");
     // The same entry cannot be undone twice.
-    assert!(matches!(engine.undo(&entry.id, Actor::Human), Err(Error::NotUndoable(_))));
+    assert!(matches!(
+        engine.undo(&entry.id, Actor::Human),
+        Err(Error::NotUndoable(_))
+    ));
 }
 
 #[test]
@@ -68,8 +76,12 @@ fn move_copy_mkdir_undo_last_in_reverse_order() {
     let w = tmp.path().join("work");
     write(&w.join("a.txt"), "a");
     engine.mkdir(&w.join("sub"), agent()).unwrap();
-    engine.move_path(&w.join("a.txt"), &w.join("sub/a.txt"), agent()).unwrap();
-    engine.copy(&w.join("sub"), &w.join("sub2"), agent()).unwrap();
+    engine
+        .move_path(&w.join("a.txt"), &w.join("sub/a.txt"), agent())
+        .unwrap();
+    engine
+        .copy(&w.join("sub"), &w.join("sub2"), agent())
+        .unwrap();
     assert!(w.join("sub2/a.txt").exists());
 
     engine.undo_last(Actor::Human).unwrap(); // copy
@@ -94,7 +106,9 @@ fn never_overwrites() {
     let w = tmp.path().join("work");
     write(&w.join("a.txt"), "a");
     write(&w.join("b.txt"), "b");
-    let err = engine.move_path(&w.join("a.txt"), &w.join("b.txt"), agent()).unwrap_err();
+    let err = engine
+        .move_path(&w.join("a.txt"), &w.join("b.txt"), agent())
+        .unwrap_err();
     assert!(matches!(err, Error::AlreadyExists(_)));
     assert_eq!(fs::read_to_string(w.join("b.txt")).unwrap(), "b");
 }
@@ -103,13 +117,19 @@ fn never_overwrites() {
 fn data_dir_is_protected_even_when_unrestricted() {
     let (tmp, engine) = setup(None);
     let journal = engine.journal_path().to_owned();
-    assert!(matches!(engine.trash(&journal, agent()), Err(Error::OutOfScope(_))));
+    assert!(matches!(
+        engine.trash(&journal, agent()),
+        Err(Error::OutOfScope(_))
+    ));
     assert!(matches!(
         engine.trash(&tmp.path().join("data"), agent()),
         Err(Error::OutOfScope(_))
     ));
     // Trashing a folder that contains the data dir is refused too.
-    assert!(matches!(engine.trash(tmp.path(), agent()), Err(Error::OutOfScope(_))));
+    assert!(matches!(
+        engine.trash(tmp.path(), agent()),
+        Err(Error::OutOfScope(_))
+    ));
 }
 
 #[test]
@@ -143,7 +163,10 @@ fn rename_batch_swaps_and_undoes_as_one() {
     write(&w.join("b.txt"), "B");
     let entry = engine
         .rename_batch(
-            &[(w.join("a.txt"), "b.txt".into()), (w.join("b.txt"), "a.txt".into())],
+            &[
+                (w.join("a.txt"), "b.txt".into()),
+                (w.join("b.txt"), "a.txt".into()),
+            ],
             agent(),
         )
         .unwrap();
@@ -163,15 +186,28 @@ fn rename_batch_rejects_collisions_without_touching_anything() {
     write(&w.join("keep.txt"), "K");
     // Two sources to the same name (case-insensitively).
     let err = engine
-        .rename_batch(&[(w.join("a.txt"), "x.txt".into()), (w.join("b.txt"), "X.txt".into())], agent())
+        .rename_batch(
+            &[
+                (w.join("a.txt"), "x.txt".into()),
+                (w.join("b.txt"), "X.txt".into()),
+            ],
+            agent(),
+        )
         .unwrap_err();
     assert!(matches!(err, Error::AlreadyExists(_)));
     // Onto a file that is not part of the batch.
-    let err = engine.rename_batch(&[(w.join("a.txt"), "keep.txt".into())], agent()).unwrap_err();
+    let err = engine
+        .rename_batch(&[(w.join("a.txt"), "keep.txt".into())], agent())
+        .unwrap_err();
     assert!(matches!(err, Error::AlreadyExists(_)));
     // Names Windows cannot store.
     for bad in ["a/b", "x?.txt", "CON.txt", "trail.", ""] {
-        assert!(engine.rename_batch(&[(w.join("a.txt"), bad.into())], agent()).is_err(), "{bad}");
+        assert!(
+            engine
+                .rename_batch(&[(w.join("a.txt"), bad.into())], agent())
+                .is_err(),
+            "{bad}"
+        );
     }
     assert_eq!(names(&w), vec!["a.txt", "b.txt", "keep.txt"]);
 }
@@ -181,7 +217,9 @@ fn rename_batch_allows_case_only_change() {
     let (tmp, engine) = setup(None);
     let w = tmp.path().join("work");
     write(&w.join("photo.JPG"), "p");
-    engine.rename_batch(&[(w.join("photo.JPG"), "photo.jpg".into())], agent()).unwrap();
+    engine
+        .rename_batch(&[(w.join("photo.JPG"), "photo.jpg".into())], agent())
+        .unwrap();
     assert_eq!(names(&w), vec!["photo.jpg"]);
 }
 
@@ -213,7 +251,9 @@ fn simultaneous_undo_last_from_two_front_ends_undoes_two_entries() {
     for round in 0..30 {
         let (tmp, engine) = setup(None);
         for n in 0..2 {
-            engine.mkdir(&tmp.path().join(format!("work/d{n}")), agent()).unwrap();
+            engine
+                .mkdir(&tmp.path().join(format!("work/d{n}")), agent())
+                .unwrap();
         }
         let data = tmp.path().join("data");
         let barrier = std::sync::Barrier::new(2);
@@ -228,7 +268,10 @@ fn simultaneous_undo_last_from_two_front_ends_undoes_two_entries() {
                     })
                 })
                 .collect();
-            hs.into_iter().map(|h| h.join().unwrap()).filter(|ok| *ok).count()
+            hs.into_iter()
+                .map(|h| h.join().unwrap())
+                .filter(|ok| *ok)
+                .count()
         });
         assert_eq!(ok, 2, "round {round}: both undos must succeed");
         assert!(!tmp.path().join("work/d0").exists() && !tmp.path().join("work/d1").exists());
@@ -240,7 +283,11 @@ mod transfer {
     use tsukimi_core::{TransferItem, TransferMode};
 
     fn item(from: &Path, to: &Path, replace: bool) -> TransferItem {
-        TransferItem { from: from.into(), to: to.into(), replace }
+        TransferItem {
+            from: from.into(),
+            to: to.into(),
+            replace,
+        }
     }
 
     #[test]
@@ -253,14 +300,20 @@ mod transfer {
         let r = engine
             .transfer(
                 TransferMode::Move,
-                &[item(&w.join("a.txt"), &w.join("dest/a.txt"), false), item(&w.join("b.txt"), &w.join("dest/b.txt"), false)],
+                &[
+                    item(&w.join("a.txt"), &w.join("dest/a.txt"), false),
+                    item(&w.join("b.txt"), &w.join("dest/b.txt"), false),
+                ],
                 Actor::Human,
             )
             .unwrap();
         assert_eq!((r.done, r.failed.len()), (2, 0));
         assert!(w.join("dest/a.txt").exists() && w.join("dest/b.txt").exists());
         engine.undo_last(Actor::Human).unwrap();
-        assert!(w.join("a.txt").exists() && w.join("b.txt").exists(), "one undo brings both back");
+        assert!(
+            w.join("a.txt").exists() && w.join("b.txt").exists(),
+            "one undo brings both back"
+        );
         assert!(!w.join("dest/a.txt").exists());
     }
 
@@ -271,7 +324,13 @@ mod transfer {
         fs::create_dir(w.join("dest")).unwrap();
         write(&w.join("a.txt"), "new");
         write(&w.join("dest/a.txt"), "old");
-        let r = engine.transfer(TransferMode::Copy, &[item(&w.join("a.txt"), &w.join("dest/a.txt"), true)], Actor::Human).unwrap();
+        let r = engine
+            .transfer(
+                TransferMode::Copy,
+                &[item(&w.join("a.txt"), &w.join("dest/a.txt"), true)],
+                Actor::Human,
+            )
+            .unwrap();
         assert_eq!(r.done, 1);
         assert_eq!(fs::read_to_string(w.join("dest/a.txt")).unwrap(), "new");
         engine.undo_last(Actor::Human).unwrap();
@@ -289,7 +348,10 @@ mod transfer {
         let r = engine
             .transfer(
                 TransferMode::Copy,
-                &[item(&w.join("a.txt"), &w.join("dest/a.txt"), false), item(&w.join("b.txt"), &w.join("dest/b.txt"), false)],
+                &[
+                    item(&w.join("a.txt"), &w.join("dest/a.txt"), false),
+                    item(&w.join("b.txt"), &w.join("dest/b.txt"), false),
+                ],
                 Actor::Human,
             )
             .unwrap();
@@ -304,7 +366,13 @@ mod transfer {
         let w = tmp.path().join("work");
         fs::create_dir_all(w.join("f/sub")).unwrap();
         for mode in [TransferMode::Copy, TransferMode::Move] {
-            let r = engine.transfer(mode, &[item(&w.join("f"), &w.join("f/sub/f"), false)], Actor::Human).unwrap();
+            let r = engine
+                .transfer(
+                    mode,
+                    &[item(&w.join("f"), &w.join("f/sub/f"), false)],
+                    Actor::Human,
+                )
+                .unwrap();
             assert_eq!(r.done, 0);
             assert!(r.failed[0].error.contains("inside itself"));
             assert!(r.entry.is_none());
@@ -318,7 +386,13 @@ mod transfer {
         let w = tmp.path().join("work");
         fs::create_dir_all(w.join("f/sub")).unwrap();
         write(&w.join("f/sub/x.txt"), "x");
-        engine.transfer(TransferMode::Copy, &[item(&w.join("f"), &w.join("g"), false)], Actor::Human).unwrap();
+        engine
+            .transfer(
+                TransferMode::Copy,
+                &[item(&w.join("f"), &w.join("g"), false)],
+                Actor::Human,
+            )
+            .unwrap();
         assert_eq!(fs::read_to_string(w.join("g/sub/x.txt")).unwrap(), "x");
         assert!(w.join("f/sub/x.txt").exists());
     }
@@ -329,9 +403,108 @@ mod transfer {
         let w = tmp.path().join("work");
         write(&w.join("a.txt"), "a");
         let r = engine
-            .transfer(TransferMode::Move, &[item(&w.join("a.txt"), &tmp.path().join("work-secret/a.txt"), false)], agent())
+            .transfer(
+                TransferMode::Move,
+                &[item(
+                    &w.join("a.txt"),
+                    &tmp.path().join("work-secret/a.txt"),
+                    false,
+                )],
+                agent(),
+            )
             .unwrap();
         assert_eq!(r.done, 0);
         assert!(w.join("a.txt").exists());
+    }
+}
+
+mod search_filter {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use tsukimi_core::SearchFilter;
+
+    fn names(engine: &Engine, root: &Path, q: &str, f: &SearchFilter) -> Vec<String> {
+        let mut v: Vec<_> = engine
+            .search_with(root, q, f, 100, &AtomicBool::new(false))
+            .unwrap()
+            .hits
+            .into_iter()
+            .map(|h| h.name)
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn type_size_and_content_filters() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        fs::create_dir(w.join("図面")).unwrap();
+        write(&w.join("図面/平面図.dwg"), "x");
+        write(&w.join("図面/立面図.dwg"), &"x".repeat(2000));
+        write(&w.join("KY.txt"), "危険予知: 高所作業");
+        write(&w.join("memo.txt"), "nothing here");
+        let dwg = SearchFilter {
+            exts: vec!["dwg".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            names(&engine, &w, "", &dwg),
+            ["平面図.dwg", "立面図.dwg"],
+            "a type alone is enough to search"
+        );
+        assert_eq!(names(&engine, &w, "平面", &dwg), ["平面図.dwg"]);
+        let big = SearchFilter {
+            min_size: Some(1000),
+            ..Default::default()
+        };
+        assert_eq!(names(&engine, &w, "", &big), ["立面図.dwg"]);
+        let content = SearchFilter {
+            content: true,
+            ..Default::default()
+        };
+        assert_eq!(names(&engine, &w, "高所", &content), ["KY.txt"]);
+        assert!(
+            names(&engine, &w, "高所", &SearchFilter::default()).is_empty(),
+            "contents are only read when asked"
+        );
+        assert!(
+            names(&engine, &w, "", &SearchFilter::default()).is_empty(),
+            "nothing typed, nothing to narrow: no hits"
+        );
+    }
+
+    #[test]
+    fn content_search_reads_shift_jis() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        // "工程表" in Shift_JIS.
+        fs::write(
+            w.join("old.csv"),
+            [0x8D, 0x48, 0x92, 0xF6, 0x95, 0x5C, b',', b'1'],
+        )
+        .unwrap();
+        let content = SearchFilter {
+            content: true,
+            ..Default::default()
+        };
+        assert_eq!(names(&engine, &w, "工程", &content), ["old.csv"]);
+    }
+
+    #[test]
+    fn modified_after_filter() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        write(&w.join("new.txt"), "n");
+        let future = SearchFilter {
+            modified_after_ms: Some(u64::MAX / 2),
+            ..Default::default()
+        };
+        assert!(names(&engine, &w, "", &future).is_empty());
+        let past = SearchFilter {
+            modified_after_ms: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(names(&engine, &w, "new", &past), ["new.txt"]);
     }
 }

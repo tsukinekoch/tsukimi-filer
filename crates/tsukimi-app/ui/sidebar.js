@@ -103,6 +103,22 @@ export function renderSidebar() {
     return box;
   }));
 
+  const searches = settings.searches ?? [];
+  $("searches").replaceChildren(...(searches.length ? [el("div", { class: "category-head static" }, el("span", { class: "twisty" }, "⌕"), el("span", {}, "保存した検索"))] : []),
+    ...searches.map((s) => {
+      const b = el("button", { class: "place search", title: `${s.root}\n${s.name}` }, s.name);
+      b.onclick = () => hooks.runSearch?.(s);
+      b.oncontextmenu = (ev) => {
+        ev.preventDefault();
+        showMenu(ev.clientX, ev.clientY, [
+          { label: "新しいタブで開く", action: () => hooks.runSearch?.(s, true) },
+          "-",
+          { label: "この検索を消す", action: () => { settings.searches = searches.filter((x) => x !== s); saveSettings(); renderSidebar(); } },
+        ]);
+      };
+      return b;
+    }));
+
   $("drives").replaceChildren(...drives.map((d) => {
     const b = el("button", { class: "place" + (d.path === current ? " active" : ""), title: d.path }, folderIcon(), " ", d.name);
     b.onclick = () => hooks.navigate(d.path);

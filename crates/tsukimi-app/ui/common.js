@@ -108,6 +108,7 @@ export const settings = {
   session: null,
   // Visited folders for Ctrl+P: path -> { n: visits, at: last visit ms }.
   visits: {},
+  searches: [], // saved searches: { id, name, root, query, chips }
 };
 
 export async function loadSettings() {
