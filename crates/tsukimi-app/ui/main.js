@@ -21,6 +21,7 @@ import { openBatchRename } from "./rename-dialog.js";
 import { clampZoom, wheelFactor, metrics, textScale, anchoredScrollTop, listShape, anchoredScrollLeft } from "./zoom.js";
 import { MODES, initViewMenu, renderViewButton, isViewMenuOpen, closeViewMenu } from "./viewmenu.js";
 import { renderInfo, resetInfo } from "./infopanel.js";
+import { initBigView, openBigView, isBigViewOpen, bigViewKey } from "./bigview.js";
 import { initJump, openJump, isJumpOpen, noteVisit } from "./jump.js";
 import { initFileOps, toClipboard, pasteInto, transfer, dropMode, isCut } from "./fileops.js";
 
@@ -823,6 +824,16 @@ $("undo").onclick = undo;
 $("theme").onclick = openAppearance;
 $("pin").onclick = (ev) => { const r = ev.currentTarget.getBoundingClientRect(); pinMenu(r.left, r.bottom + 4, tab().path); };
 initVideoPeek(() => scheduleRows());
+initBigView({
+  step: (d) => {
+    const t = tab();
+    if (!t.view.length) return null;
+    setCursor(t, (t.cursor + d + t.view.length) % t.view.length);
+    return { entry: cursorEntry(t), pos: t.cursor, total: t.view.length };
+  },
+  open: (e) => openEntry(tab(), e),
+  origin: () => document.querySelector(`#rows [data-index="${tab().cursor}"]`)?.getBoundingClientRect() ?? null,
+});
 initJump({ navigate: (p) => navigate(tab(), p), openInNewTab: (p) => newTab(p) });
 initFileOps({
   refresh: refreshAll,
@@ -858,6 +869,7 @@ $("search").addEventListener("keydown", (ev) => {
 $("search-clear").onclick = () => { clearSearch(tab()); $("list").focus(); };
 
 document.addEventListener("keydown", (ev) => {
+  if (isBigViewOpen()) { if (bigViewKey(ev)) ev.preventDefault(); return; }
   if (document.querySelector("dialog[open]") || isViewMenuOpen() || isJumpOpen()) return;
   const typing = ev.target.tagName === "INPUT";
   const t = tab();
@@ -902,6 +914,7 @@ document.addEventListener("keydown", (ev) => {
     return setCursor(t, t.cursor + (key === "PageDown" ? page : -page), { extend: ev.shiftKey });
   }
   if (key === "Enter") { handled(); return openEntry(t, cursorEntry(t)); }
+  if (key === " " && !ctrl && t.view.length) { handled(); return openBigView(cursorEntry(t), t.cursor, t.view.length); }
   if (key === "Delete") { handled(); return trashSelected(); }
   if (key === "F2") { handled(); return renameItems(); }
   if (ctrl && key.toLowerCase() === "z") { handled(); return undo(); }
