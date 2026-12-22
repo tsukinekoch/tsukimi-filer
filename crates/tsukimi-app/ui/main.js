@@ -28,6 +28,7 @@ import { emptyChips, chipsActive, toFilter, passes, describe } from "./search-fi
 import { followMoves, labelMark, labelSwatches } from "./labels.js";
 import { templateMenuItems, saveAsTemplate } from "./templates.js";
 import { initCompare, openCompare } from "./compare.js";
+import { inZip, isZip, readOnlyDir, freeName, tooLong } from "./names.js";
 import { initJump, openJump, isJumpOpen, noteVisit } from "./jump.js";
 import { initFileOps, toClipboard, pasteInto, transfer, dropMode, isCut } from "./fileops.js";
 
@@ -253,6 +254,7 @@ function infoSize(t) {
 function pumpSizes() {
   while (sizeRunning < SIZE_WORKERS && sizeQueue.length) {
     const path = sizeQueue.shift();
+    if (inZip(path)) { sizeCache.set(path, null); continue; }
     sizeRunning++;
     invoke("folder_size", { path })
       .then((s) => sizeCache.set(path, s))
@@ -407,7 +409,7 @@ function renderRows() {
         class: "row " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (isCut(e.path) ? " cut" : ""),
         dataset: { index: i }, draggable: "true",
       },
-      el("div", { class: "namecell" }, labelMark(e.path), iconFor(e), nameCell(e, "name")),
+      el("div", { class: "namecell" }, labelMark(e.path), iconFor(e), nameCell(e, "name"), tooLong(e.path) ? longMark(e.path) : null),
       el("div", { class: "size" + (sz.pending ? " pending" : "") }, sz.text),
       el("div", { class: "modified" }, fmtDate(e.modified_unix_ms)),
       t.search ? el("div", { class: "location", title: e.path }, parentOf(e.path) ?? "") : null);
@@ -499,12 +501,37 @@ function targets(t) {
 
 function openEntry(t, e) {
   if (!e) return;
-  if (e.kind === "dir") navigate(t, e.path);
+  if (e.kind === "dir" || (isZip(e) && !inZip(e.path))) navigate(t, e.path);
   else invoke("open_path", { path: e.path }).catch((err) => toast("開けなかった: " + err));
+}
+
+const longMark = (p) => el("span", { class: "long-mark", title: `パスが ${p.length} 文字ある。Explorer や Excel では開けないことがある` }, "!");
+
+/** In a zip nothing changes: say so and stop. */
+function readOnly(t) {
+  if (!readOnlyDir(t.path) && !t.view.some((e) => t.selected.has(e.path) && inZip(e.path))) return false;
+  toast("zip の中は見るだけ（コピーで取り出せる。zip を右クリックで全部展開）");
+  return true;
+}
+
+async function extractHere(t, e) {
+  const dir = parentOf(e.path);
+  const taken = new Set();
+  try { for (const x of await invoke("list_dir", { path: dir })) taken.add(x.name.toLowerCase()); } catch { /* the engine still refuses a taken name */ }
+  const plain = e.name.replace(/\.zip$/i, "");
+  const name = taken.has(plain.toLowerCase()) ? freeName(plain, taken) : plain;
+  const to = join(dir, name);
+  try {
+    await invoke("extract_all", { zip: e.path, to });
+    toast(`「${name}」に展開した（Ctrl+Z で戻せる）`);
+    t.selected = new Set([to]);
+  } catch (err) { toast("展開できなかった（何も作ってない）: " + err); }
+  refreshAll();
 }
 
 async function trashSelected() {
   const t = tab();
+  if (readOnly(t)) return;
   const items = targets(t);
   if (!items.length) return;
   try {
@@ -516,6 +543,7 @@ async function trashSelected() {
 
 async function renameItems() {
   const t = tab();
+  if (readOnly(t)) return;
   const items = targets(t);
   if (!items.length) return;
   if (items.length > 1) {
@@ -533,6 +561,7 @@ async function renameItems() {
 
 async function newFolder() {
   const t = tab();
+  if (readOnly(t)) return;
   const name = await ask("新しいフォルダの名前", "新しいフォルダ");
   if (!name) return;
   try { await invoke("mkdir", { path: join(t.path, name) }); }
@@ -691,30 +720,32 @@ function itemMenu(ev, e) {
   const items = targets(t);
   const many = items.length > 1;
   const isImage = e.kind === "file" && IMAGE_EXTS.has(extOf(e.name));
+  const locked = readOnlyDir(t.path) || inZip(e.path);
+  const zip = isZip(e) && !inZip(e.path);
   showMenu(ev.clientX, ev.clientY, [
-    { label: "開く", key: "Enter", action: () => openEntry(t, e) },
+    { label: zip ? "中を見る" : "開く", key: "Enter", action: () => openEntry(t, e) },
+    zip ? { label: "既定のアプリで開く", action: () => invoke("open_path", { path: e.path }).catch((err) => toast("開けなかった: " + err)) } : null,
+    zip && !many ? { label: "ここに展開", action: () => extractHere(t, e) } : null,
     e.kind === "dir" ? { label: "新しいタブで開く", key: "中クリック", action: () => newTab(e.path, false) } : null,
     t.search ? { label: "この場所を開く", action: () => navigate(t, parentOf(e.path)) } : null,
     "-",
-    { label: "切り取り", key: "Ctrl+X", action: () => toClipboard(items.map((x) => x.path), true) },
+    locked ? null : { label: "切り取り", key: "Ctrl+X", action: () => toClipboard(items.map((x) => x.path), true) },
     { label: "コピー", key: "Ctrl+C", action: () => toClipboard(items.map((x) => x.path), false) },
-    e.kind === "dir" && !many ? { label: "このフォルダに貼り付け", action: () => pasteInto(e.path) } : null,
+    e.kind === "dir" && !many && !locked ? { label: "このフォルダに貼り付け", action: () => pasteInto(e.path) } : null,
+    locked ? null : "-",
+    locked ? null : { label: many ? `${items.length} 件の名前を一括変更` : "名前の変更", key: "F2", action: renameItems },
+    locked ? null : { label: "ゴミ箱へ", key: "Delete", action: trashSelected },
     "-",
-    { label: many ? `${items.length} 件の名前を一括変更` : "名前の変更", key: "F2", action: renameItems },
-    { label: "ゴミ箱へ", key: "Delete", action: trashSelected },
-    "-",
-    labelSwatches(items.map((x) => x.path), () => scheduleRows()),
-    "-",
-    e.kind === "dir" ? { label: "サイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, e.path) } : null,
-    ...compareItems(t, items, ev),
-    e.kind === "dir" && !many ? { label: "このフォルダの形を型にする", action: () => saveAsTemplate(e.path) } : null,
-    isImage ? { label: "背景画像にする", action: () => setBackgroundImage(e.path) } : null,
+    locked ? null : labelSwatches(items.map((x) => x.path), () => scheduleRows()),
+    locked ? null : "-",
+    e.kind === "dir" && !locked ? { label: "サイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, e.path) } : null,
+    ...(locked ? [] : compareItems(t, items, ev)),
+    e.kind === "dir" && !many && !locked ? { label: "このフォルダの形を型にする", action: () => saveAsTemplate(e.path) } : null,
+    isImage && !locked ? { label: "背景画像にする", action: () => setBackgroundImage(e.path) } : null,
     { label: "パスをコピー", action: () => navigator.clipboard.writeText(items.map((x) => x.path).join("\r\n")).then(() => toast("パスをコピーした")) },
   ].filter(Boolean));
 }
 
-// Two folders selected: compare them. One folder: compare it with the
-// folder open in another tab.
 function compareItems(t, items, ev) {
   const dirs = items.filter((x) => x.kind === "dir");
   if (dirs.length === 2 && items.length === 2) return [{ label: "2つのフォルダを比べる", action: () => openCompare(dirs[0].path, dirs[1].path) }];
@@ -727,9 +758,11 @@ function compareItems(t, items, ev) {
 function backgroundMenu(ev) {
   const t = tab();
   showMenu(ev.clientX, ev.clientY, [
-    { label: "貼り付け", key: "Ctrl+V", action: () => pasteInto(t.path) },
-    { label: "新しいフォルダ", key: "Ctrl+Shift+N", action: newFolder },
-    ...templateMenuItems(t.path, (made) => { t.selected = new Set([made]); refreshAll(); }, ev.clientX, ev.clientY, showMenu),
+    ...(readOnlyDir(t.path) ? [] : [
+      { label: "貼り付け", key: "Ctrl+V", action: () => pasteInto(t.path) },
+      { label: "新しいフォルダ", key: "Ctrl+Shift+N", action: newFolder },
+    ]),
+    ...(readOnlyDir(t.path) ? [] : templateMenuItems(t.path, (made) => { t.selected = new Set([made]); refreshAll(); }, ev.clientX, ev.clientY, showMenu)),
     { label: "すべて選択", key: "Ctrl+A", action: () => { t.selected = new Set(t.view.map((e) => e.path)); scheduleRows(); } },
     { label: "再読み込み", key: "F5", action: refreshAll },
     "-",

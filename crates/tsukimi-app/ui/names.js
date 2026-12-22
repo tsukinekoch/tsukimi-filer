@@ -36,6 +36,16 @@ export function isInside(dir, p) {
   return dir.toLowerCase().startsWith(base.toLowerCase());
 }
 
+/** Inside a zip archive (not the archive itself). Read only there. */
+export const inZip = (p) => /\.zip[\\/]/i.test(p);
+/** A folder shown from inside a zip (or the zip itself): nothing can be put there. */
+export const readOnlyDir = (p) => inZip(p) || /\.zip$/i.test(p);
+export const isZip = (e) => e.kind === "file" && /\.zip$/i.test(e.name);
+
+/** Windows' usual limit: paths this long or longer cannot be opened in Explorer, Office and many other apps. */
+export const MAX_PATH = 260;
+export const tooLong = (p) => p.includes("\\") && !p.startsWith("\\\\?\\") && p.length >= MAX_PATH;
+
 /**
  * The steps of a path for the address bar, each with the full path it
  * stands for: "C:\a\b" -> C:\, a, b; "\\srv\share\a" -> \\srv\share, a;

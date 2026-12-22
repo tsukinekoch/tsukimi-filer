@@ -215,6 +215,26 @@ async fn compare(
 }
 
 #[tauri::command]
+async fn longest_inside(state: State<'_, AppState>, paths: Vec<PathBuf>) -> CmdResult<Vec<usize>> {
+    blocking(&state, move |e| {
+        Ok(paths
+            .iter()
+            .map(|p| e.longest_inside(p).unwrap_or(0))
+            .collect())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn extract_all(
+    state: State<'_, AppState>,
+    zip: PathBuf,
+    to: PathBuf,
+) -> CmdResult<JournalEntry> {
+    blocking(&state, move |e| e.extract_all(&zip, &to, Actor::Human)).await
+}
+
+#[tauri::command]
 async fn undo_last(state: State<'_, AppState>) -> CmdResult<JournalEntry> {
     blocking(&state, |e| e.undo_last(Actor::Human)).await
 }
@@ -291,8 +311,19 @@ async fn preview_text(path: PathBuf) -> CmdResult<Option<String>> {
 }
 
 #[tauri::command]
-async fn open_path(app: tauri::AppHandle, path: PathBuf) -> CmdResult<()> {
+async fn open_path(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: PathBuf,
+) -> CmdResult<()> {
     use tauri_plugin_opener::OpenerExt;
+    // A file inside a zip is unpacked to a scratch folder first.
+    let path = if path.exists() {
+        path
+    } else {
+        let scratch = std::env::temp_dir().join("tsukimi-open");
+        blocking(&state, move |e| e.extract_for_open(&path, &scratch)).await?
+    };
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
         .map_err(|e| e.to_string())
@@ -353,6 +384,8 @@ fn main() {
             save_settings,
             mkdir,
             mkdir_tree,
+            extract_all,
+            longest_inside,
             compare,
             undo_last,
             open_path,

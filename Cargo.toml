@@ -16,6 +16,7 @@ tempfile = "3"
 clap = { version = "4", features = ["derive"] }
 dunce = "1"
 encoding_rs = "0.8"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64"] }
 tauri = { version = "2", features = ["custom-protocol", "protocol-asset"] }
 tauri-build = { version = "2", features = [] }
 tauri-plugin-opener = "2"

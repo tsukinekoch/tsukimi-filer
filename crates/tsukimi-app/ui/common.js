@@ -76,10 +76,26 @@ export function ask(label, value = "") {
   });
 }
 
+/** A yes/no question; `body` is an element or text. Resolves true for yes. */
+export function confirmBox(body, okLabel) {
+  return new Promise((resolve) => {
+    const d = $("confirm");
+    $("confirm-body").replaceChildren(body);
+    $("confirm-ok").textContent = okLabel;
+    d.onclose = () => resolve(d.returnValue === "ok");
+    d.returnValue = "";
+    d.showModal();
+    $("confirm-no").focus(); // the safe answer is the default
+  });
+}
+
 // ---------- context menu ----------
 // items: [{ label, key?, action }] | "-" | { header: "text" }
 export function showMenu(x, y, items) {
   const m = $("menu");
+  // No line at either end or two in a row (items left out leave gaps).
+  items = items.filter(Boolean).filter((it, i, all) => it !== "-" || (i > 0 && all[i - 1] !== "-" && i < all.length - 1));
+  while (items.at(-1) === "-") items.pop();
   m.replaceChildren(...items.map((it) => {
     if (it === "-") return el("hr");
     if (it.header) return el("div", { class: "label" }, it.header);

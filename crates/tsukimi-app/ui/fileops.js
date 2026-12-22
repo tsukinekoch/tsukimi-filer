@@ -8,9 +8,9 @@
 // back. Replacing a file sends the old one to Tsukimi's trash first, so
 // even a replace can be undone.
 
-import { $, el, invoke, toast, join, baseName, parentOf, fmtSize, fmtDate } from "./common.js";
+import { $, el, invoke, toast, confirmBox, join, baseName, parentOf, fmtSize, fmtDate } from "./common.js";
 import { iconFor } from "./icons.js";
-import { freeName, rootOf, isInside } from "./names.js";
+import { freeName, rootOf, isInside, inZip, readOnlyDir, tooLong, MAX_PATH } from "./names.js";
 import { followMoves } from "./labels.js";
 
 const SHARED_CLIPBOARD = /Windows/.test(navigator.userAgent);
@@ -27,10 +27,13 @@ export const isCut = (path) => cutPaths.has(path);
 
 export async function toClipboard(paths, cut) {
   if (!paths.length) return;
+  if (cut && paths.some(inZip)) return toast("zip の中のものは切り取れない（コピーはできる）");
   own = { paths, cut };
   cutPaths.clear();
   if (cut) for (const p of paths) cutPaths.add(p);
-  if (SHARED_CLIPBOARD) {
+  // Other apps cannot read a path inside a zip, so those stay in this window.
+  if (SHARED_CLIPBOARD && paths.some(inZip)) invoke("clip_clear").catch(() => {});
+  else if (SHARED_CLIPBOARD) {
     try { await invoke("clip_write", { paths, cut }); sharedWorks = true; }
     catch (e) { sharedWorks = false; toast("クリップボードに入れられなかった（このウィンドウの中では貼り付けられる）: " + e); }
   }
@@ -44,7 +47,10 @@ async function readClipboard() {
       const c = await invoke("clip_read");
       // The person may have copied something else (text) since: then there
       // is nothing to paste, even if this window copied files earlier.
-      return c && c.paths.length ? c : null;
+      if (c && c.paths.length) return c;
+      // Items copied from inside a zip are kept here only (the shared
+      // clipboard was emptied when they were copied).
+      return own?.paths.some(inZip) ? own : null;
     } catch { /* fall back to our own */ }
   }
   return own;
@@ -63,7 +69,7 @@ export async function pasteInto(dir) {
 
 /** Default action of a drop, like Explorer: same drive moves, another drive copies. Ctrl copies, Shift moves. */
 export function dropMode(ev, paths, dir) {
-  if (ev.ctrlKey) return "copy";
+  if (ev.ctrlKey || paths.some(inZip)) return "copy";
   if (ev.shiftKey) return "move";
   return paths.every((p) => rootOf(p) === rootOf(dir)) ? "move" : "copy";
 }
@@ -74,6 +80,7 @@ export function dropMode(ev, paths, dir) {
  * Returns true when anything was done.
  */
 export async function transfer(mode, paths, dir) {
+  if (readOnlyDir(dir)) { toast("zip の中には入れられない（取り出すだけ）"); return false; }
   if (mode === "move") paths = paths.filter((p) => parentOf(p) !== dir); // already there
   if (!paths.length) { toast("同じフォルダには移動できない"); return false; }
   const into = paths.find((p) => isInside(dir, p));
@@ -110,6 +117,7 @@ export async function transfer(mode, paths, dir) {
     });
   }
   if (!items.length) return false;
+  if (!(await longPathsOk(items))) return false;
 
   const verb = mode === "copy" ? "コピー" : "移動";
   hooks.status?.(`${items.length} 個を${verb}中…`);
@@ -128,6 +136,24 @@ export async function transfer(mode, paths, dir) {
   hooks.select(dir, ok.map((it) => it.to));
   hooks.refresh();
   return r.done > 0;
+}
+
+// ---------- long paths ----------
+// Tsukimi itself handles long paths, but Explorer, Excel and many other
+// apps cannot open a path of 260 characters or more. Ask before making one.
+async function longPathsOk(items) {
+  if (!items.some((it) => it.to.includes("\\"))) return true; // not Windows
+  let inside = [];
+  try { inside = await invoke("longest_inside", { paths: items.map((it) => it.from) }); } catch { /* check the names alone */ }
+  const long = items.map((it, i) => ({ it, len: it.to.length + (inside[i] ?? 0) })).filter((x) => x.len >= MAX_PATH || tooLong(x.it.to));
+  if (!long.length) return true;
+  const worst = long.reduce((a, b) => (b.len > a.len ? b : a));
+  const bar = el("div", { class: "lenbar", style: `--at:${((MAX_PATH - 1) / worst.len) * 100}%` }, el("span", { class: "limit" }));
+  return confirmBox(el("div", { class: "longpath" },
+    el("b", {}, `${long.length} 個が長すぎる場所になる`),
+    bar,
+    el("p", {}, `いちばん長いもので ${worst.len} 文字（上限 ${MAX_PATH - 1}）。Tsukimi では扱えるが、Explorer や Excel では開けなくなることがある。`),
+    el("small", {}, baseName(worst.it.from))), "それでも進める");
 }
 
 // ---------- name clash dialog ----------

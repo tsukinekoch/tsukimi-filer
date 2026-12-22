@@ -9,6 +9,7 @@ use crate::dirsize::{dir_size, DirSize};
 use crate::error::{Error, IoContext, Result};
 use std::sync::atomic::AtomicBool;
 
+use crate::archive;
 use crate::journal::{Actor, Journal, JournalEntry, Op, RenamePair};
 use crate::rename::{apply_batch, check_batch, validate_name};
 use crate::scope::Scope;
@@ -96,16 +97,23 @@ impl Engine {
     // ---- read-only -------------------------------------------------------
 
     pub fn list(&self, dir: &Path) -> Result<Vec<EntryInfo>> {
+        if !dir.is_dir() {
+            if let Some((zip, inner)) = archive::split(dir) {
+                let zip = self.scope.existing(&zip)?;
+                let mut virtual_dir = display(&zip);
+                virtual_dir.extend(inner.split('/').filter(|s| !s.is_empty()));
+                let mut out = archive::list(&zip, &inner, &virtual_dir)?;
+                sort_entries(&mut out);
+                return Ok(out);
+            }
+        }
         let dir = self.scope.existing(dir)?;
         let mut out = Vec::new();
         for entry in fs::read_dir(&dir).at(&dir)? {
             let entry = entry.at(&dir)?;
             out.push(info(entry.path(), entry.metadata().ok()));
         }
-        out.sort_by(|a, b| {
-            (a.kind != EntryKind::Dir, a.name.to_lowercase())
-                .cmp(&(b.kind != EntryKind::Dir, b.name.to_lowercase()))
-        });
+        sort_entries(&mut out);
         Ok(out)
     }
 
@@ -144,6 +152,32 @@ impl Engine {
         Ok(search::search(&root, query, filter, limit, cancel))
     }
 
+    /// How many characters (UTF-16 units, as Windows counts) the longest
+    /// path inside `path` adds to it: 0 for a file. Used to warn before a
+    /// copy or move makes paths that Explorer cannot open. Stops counting
+    /// after 200 000 entries.
+    pub fn longest_inside(&self, path: &Path) -> Result<usize> {
+        let path = self.scope.existing(path)?;
+        let mut longest = 0;
+        let mut seen = 0usize;
+        let mut stack = vec![(path, 0usize)];
+        while let Some((dir, len)) = stack.pop() {
+            let Ok(rd) = fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                seen += 1;
+                if seen > 200_000 {
+                    return Ok(longest);
+                }
+                let l = len + 1 + e.file_name().to_string_lossy().encode_utf16().count();
+                longest = longest.max(l);
+                if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    stack.push((e.path(), l));
+                }
+            }
+        }
+        Ok(longest)
+    }
+
     /// Compare two folders (read only). See [`crate::Comparison`].
     pub fn compare(
         &self,
@@ -155,6 +189,42 @@ impl Engine {
         let left = self.scope.existing(left)?;
         let right = self.scope.existing(right)?;
         Ok(crate::compare::compare(&left, &right, limit, cancel))
+    }
+
+    /// Unpack a whole zip archive into a new folder `to`, as one undoable
+    /// step (undo sends the folder to the trash).
+    pub fn extract_all(&self, zip: &Path, to: &Path, actor: Actor) -> Result<JournalEntry> {
+        let _lock = self.lock()?;
+        let zip = self.scope.existing(zip)?;
+        let to = self.writable_target(to)?;
+        archive::extract(&zip, "", &to)?;
+        self.journal.record(
+            actor,
+            Op::Copy {
+                from: display(&zip),
+                to: display(&to),
+            },
+        )
+    }
+
+    /// Unpack one entry of a zip (a file) to a scratch folder so it can be
+    /// opened in its own app. Not journaled: the copy is throw-away.
+    pub fn extract_for_open(&self, path: &Path, scratch: &Path) -> Result<PathBuf> {
+        let (zip, inner) =
+            in_archive(path).ok_or_else(|| Error::InvalidPath(path.to_path_buf()))?;
+        let zip = self.scope.existing(&zip)?;
+        let name = path
+            .file_name()
+            .ok_or_else(|| Error::InvalidPath(path.to_path_buf()))?;
+        let dir = scratch.join(format!(
+            "{:x}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let to = dir.join(name);
+        archive::extract(&zip, &inner, &to)?;
+        Ok(to)
     }
 
     pub fn history(&self) -> Result<Vec<JournalEntry>> {
@@ -294,6 +364,31 @@ impl Engine {
         item: &TransferItem,
         steps: &mut Vec<Op>,
     ) -> Result<()> {
+        if in_archive(&item.to).is_some() {
+            return Err(Error::InsideArchive(item.to.clone()));
+        }
+        if let Some((zip, inner)) = in_archive(&item.from) {
+            // Copying out of a zip extracts; nothing inside it can move.
+            if mode == TransferMode::Move {
+                return Err(Error::InsideArchive(item.from.clone()));
+            }
+            let zip = self.scope.existing(&zip)?;
+            let to = self.guard_data_dir(self.scope.target(&item.to)?)?;
+            if item.replace && fs::symlink_metadata(&to).is_ok() {
+                let trash_id = self.trash.put(&to)?;
+                steps.push(Op::Trash {
+                    path: display(&to),
+                    trash_id,
+                });
+            }
+            ensure_free(&to)?;
+            archive::extract(&zip, &inner, &to)?;
+            steps.push(Op::Copy {
+                from: item.from.clone(),
+                to: display(&to),
+            });
+            return Ok(());
+        }
         let from = match mode {
             TransferMode::Move => self.writable_existing(&item.from)?,
             TransferMode::Copy => self.scope.existing(&item.from)?,
@@ -494,10 +589,16 @@ impl Engine {
     }
 
     fn writable_existing(&self, path: &Path) -> Result<PathBuf> {
+        if in_archive(path).is_some() {
+            return Err(Error::InsideArchive(path.to_path_buf()));
+        }
         self.guard_data_dir(self.scope.existing(path)?)
     }
 
     fn writable_target(&self, path: &Path) -> Result<PathBuf> {
+        if in_archive(path).is_some() {
+            return Err(Error::InsideArchive(path.to_path_buf()));
+        }
         let path = self.guard_data_dir(self.scope.target(path)?)?;
         ensure_free(&path)?;
         Ok(path)
@@ -517,6 +618,21 @@ impl Engine {
 /// Paths are resolved in Windows' verbatim form (`\\?\C:\...`) so that
 /// long paths work and comparisons are exact; people and agents read the
 /// ordinary form whenever it is representable.
+fn sort_entries(out: &mut [EntryInfo]) {
+    out.sort_by(|a, b| {
+        (a.kind != EntryKind::Dir, a.name.to_lowercase())
+            .cmp(&(b.kind != EntryKind::Dir, b.name.to_lowercase()))
+    });
+}
+
+/// A path inside a zip archive (not the archive itself), as (zip, inner).
+fn in_archive(path: &Path) -> Option<(PathBuf, String)> {
+    if path.exists() {
+        return None;
+    }
+    archive::split(path).filter(|(_, inner)| !inner.is_empty())
+}
+
 fn display(path: &Path) -> PathBuf {
     dunce::simplified(path).to_owned()
 }

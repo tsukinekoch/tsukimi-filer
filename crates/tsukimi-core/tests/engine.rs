@@ -604,3 +604,188 @@ mod compare {
         assert!(c.truncated);
     }
 }
+
+mod zips {
+    use super::*;
+    use std::path::PathBuf;
+    use tsukimi_core::{EntryKind, TransferItem, TransferMode};
+
+    fn crc32(data: &[u8]) -> u32 {
+        let mut c = !0u32;
+        for &b in data {
+            c ^= b as u32;
+            for _ in 0..8 {
+                c = if c & 1 != 0 {
+                    (c >> 1) ^ 0xEDB8_8320
+                } else {
+                    c >> 1
+                };
+            }
+        }
+        !c
+    }
+
+    /// A stored (uncompressed) zip with raw, possibly non-UTF-8 names.
+    fn make_zip(path: &Path, files: &[(&[u8], &[u8])]) {
+        let (mut out, mut central) = (Vec::new(), Vec::new());
+        for (name, data) in files {
+            let offset = out.len() as u32;
+            let crc = crc32(data);
+            let head = |sig: u32, central: bool| {
+                let mut h = Vec::new();
+                h.extend(sig.to_le_bytes());
+                if central {
+                    h.extend(20u16.to_le_bytes());
+                }
+                h.extend(20u16.to_le_bytes()); // version needed
+                h.extend(0u16.to_le_bytes()); // flags: no UTF-8 flag
+                h.extend(0u16.to_le_bytes()); // stored
+                h.extend(0u32.to_le_bytes()); // time, date
+                h.extend(crc.to_le_bytes());
+                h.extend((data.len() as u32).to_le_bytes());
+                h.extend((data.len() as u32).to_le_bytes());
+                h.extend((name.len() as u16).to_le_bytes());
+                h.extend(0u16.to_le_bytes()); // extra
+                if central {
+                    h.extend([0u8; 6]); // comment len, disk, internal attrs
+                    h.extend(0u32.to_le_bytes()); // external attrs
+                    h.extend(offset.to_le_bytes());
+                }
+                h.extend(*name);
+                h
+            };
+            out.extend(head(0x0403_4b50, false));
+            out.extend(*data);
+            central.extend(head(0x0201_4b50, true));
+        }
+        let cd_offset = out.len() as u32;
+        out.extend(&central);
+        out.extend(0x0605_4b50u32.to_le_bytes());
+        out.extend([0u8; 4]);
+        out.extend((files.len() as u16).to_le_bytes());
+        out.extend((files.len() as u16).to_le_bytes());
+        out.extend((central.len() as u32).to_le_bytes());
+        out.extend(cd_offset.to_le_bytes());
+        out.extend(0u16.to_le_bytes());
+        fs::write(path, out).unwrap();
+    }
+
+    // "図面" in Shift_JIS.
+    const ZUMEN_SJIS: &[u8] = &[0x90, 0x7D, 0x96, 0xCA];
+
+    fn sample(tmp: &Path) -> PathBuf {
+        let zip = tmp.join("work/受領.zip");
+        let mut a = ZUMEN_SJIS.to_vec();
+        a.extend(b"/plan.txt");
+        make_zip(
+            &zip,
+            &[
+                (&a, b"plan"),
+                (b"readme.txt", b"hi"),
+                (b"../evil.txt", b"x"),
+            ],
+        );
+        zip
+    }
+
+    #[test]
+    fn lists_inside_with_shift_jis_names() {
+        let (tmp, engine) = setup(None);
+        let zip = sample(tmp.path());
+        let top = engine.list(&zip).unwrap();
+        let names: Vec<_> = top.iter().map(|e| (e.name.as_str(), e.kind)).collect();
+        assert_eq!(
+            names,
+            [("図面", EntryKind::Dir), ("readme.txt", EntryKind::File)],
+            "the escaping name is left out"
+        );
+        let inner = engine.list(&top[0].path).unwrap();
+        assert_eq!(inner[0].name, "plan.txt");
+        assert_eq!(inner[0].size, Some(4));
+        assert!(engine.list(&zip.join("nothing")).is_err());
+    }
+
+    #[test]
+    fn copying_out_extracts_and_undo_takes_it_back() {
+        let (tmp, engine) = setup(None);
+        let zip = sample(tmp.path());
+        let to = tmp.path().join("work/図面");
+        let r = engine
+            .transfer(
+                TransferMode::Copy,
+                &[TransferItem {
+                    from: zip.join("図面"),
+                    to: to.clone(),
+                    replace: false,
+                }],
+                Actor::Human,
+            )
+            .unwrap();
+        assert!(r.failed.is_empty(), "{:?}", r.failed);
+        assert_eq!(fs::read_to_string(to.join("plan.txt")).unwrap(), "plan");
+        engine.undo_last(Actor::Human).unwrap();
+        assert!(!to.exists());
+    }
+
+    #[test]
+    fn nothing_inside_can_change() {
+        let (tmp, engine) = setup(None);
+        let zip = sample(tmp.path());
+        let r = engine
+            .transfer(
+                TransferMode::Move,
+                &[TransferItem {
+                    from: zip.join("readme.txt"),
+                    to: tmp.path().join("work/r.txt"),
+                    replace: false,
+                }],
+                Actor::Human,
+            )
+            .unwrap();
+        assert_eq!(r.failed.len(), 1);
+        let src = tmp.path().join("work/x.txt");
+        write(&src, "x");
+        let r = engine
+            .transfer(
+                TransferMode::Copy,
+                &[TransferItem {
+                    from: src,
+                    to: zip.join("x.txt"),
+                    replace: false,
+                }],
+                Actor::Human,
+            )
+            .unwrap();
+        assert_eq!(r.failed.len(), 1);
+        assert!(engine.mkdir(&zip.join("new"), Actor::Human).is_err());
+        assert!(engine.trash(&zip.join("readme.txt"), Actor::Human).is_err());
+    }
+
+    #[test]
+    fn extract_all_is_one_step() {
+        let (tmp, engine) = setup(None);
+        let zip = sample(tmp.path());
+        let to = tmp.path().join("work/受領");
+        engine.extract_all(&zip, &to, Actor::Human).unwrap();
+        assert!(to.join("図面/plan.txt").is_file() && to.join("readme.txt").is_file());
+        assert!(
+            !tmp.path().join("work/evil.txt").exists() && !tmp.path().join("evil.txt").exists()
+        );
+        engine.undo_last(Actor::Human).unwrap();
+        assert!(!to.exists());
+    }
+}
+
+#[test]
+fn longest_inside_counts_the_deepest_path() {
+    let (tmp, engine) = setup(None);
+    let d = tmp.path().join("work/a");
+    fs::create_dir_all(d.join("bb/ccc")).unwrap();
+    write(&d.join("bb/ccc/図面.dwg"), "x");
+    // "\bb\ccc\図面.dwg" = 1+2+1+3+1+6
+    assert_eq!(engine.longest_inside(&d).unwrap(), 14);
+    assert_eq!(
+        engine.longest_inside(&d.join("bb/ccc/図面.dwg")).unwrap(),
+        0
+    );
+}
