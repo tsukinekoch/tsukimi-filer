@@ -491,3 +491,33 @@ dialog select { height: 28px; color: var(--text); background: var(--bg); border:
 /* The path's length as a bar, the limit as a line across it: what sticks out past the line is the problem. */
 .lenbar { position: relative; height: 8px; border-radius: 4px; background: linear-gradient(90deg, color-mix(in srgb, var(--muted) 45%, transparent) 0 var(--at), #e08a1e var(--at)); }
 .lenbar .limit { position: absolute; top: -4px; bottom: -4px; left: var(--at); width: 0; border-left: 2px solid var(--text); }
+
+/* ---- history ---- */
+#undobox { display: flex; }
+#undobox #undo { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+#undobox #history-btn { min-width: 0; width: 18px; padding: 0; font-size: 9px; color: var(--muted); border-top-left-radius: 0; border-bottom-left-radius: 0; }
+#undobox #history-btn[aria-expanded="true"] { color: var(--text); background: var(--sel); }
+#history[hidden] { display: none; }
+#history { position: fixed; z-index: 22; width: min(440px, 92vw); max-height: min(520px, 75vh); display: grid; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 14px 36px #0006; transform-origin: calc(100% - var(--arrow, 20px)) 0; transform: scale(.96) translateY(-4px); opacity: 0; transition: transform .15s ease-in, opacity .15s; }
+#history.in { transform: none; opacity: 1; transition: transform .2s cubic-bezier(.2, .8, .3, 1), opacity .2s; }
+#history::before { content: ""; position: absolute; top: -6px; right: calc(var(--arrow, 20px) - 6px); width: 10px; height: 10px; background: var(--panel); border-left: 1px solid var(--border); border-top: 1px solid var(--border); transform: rotate(45deg); }
+#history-list { overflow: auto; padding: 6px; }
+#history .empty { padding: 28px; text-align: center; color: var(--muted); }
+#history .line { display: grid; grid-template-columns: 26px 1fr auto 26px; gap: 8px; align-items: center; min-height: 40px; padding: 3px 6px; border-radius: 7px; cursor: default; }
+#history .line:hover { background: var(--hover, #8881); }
+#history .glyph { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; font-size: 13px; font-weight: 700; color: #fff; background: var(--muted); }
+#history .move .glyph { background: #3e8ee8; }
+#history .copy .glyph { background: #30a46c; }
+#history .trash .glyph { background: #e5484d; }
+#history .rename .glyph { background: #8e4ec6; }
+#history .mkdir .glyph { background: #c08a2e; }
+#history .what { min-width: 0; }
+#history .main { display: flex; gap: 6px; align-items: center; min-width: 0; }
+#history .names { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#history .agent { flex: none; padding: 0 6px; border-radius: 8px; font-size: 10px; line-height: 16px; border: 1px solid var(--accent); color: var(--accent); }
+#history .sub { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#history .when { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#history .undo { width: 26px; height: 26px; min-width: 0; padding: 0; border-radius: 6px; opacity: .35; }
+#history .line:hover .undo { opacity: 1; }
+#history .undone { opacity: .45; }
+#history .undone .names { text-decoration: line-through; }

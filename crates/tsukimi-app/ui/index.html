@@ -31,7 +31,7 @@
       <input id="search" spellcheck="false" autocomplete="off" placeholder="検索（Enterでサブフォルダも）" title="検索 (Ctrl+F)">
       <button id="search-clear" title="検索をやめる (Esc)" hidden>✕</button>
     </div>
-    <button id="undo" title="元に戻す (Ctrl+Z)">↶</button>
+    <div id="undobox"><button id="undo" title="元に戻す (Ctrl+Z)">↶</button><button id="history-btn" title="履歴 (Ctrl+H)" aria-haspopup="dialog" aria-expanded="false">▾</button></div>
     <button id="theme" title="設定（色・背景画像・プリセット）" aria-label="設定"><svg class="gear" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="3.2" stroke-dasharray="3.2 3.55" stroke-dashoffset="1.6"/><circle cx="12" cy="12" r="6.2" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="12" cy="12" r="2.3" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
   </div>
   <div id="chips" role="toolbar" aria-label="絞り込み"></div>
@@ -53,6 +53,7 @@
   <div id="toast" hidden></div>
   <div id="menu" hidden></div>
   <div id="viewpop" role="menu" hidden></div>
+  <div id="history" role="dialog" aria-label="履歴" hidden><div id="history-list"></div></div>
   <div id="bigview" hidden><div class="stage"></div><div class="caption"></div></div>
   <div id="jump" hidden><div class="jump-box"><input id="jump-input" spellcheck="false" autocomplete="off" placeholder="フォルダ名"><div id="jump-list"></div></div></div>
   <dialog id="confirm">

@@ -29,6 +29,8 @@ import { followMoves, labelMark, labelSwatches } from "./labels.js";
 import { templateMenuItems, saveAsTemplate } from "./templates.js";
 import { initCompare, openCompare } from "./compare.js";
 import { inZip, isZip, readOnlyDir, freeName, tooLong } from "./names.js";
+import { initHistory, openHistory, isHistoryOpen } from "./history.js";
+import { initShellThumbs, wantsShellThumb, shellThumb, dropWaiting } from "./shellthumbs.js";
 import { initJump, openJump, isJumpOpen, noteVisit } from "./jump.js";
 import { initFileOps, toClipboard, pasteInto, transfer, dropMode, isCut } from "./fileops.js";
 
@@ -119,6 +121,7 @@ function navigate(t, path, { push = true } = {}) {
   if (push && t.path !== path) { t.back.push(t.path); t.fwd = []; }
   if (t.path !== path) noteVisit(path);
   t.path = path;
+  dropWaiting();
   if (t.search) { invoke("cancel_search"); t.sseq++; }
   t.filter = ""; t.search = null; t.chips = emptyChips();
   t.selected.clear(); t.cursor = 0; t.anchor = 0; t.scrollTop = 0; t.scrollLeft = 0;
@@ -443,8 +446,10 @@ function renderRows() {
       const ext = extOf(e.name);
       const isImage = e.kind === "file" && IMAGE_EXTS.has(ext);
       const video = e.kind === "file" && VIDEO_EXTS.has(ext) ? peekFor(e.path) : null;
-      const thumb = el("div", { class: "thumb" + (isImage ? " image" : video ? " video" : "") },
-        video ?? (isImage ? el("img", { src: convertFileSrc(e.path), loading: "lazy", decoding: "async", alt: "", draggable: "false" }) : iconFor(e)));
+      const shell = !video && !isImage && wantsShellThumb(e) ? shellThumb(e, w) : null;
+      const thumb = el("div", { class: "thumb" + (isImage || shell ? " image" : video ? " video" : "") },
+        video ?? (isImage ? el("img", { src: convertFileSrc(e.path), loading: "lazy", decoding: "async", alt: "", draggable: "false" })
+          : shell ? el("img", { src: shell, alt: "", draggable: "false" }) : iconFor(e)));
       if (isImage) {
         const img = thumb.firstChild;
         img.onerror = () => { thumb.className = "thumb"; thumb.replaceChildren(iconFor(e)); };
@@ -961,6 +966,8 @@ $("search").addEventListener("focus", () => renderToolbar());
 $("search").addEventListener("blur", () => setTimeout(() => { if (state.tabs.length) renderToolbar(); }, 0));
 initCrumbs({ navigate: (p) => navigate(tab(), p) });
 initCompare({ open: (p) => navigate(tab(), p) });
+initHistory({ navigate: (p) => navigate(tab(), p), changed: refreshAll });
+initShellThumbs(() => scheduleRows());
 initJump({ navigate: (p) => navigate(tab(), p), openInNewTab: (p) => newTab(p) });
 initFileOps({
   refresh: refreshAll,
@@ -997,7 +1004,7 @@ $("search-clear").onclick = () => { clearSearch(tab()); $("list").focus(); };
 
 document.addEventListener("keydown", (ev) => {
   if (isBigViewOpen()) { if (bigViewKey(ev)) ev.preventDefault(); return; }
-  if (document.querySelector("dialog[open]") || isViewMenuOpen() || isJumpOpen()) return;
+  if (document.querySelector("dialog[open]") || isViewMenuOpen() || isJumpOpen() || isHistoryOpen()) return;
   const typing = ev.target.tagName === "INPUT";
   const t = tab();
   const ctrl = ev.ctrlKey || ev.metaKey;
@@ -1013,6 +1020,7 @@ document.addEventListener("keydown", (ev) => {
   if (ctrl && !ev.shiftKey && /^[1-9]$/.test(key)) { handled(); const i = key === "9" ? state.tabs.length - 1 : +key - 1; if (state.tabs[i]) activate(state.tabs[i].id); return; }
   if (ctrl && key.toLowerCase() === "l") { handled(); return startEditing(); }
   if (ctrl && !ev.shiftKey && key.toLowerCase() === "p") { handled(); return openJump(); }
+  if (ctrl && !ev.shiftKey && key.toLowerCase() === "h") { handled(); return openHistory(); }
   if (ctrl && key.toLowerCase() === "f") { handled(); return $("search").focus(); }
   if (key === "F5") { handled(); return refreshAll(); }
   if (ctrl && !typing && (key === "-" || ev.code === "NumpadSubtract")) { handled(); return zoomBy(1 / 1.1); }

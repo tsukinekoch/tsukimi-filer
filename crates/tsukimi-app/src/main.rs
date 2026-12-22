@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 
 mod clip;
 mod shellmenu;
+mod thumb;
 
 use serde::Serialize;
 use tauri::{Manager, State};
@@ -256,6 +257,18 @@ async fn shell_menu(
         .map_err(|e| e.to_string())?
 }
 
+/// Windows' thumbnail of a file as BMP bytes; empty when there is none
+/// (no handler for the type, or not Windows).
+#[tauri::command]
+async fn thumbnail(path: PathBuf, size: u32) -> CmdResult<tauri::ipc::Response> {
+    let size = size.clamp(16, 512);
+    let bytes = tauri::async_runtime::spawn_blocking(move || thumb::thumbnail(&path, size))
+        .await
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[tauri::command]
 async fn extract_all(
     state: State<'_, AppState>,
@@ -263,6 +276,22 @@ async fn extract_all(
     to: PathBuf,
 ) -> CmdResult<JournalEntry> {
     blocking(&state, move |e| e.extract_all(&zip, &to, Actor::Human)).await
+}
+
+/// The latest `limit` changes (newest last), by the person and by agents.
+#[tauri::command]
+async fn history(state: State<'_, AppState>, limit: usize) -> CmdResult<Vec<JournalEntry>> {
+    blocking(&state, move |e| {
+        let h = e.history()?;
+        let start = h.len().saturating_sub(limit);
+        Ok(h[start..].to_vec())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn undo_entry(state: State<'_, AppState>, id: String) -> CmdResult<JournalEntry> {
+    blocking(&state, move |e| e.undo(&id, Actor::Human)).await
 }
 
 #[tauri::command]
@@ -418,8 +447,11 @@ fn main() {
             extract_all,
             longest_inside,
             shell_menu,
+            thumbnail,
             compare,
             undo_last,
+            history,
+            undo_entry,
             open_path,
             pick_image,
             preview_text,
