@@ -22,6 +22,7 @@ import { clampZoom, wheelFactor, metrics, textScale, anchoredScrollTop, listShap
 import { MODES, initViewMenu, renderViewButton, isViewMenuOpen, closeViewMenu } from "./viewmenu.js";
 import { renderInfo, resetInfo } from "./infopanel.js";
 import { initBigView, openBigView, isBigViewOpen, bigViewKey } from "./bigview.js";
+import { initCrumbs, renderCrumbs, startEditing } from "./crumbs.js";
 import { initJump, openJump, isJumpOpen, noteVisit } from "./jump.js";
 import { initFileOps, toClipboard, pasteInto, transfer, dropMode, isCut } from "./fileops.js";
 
@@ -268,6 +269,7 @@ function renderTabs() {
 function renderToolbar() {
   const t = tab();
   if (document.activeElement !== $("address")) $("address").value = t.path;
+  renderCrumbs(t.path);
   if (document.activeElement !== $("search")) $("search").value = t.search?.query ?? t.filter;
   $("search-clear").hidden = !(t.filter || t.search);
   $("back").disabled = !t.back.length;
@@ -730,6 +732,8 @@ function clearDropMarks() { for (const x of document.querySelectorAll(".drop-tar
 /** Where a drop at this element would go, or null. */
 function dropDir(target) {
   if (!dragging) return null;
+  const crumb = target.closest?.("#crumbs .crumb");
+  if (crumb) return crumb.dataset.path;
   const tabEl = target.closest?.(".tab");
   if (tabEl) return state.tabs.find((x) => String(x.id) === tabEl.dataset.id)?.path ?? null;
   const it = target.closest?.(".row, .tile, .item");
@@ -744,14 +748,14 @@ function dropDir(target) {
 }
 
 let springTimer = 0, springTab = null;
-for (const host of [$("list"), $("tabs")]) {
+for (const host of [$("list"), $("tabs"), $("crumbs")]) {
   host.addEventListener("dragover", (ev) => {
     const dir = dropDir(ev.target);
     if (!dir || (dir === tab().path && dragging.every((p) => parentOf(p) === dir) && !ev.ctrlKey)) { clearDropMarks(); return; }
     ev.preventDefault();
     const mode = dropMode(ev, dragging, dir);
     ev.dataTransfer.dropEffect = mode;
-    const mark = ev.target.closest(".tab, .row.dir, .tile.dir, .item.dir") ?? $("list");
+    const mark = ev.target.closest(".tab, .row.dir, .tile.dir, .item.dir, #crumbs .crumb") ?? $("list");
     if (!mark.classList.contains("drop-target")) { clearDropMarks(); mark.classList.add("drop-target"); }
     // Hovering over a tab for a moment opens it, so you can drop deeper.
     const tabEl = ev.target.closest(".tab");
@@ -834,6 +838,7 @@ initBigView({
   open: (e) => openEntry(tab(), e),
   origin: () => document.querySelector(`#rows [data-index="${tab().cursor}"]`)?.getBoundingClientRect() ?? null,
 });
+initCrumbs({ navigate: (p) => navigate(tab(), p) });
 initJump({ navigate: (p) => navigate(tab(), p), openInNewTab: (p) => newTab(p) });
 initFileOps({
   refresh: refreshAll,
@@ -884,7 +889,7 @@ document.addEventListener("keydown", (ev) => {
   if (ctrl && ev.shiftKey && /^Digit[1-4]$/.test(ev.code)) { handled(); closeViewMenu(); return setMode(MODES[+ev.code.slice(5) - 1].id); }
   if (ev.altKey && !ctrl && ev.code === "KeyP") { handled(); return toggleInfo(); }
   if (ctrl && !ev.shiftKey && /^[1-9]$/.test(key)) { handled(); const i = key === "9" ? state.tabs.length - 1 : +key - 1; if (state.tabs[i]) activate(state.tabs[i].id); return; }
-  if (ctrl && key.toLowerCase() === "l") { handled(); return $("address").focus(); }
+  if (ctrl && key.toLowerCase() === "l") { handled(); return startEditing(); }
   if (ctrl && !ev.shiftKey && key.toLowerCase() === "p") { handled(); return openJump(); }
   if (ctrl && key.toLowerCase() === "f") { handled(); return $("search").focus(); }
   if (key === "F5") { handled(); return refreshAll(); }

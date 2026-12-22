@@ -35,3 +35,25 @@ export function isInside(dir, p) {
   const base = p.endsWith(sep) ? p : p + sep;
   return dir.toLowerCase().startsWith(base.toLowerCase());
 }
+
+/**
+ * The steps of a path for the address bar, each with the full path it
+ * stands for: "C:\a\b" -> C:\, a, b; "\\srv\share\a" -> \\srv\share, a;
+ * "/a/b" -> /, a, b.
+ */
+export function segments(path) {
+  const unc = /^\\\\[^\\]+\\[^\\]+\\?/.exec(path);
+  const drive = /^[A-Za-z]:\\?/.exec(path);
+  let rootLen, root, sep;
+  if (unc) { root = unc[0].replace(/\\$/, ""); rootLen = unc[0].length; sep = "\\"; }
+  else if (drive) { root = drive[0][0].toUpperCase() + ":\\"; rootLen = drive[0].length; sep = "\\"; }
+  else if (path.startsWith("/")) { root = "/"; rootLen = 1; sep = "/"; }
+  else return [{ name: path, path }];
+  const out = [{ name: unc ? root : root.replace(/\\$/, ""), path: root }];
+  let acc = root;
+  for (const part of path.slice(rootLen).split(sep).filter(Boolean)) {
+    acc = acc.endsWith(sep) ? acc + part : acc + sep + part;
+    out.push({ name: part, path: acc });
+  }
+  return out;
+}

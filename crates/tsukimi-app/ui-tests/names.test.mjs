@@ -28,3 +28,11 @@ test("a folder cannot be put inside itself", () => {
   assert.equal(isInside("C:\\ab", "C:\\a"), false, "a sibling with a longer name is not inside");
   assert.equal(isInside("c:\\A\\b", "C:\\a"), true);
 });
+
+test("address bar steps", async () => {
+  const { segments } = await import("../ui/names.js");
+  assert.deepEqual(segments("C:\\a\\b"), [{ name: "C:", path: "C:\\" }, { name: "a", path: "C:\\a" }, { name: "b", path: "C:\\a\\b" }]);
+  assert.deepEqual(segments("c:\\"), [{ name: "C:", path: "C:\\" }]);
+  assert.deepEqual(segments("\\\\srv\\共有\\2026\\"), [{ name: "\\\\srv\\共有", path: "\\\\srv\\共有" }, { name: "2026", path: "\\\\srv\\共有\\2026" }]);
+  assert.deepEqual(segments("/home/me"), [{ name: "/", path: "/" }, { name: "home", path: "/home" }, { name: "me", path: "/home/me" }]);
+});
