@@ -5,14 +5,13 @@
 // result for an item that is no longer selected is dropped.
 
 import { $, el, invoke, convertFileSrc, baseName, fmtSize, fmtDate } from "./common.js";
-import { iconFor, folderIcon, extOf, groupOf, IMAGE_EXTS } from "./icons.js";
+import { iconFor, folderIcon, extOf, groupOf, IMAGE_EXTS, VIDEO_EXTS } from "./icons.js";
 
 const TEXT_EXTS = new Set([
   "txt", "md", "csv", "tsv", "log", "ini", "cfg", "conf", "json", "toml", "yaml", "yml", "xml",
   "html", "htm", "css", "js", "mjs", "ts", "jsx", "tsx", "rs", "py", "java", "cs", "cpp", "c", "h",
   "go", "rb", "php", "lua", "sh", "bat", "cmd", "ps1", "sql", "sk", "gitignore", "env",
 ]);
-const VIDEO_EXTS = new Set(["mp4", "webm", "m4v", "mov"]);
 const AUDIO_EXTS = new Set(["mp3", "wav", "ogg", "m4a", "aac", "flac", "opus"]);
 
 let shownKey = null;

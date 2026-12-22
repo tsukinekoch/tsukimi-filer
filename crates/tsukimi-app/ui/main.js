@@ -13,7 +13,8 @@ import {
   $, el, invoke, convertFileSrc, parentOf, join, baseName, fmtSize, fmtDate, toast, ask,
   showMenu, settings, loadSettings, saveSettings,
 } from "./common.js";
-import { iconFor, extOf, IMAGE_EXTS } from "./icons.js";
+import { iconFor, extOf, IMAGE_EXTS, VIDEO_EXTS } from "./icons.js";
+import { initVideoPeek, wantPeek, peekFor, stopPeek } from "./videopeek.js";
 import { initSidebar, renderSidebar, pinMenu, MIME_PATHS } from "./sidebar.js";
 import { applyLook, openAppearance, setBackgroundImage } from "./appearance.js";
 import { openBatchRename } from "./rename-dialog.js";
@@ -354,8 +355,9 @@ function renderRows() {
       const e = t.view[i];
       const ext = extOf(e.name);
       const isImage = e.kind === "file" && IMAGE_EXTS.has(ext);
-      const thumb = el("div", { class: "thumb" + (isImage ? " image" : "") },
-        isImage ? el("img", { src: convertFileSrc(e.path), loading: "lazy", decoding: "async", alt: "", draggable: "false" }) : iconFor(e));
+      const video = e.kind === "file" && VIDEO_EXTS.has(ext) ? peekFor(e.path) : null;
+      const thumb = el("div", { class: "thumb" + (isImage ? " image" : video ? " video" : "") },
+        video ?? (isImage ? el("img", { src: convertFileSrc(e.path), loading: "lazy", decoding: "async", alt: "", draggable: "false" }) : iconFor(e)));
       if (isImage) {
         const img = thumb.firstChild;
         img.onerror = () => { thumb.className = "thumb"; thumb.replaceChildren(iconFor(e)); };
@@ -373,6 +375,14 @@ function renderRows() {
     }
   }
   $("rows").replaceChildren(frag);
+  wantPeek(peekTarget(t));
+}
+
+/** The video to play in its box: the only selected item, in a box view, if it is a video. */
+function peekTarget(t) {
+  if (!isGrid() || t.selected.size !== 1) return null;
+  const e = t.view[t.cursor];
+  return e && t.selected.has(e.path) && e.kind === "file" && VIDEO_EXTS.has(extOf(e.name)) ? e : null;
 }
 
 function renderStatus() {
@@ -717,6 +727,9 @@ $("reload").onclick = refreshAll;
 $("undo").onclick = undo;
 $("theme").onclick = openAppearance;
 $("pin").onclick = (ev) => { const r = ev.currentTarget.getBoundingClientRect(); pinMenu(r.left, r.bottom + 4, tab().path); };
+initVideoPeek(() => scheduleRows());
+addEventListener("blur", stopPeek);
+addEventListener("focus", () => scheduleRows());
 initViewMenu({ getMode: mode, setMode, getInfo: () => !!settings.view.info, toggleInfo });
 
 $("address").addEventListener("keydown", (ev) => {
