@@ -21,6 +21,7 @@ import { openBatchRename } from "./rename-dialog.js";
 import { clampZoom, wheelFactor, metrics, textScale, anchoredScrollTop, listShape, anchoredScrollLeft } from "./zoom.js";
 import { MODES, initViewMenu, renderViewButton, isViewMenuOpen, closeViewMenu } from "./viewmenu.js";
 import { renderInfo, resetInfo } from "./infopanel.js";
+import { initJump, openJump, isJumpOpen, noteVisit } from "./jump.js";
 import { initFileOps, toClipboard, pasteInto, transfer, dropMode, isCut } from "./fileops.js";
 
 const MIME_FILES = "application/x-tsukimi-files";
@@ -37,12 +38,34 @@ const sizeQueue = [];
 let sizeRunning = 0;
 
 const tab = () => state.tabs.find((t) => t.id === state.active);
-const mode = () => settings.view.mode;
+// Each folder opens in the view it was last shown in; a folder never
+// seen uses the view chosen most recently.
+const FOLDER_VIEWS_MAX = 1000;
+const folderKey = (p) => (p.includes("\\") ? p.toLowerCase() : p);
+const mode = () => {
+  const t = tab();
+  const m = t && settings.view.byFolder?.[folderKey(t.path)];
+  return m && MODES.some((x) => x.id === m) ? m : settings.view.mode;
+};
+function rememberMode(path, m) {
+  const byFolder = { ...(settings.view.byFolder ?? {}) };
+  const key = folderKey(path);
+  delete byFolder[key]; // re-insert so the newest is last
+  byFolder[key] = m;
+  const keys = Object.keys(byFolder);
+  for (const k of keys.slice(0, Math.max(0, keys.length - FOLDER_VIEWS_MAX))) delete byFolder[k];
+  settings.view.byFolder = byFolder;
+}
 const zoomOf = (m = mode()) => clampZoom(m, settings.view.zoom?.[m] ?? 1);
 const rowH = () => metrics("details", zoomOf("details")).row;
 const isGrid = (m = mode()) => m === "tiles" || m === "large";
 
 // ---------- tabs ----------
+function saveSession() {
+  settings.session = { tabs: state.tabs.map((t) => t.path), active: state.tabs.findIndex((t) => t.id === state.active) };
+  saveSettings();
+}
+
 function newTab(path, activate = true) {
   const t = {
     id: state.nextId++, path, back: [], fwd: [], entries: [], view: [], filter: "", search: null,
@@ -50,8 +73,10 @@ function newTab(path, activate = true) {
   };
   state.tabs.push(t);
   if (activate) state.active = t.id;
+  noteVisit(path);
   load(t);
   renderAll();
+  saveSession();
   return t;
 }
 
@@ -61,6 +86,7 @@ function closeTab(id) {
   state.tabs.splice(i, 1); // any in-flight load for it is ignored (rule 2)
   if (state.active === id) state.active = state.tabs[Math.max(0, i - 1)].id;
   renderAll();
+  saveSession();
 }
 
 function activate(id) {
@@ -71,6 +97,7 @@ function activate(id) {
   $("list").scrollTop = tab().scrollTop;
   $("list").scrollLeft = tab().scrollLeft;
   $("list").focus();
+  saveSession();
 }
 
 function cycleTab(dir) {
@@ -82,10 +109,12 @@ function cycleTab(dir) {
 function navigate(t, path, { push = true } = {}) {
   if (!path) return;
   if (push && t.path !== path) { t.back.push(t.path); t.fwd = []; }
+  if (t.path !== path) noteVisit(path);
   t.path = path;
   t.filter = ""; t.search = null;
   t.selected.clear(); t.cursor = 0; t.anchor = 0; t.scrollTop = 0; t.scrollLeft = 0;
   load(t);
+  saveSession();
   if (t.id === state.active) { $("list").scrollTop = 0; $("list").scrollLeft = 0; renderAll(); }
 }
 
@@ -479,6 +508,7 @@ function setMode(m) {
   const t = tab();
   if (m === mode()) return;
   settings.view.mode = m;
+  rememberMode(t.path, m);
   saveSettings();
   $("list").scrollLeft = 0;
   renderAll();
@@ -793,6 +823,7 @@ $("undo").onclick = undo;
 $("theme").onclick = openAppearance;
 $("pin").onclick = (ev) => { const r = ev.currentTarget.getBoundingClientRect(); pinMenu(r.left, r.bottom + 4, tab().path); };
 initVideoPeek(() => scheduleRows());
+initJump({ navigate: (p) => navigate(tab(), p), openInNewTab: (p) => newTab(p) });
 initFileOps({
   refresh: refreshAll,
   render: scheduleRows,
@@ -827,7 +858,7 @@ $("search").addEventListener("keydown", (ev) => {
 $("search-clear").onclick = () => { clearSearch(tab()); $("list").focus(); };
 
 document.addEventListener("keydown", (ev) => {
-  if (document.querySelector("dialog[open]") || isViewMenuOpen()) return;
+  if (document.querySelector("dialog[open]") || isViewMenuOpen() || isJumpOpen()) return;
   const typing = ev.target.tagName === "INPUT";
   const t = tab();
   const ctrl = ev.ctrlKey || ev.metaKey;
@@ -842,6 +873,7 @@ document.addEventListener("keydown", (ev) => {
   if (ev.altKey && !ctrl && ev.code === "KeyP") { handled(); return toggleInfo(); }
   if (ctrl && !ev.shiftKey && /^[1-9]$/.test(key)) { handled(); const i = key === "9" ? state.tabs.length - 1 : +key - 1; if (state.tabs[i]) activate(state.tabs[i].id); return; }
   if (ctrl && key.toLowerCase() === "l") { handled(); return $("address").focus(); }
+  if (ctrl && !ev.shiftKey && key.toLowerCase() === "p") { handled(); return openJump(); }
   if (ctrl && key.toLowerCase() === "f") { handled(); return $("search").focus(); }
   if (key === "F5") { handled(); return refreshAll(); }
   if (ctrl && !typing && (key === "-" || ev.code === "NumpadSubtract")) { handled(); return zoomBy(1 / 1.1); }
@@ -891,6 +923,18 @@ document.addEventListener("keydown", (ev) => {
     openInNewTab: (p) => newTab(p, false),
     currentPath: () => tab()?.path ?? "",
   });
-  newTab(places.find((p) => p.kind === "folder")?.path ?? places[0]?.path ?? "/");
+  const home = places.find((p) => p.kind === "folder")?.path ?? places[0]?.path ?? "/";
+  const saved = settings.session?.tabs?.filter((p) => typeof p === "string" && p) ?? [];
+  const savedActive = settings.session?.active ?? 0;
+  if (saved.length) {
+    // Tabs from last time. A folder that is gone now (or a drive that is
+    // not connected) opens with its error message rather than vanishing.
+    saved.forEach((p, i) => newTab(p, i === 0));
+    state.active = state.tabs[Math.min(Math.max(0, savedActive), state.tabs.length - 1)].id;
+    renderAll();
+    saveSession();
+  } else {
+    newTab(home);
+  }
   $("list").focus();
 })();

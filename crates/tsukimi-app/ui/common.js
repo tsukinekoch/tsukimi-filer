@@ -104,6 +104,10 @@ export const settings = {
   sort: { key: "name", desc: false },
   rename: { presets: [], last: null },
   appearance: { preset: "system", custom: null, presets: [] },
+  // Open tabs, restored at the next start.
+  session: null,
+  // Visited folders for Ctrl+P: path -> { n: visits, at: last visit ms }.
+  visits: {},
 };
 
 export async function loadSettings() {
