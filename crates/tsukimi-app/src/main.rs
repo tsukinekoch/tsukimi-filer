@@ -17,8 +17,8 @@ mod clip;
 use serde::Serialize;
 use tauri::{Manager, State};
 use tsukimi_core::{
-    default_data_dir, Actor, DirSize, Engine, EntryInfo, JournalEntry, Scope, SearchFilter,
-    SearchResult, TransferItem, TransferMode, TransferReport,
+    default_data_dir, Actor, Comparison, DirSize, Engine, EntryInfo, JournalEntry, Scope,
+    SearchFilter, SearchResult, TransferItem, TransferMode, TransferReport,
 };
 
 struct AppState {
@@ -192,6 +192,29 @@ async fn mkdir(state: State<'_, AppState>, path: PathBuf) -> CmdResult<JournalEn
 }
 
 #[tauri::command]
+async fn mkdir_tree(
+    state: State<'_, AppState>,
+    base: PathBuf,
+    inner: Vec<String>,
+) -> CmdResult<JournalEntry> {
+    blocking(&state, move |e| e.mkdir_tree(&base, &inner, Actor::Human)).await
+}
+
+const COMPARE_LIMIT: usize = 5000;
+
+#[tauri::command]
+async fn compare(
+    state: State<'_, AppState>,
+    left: PathBuf,
+    right: PathBuf,
+) -> CmdResult<Comparison> {
+    blocking(&state, move |e| {
+        e.compare(&left, &right, COMPARE_LIMIT, &AtomicBool::new(false))
+    })
+    .await
+}
+
+#[tauri::command]
 async fn undo_last(state: State<'_, AppState>) -> CmdResult<JournalEntry> {
     blocking(&state, |e| e.undo_last(Actor::Human)).await
 }
@@ -329,6 +352,8 @@ fn main() {
             load_settings,
             save_settings,
             mkdir,
+            mkdir_tree,
+            compare,
             undo_last,
             open_path,
             pick_image,

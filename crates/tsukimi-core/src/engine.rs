@@ -144,6 +144,19 @@ impl Engine {
         Ok(search::search(&root, query, filter, limit, cancel))
     }
 
+    /// Compare two folders (read only). See [`crate::Comparison`].
+    pub fn compare(
+        &self,
+        left: &Path,
+        right: &Path,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> Result<crate::Comparison> {
+        let left = self.scope.existing(left)?;
+        let right = self.scope.existing(right)?;
+        Ok(crate::compare::compare(&left, &right, limit, cancel))
+    }
+
     pub fn history(&self) -> Result<Vec<JournalEntry>> {
         self.journal.entries()
     }
@@ -158,6 +171,57 @@ impl Engine {
             actor,
             Op::Mkdir {
                 path: display(&path),
+            },
+        )
+    }
+
+    /// Make a folder and folders inside it (from a template) as one
+    /// undoable step. `inner` are relative paths such as "01_図面/元データ";
+    /// parents are made before children. If any folder cannot be made,
+    /// those already made are removed again and nothing is recorded.
+    pub fn mkdir_tree(&self, base: &Path, inner: &[String], actor: Actor) -> Result<JournalEntry> {
+        let _lock = self.lock()?;
+        let base = self.writable_target(base)?;
+        let mut rels: Vec<PathBuf> = Vec::new();
+        for r in inner {
+            let rel = PathBuf::from(r.replace('\\', "/"));
+            let plain = rel
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)));
+            if !plain || rel.as_os_str().is_empty() {
+                return Err(Error::InvalidPath(PathBuf::from(r)));
+            }
+            rels.push(rel);
+        }
+        rels.sort_by_key(|r| r.components().count());
+        rels.dedup();
+        let mut made: Vec<PathBuf> = Vec::new();
+        let result = (|| -> Result<()> {
+            fs::create_dir(&base).at(&base)?;
+            made.push(base.clone());
+            for rel in &rels {
+                let p = base.join(rel);
+                if p.is_dir() {
+                    continue;
+                }
+                fs::create_dir(&p).at(&p)?;
+                made.push(p);
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            for p in made.iter().rev() {
+                let _ = fs::remove_dir(p);
+            }
+            return Err(e);
+        }
+        self.journal.record(
+            actor,
+            Op::Batch {
+                steps: made
+                    .iter()
+                    .map(|p| Op::Mkdir { path: display(p) })
+                    .collect(),
             },
         )
     }

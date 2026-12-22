@@ -25,6 +25,9 @@ import { initBigView, openBigView, isBigViewOpen, bigViewKey } from "./bigview.j
 import { initCrumbs, renderCrumbs, startEditing } from "./crumbs.js";
 import { initChips, renderChips } from "./chips.js";
 import { emptyChips, chipsActive, toFilter, passes, describe } from "./search-filter.js";
+import { followMoves, labelMark, labelSwatches } from "./labels.js";
+import { templateMenuItems, saveAsTemplate } from "./templates.js";
+import { initCompare, openCompare } from "./compare.js";
 import { initJump, openJump, isJumpOpen, noteVisit } from "./jump.js";
 import { initFileOps, toClipboard, pasteInto, transfer, dropMode, isCut } from "./fileops.js";
 
@@ -404,7 +407,7 @@ function renderRows() {
         class: "row " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (isCut(e.path) ? " cut" : ""),
         dataset: { index: i }, draggable: "true",
       },
-      el("div", { class: "namecell" }, iconFor(e), nameCell(e, "name")),
+      el("div", { class: "namecell" }, labelMark(e.path), iconFor(e), nameCell(e, "name")),
       el("div", { class: "size" + (sz.pending ? " pending" : "") }, sz.text),
       el("div", { class: "modified" }, fmtDate(e.modified_unix_ms)),
       t.search ? el("div", { class: "location", title: e.path }, parentOf(e.path) ?? "") : null);
@@ -421,7 +424,7 @@ function renderRows() {
       const item = el("div", {
         class: "item " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (isCut(e.path) ? " cut" : ""),
         dataset: { index: i }, draggable: "true", title: e.path,
-      }, iconFor(e), nameCell(e, "name"));
+      }, labelMark(e.path), iconFor(e), nameCell(e, "name"));
       item.style.left = LIST_PAD + Math.floor(i / perCol) * w + "px";
       item.style.top = LIST_PAD + (i % perCol) * row + "px";
       item.style.width = w - 6 + "px";
@@ -447,7 +450,7 @@ function renderRows() {
       const tile = el("div", {
         class: "tile " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (isCut(e.path) ? " cut" : ""),
         dataset: { index: i }, draggable: "true", title: e.path,
-      }, thumb, nameCell(e, "label"),
+      }, thumb, labelMark(e.path), nameCell(e, "label"),
       mode() === "large" ? el("div", { class: "meta" }, sizeText(e).text) : null);
       tile.style.left = GRID_PAD + (i % perRow) * w + "px";
       tile.style.top = GRID_PAD + Math.floor(i / perRow) * h + "px";
@@ -523,7 +526,7 @@ async function renameItems() {
   const e = items[0];
   const name = await ask("新しい名前", e.name);
   if (!name || name === e.name) return;
-  try { await invoke("rename", { path: e.path, newName: name }); }
+  try { await invoke("rename", { path: e.path, newName: name }); followMoves([[e.path, join(parentOf(e.path), name)]]); }
   catch (err) { toast("名前を変えられなかった: " + err); }
   refreshAll();
 }
@@ -700,10 +703,25 @@ function itemMenu(ev, e) {
     { label: many ? `${items.length} 件の名前を一括変更` : "名前の変更", key: "F2", action: renameItems },
     { label: "ゴミ箱へ", key: "Delete", action: trashSelected },
     "-",
+    labelSwatches(items.map((x) => x.path), () => scheduleRows()),
+    "-",
     e.kind === "dir" ? { label: "サイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, e.path) } : null,
+    ...compareItems(t, items, ev),
+    e.kind === "dir" && !many ? { label: "このフォルダの形を型にする", action: () => saveAsTemplate(e.path) } : null,
     isImage ? { label: "背景画像にする", action: () => setBackgroundImage(e.path) } : null,
     { label: "パスをコピー", action: () => navigator.clipboard.writeText(items.map((x) => x.path).join("\r\n")).then(() => toast("パスをコピーした")) },
   ].filter(Boolean));
+}
+
+// Two folders selected: compare them. One folder: compare it with the
+// folder open in another tab.
+function compareItems(t, items, ev) {
+  const dirs = items.filter((x) => x.kind === "dir");
+  if (dirs.length === 2 && items.length === 2) return [{ label: "2つのフォルダを比べる", action: () => openCompare(dirs[0].path, dirs[1].path) }];
+  if (dirs.length !== 1 || items.length !== 1) return [];
+  const others = state.tabs.filter((x) => x !== t && x.path !== dirs[0].path);
+  if (!others.length) return [];
+  return [{ label: "ほかのタブのフォルダと比べる…", action: () => showMenu(ev.clientX, ev.clientY, others.map((x) => ({ label: x.path, action: () => openCompare(dirs[0].path, x.path) }))) }];
 }
 
 function backgroundMenu(ev) {
@@ -711,6 +729,7 @@ function backgroundMenu(ev) {
   showMenu(ev.clientX, ev.clientY, [
     { label: "貼り付け", key: "Ctrl+V", action: () => pasteInto(t.path) },
     { label: "新しいフォルダ", key: "Ctrl+Shift+N", action: newFolder },
+    ...templateMenuItems(t.path, (made) => { t.selected = new Set([made]); refreshAll(); }, ev.clientX, ev.clientY, showMenu),
     { label: "すべて選択", key: "Ctrl+A", action: () => { t.selected = new Set(t.view.map((e) => e.path)); scheduleRows(); } },
     { label: "再読み込み", key: "F5", action: refreshAll },
     "-",
@@ -891,6 +910,7 @@ initChips({
 $("search").addEventListener("focus", () => renderToolbar());
 $("search").addEventListener("blur", () => setTimeout(() => { if (state.tabs.length) renderToolbar(); }, 0));
 initCrumbs({ navigate: (p) => navigate(tab(), p) });
+initCompare({ open: (p) => navigate(tab(), p) });
 initJump({ navigate: (p) => navigate(tab(), p), openInNewTab: (p) => newTab(p) });
 initFileOps({
   refresh: refreshAll,

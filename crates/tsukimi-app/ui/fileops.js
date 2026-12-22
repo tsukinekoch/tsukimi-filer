@@ -11,6 +11,7 @@
 import { $, el, invoke, toast, join, baseName, parentOf, fmtSize, fmtDate } from "./common.js";
 import { iconFor } from "./icons.js";
 import { freeName, rootOf, isInside } from "./names.js";
+import { followMoves } from "./labels.js";
 
 const SHARED_CLIPBOARD = /Windows/.test(navigator.userAgent);
 
@@ -121,8 +122,10 @@ export async function transfer(mode, paths, dir) {
   } else {
     toast(`${r.done} 個を${verb}した（Ctrl+Z で戻せる）`);
   }
-  const moved = new Set(r.failed.map((f) => f.from));
-  hooks.select(dir, items.filter((it) => !moved.has(it.from)).map((it) => it.to));
+  const failed = new Set(r.failed.map((f) => f.from));
+  const ok = items.filter((it) => !failed.has(it.from));
+  if (mode === "move") followMoves(ok.map((it) => [it.from, it.to]));
+  hooks.select(dir, ok.map((it) => it.to));
   hooks.refresh();
   return r.done > 0;
 }

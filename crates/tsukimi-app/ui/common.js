@@ -83,6 +83,8 @@ export function showMenu(x, y, items) {
   m.replaceChildren(...items.map((it) => {
     if (it === "-") return el("hr");
     if (it.header) return el("div", { class: "label" }, it.header);
+    if (it.swatches) return el("div", { class: "swatches" }, ...it.swatches.map((w) =>
+      el("button", { class: "swatch" + (w.on ? " on" : "") + (w.color ? "" : " none"), title: w.title, style: w.color ? `--c:${w.color}` : "", onclick: () => { hideMenu(); w.action(); } })));
     return el("button", { onclick: () => { hideMenu(); it.action(); }, disabled: it.disabled },
       el("span", {}, it.label), it.key ? el("span", { class: "key" }, it.key) : null);
   }));
@@ -109,6 +111,8 @@ export const settings = {
   // Visited folders for Ctrl+P: path -> { n: visits, at: last visit ms }.
   visits: {},
   searches: [], // saved searches: { id, name, root, query, chips }
+  labels: {}, // color labels: lower-cased path (Windows) -> color id
+  templates: [], // folder templates: { id, name, dirs: ["01_図面", "01_図面/元データ", ...] }
 };
 
 export async function loadSettings() {

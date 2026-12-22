@@ -1,8 +1,9 @@
 // Batch rename dialog: live preview of the rule, saved rule presets, and a
 // single backend call that renames everything as one undoable step.
 
-import { $, el, invoke, settings, saveSettings, ask, toast, baseName, uid } from "./common.js";
+import { $, el, invoke, settings, saveSettings, ask, toast, baseName, uid, join, parentOf } from "./common.js";
 import { applyRule, DEFAULT_RULE } from "./rename-rules.js";
+import { followMoves } from "./labels.js";
 
 const FIELDS = {
   template: "rn-template", find: "rn-find", replace: "rn-replace", regex: "rn-regex", caseSensitive: "rn-case",
@@ -99,6 +100,7 @@ function wire() {
     current = null;
     try {
       await invoke("rename_batch", { items });
+      followMoves(items.map(([p, name]) => [p, join(parentOf(p), name)]));
       toast(`${items.length} 件の名前を変えた（Ctrl+Z でまとめて戻せる）`);
     } catch (e) {
       toast("変更できなかった（何も変えてない）: " + e);

@@ -508,3 +508,99 @@ mod search_filter {
         assert_eq!(names(&engine, &w, "new", &past), ["new.txt"]);
     }
 }
+
+mod mkdir_tree {
+    use super::*;
+
+    #[test]
+    fn makes_the_tree_and_undoes_in_one_step() {
+        let (tmp, engine) = setup(None);
+        let base = tmp.path().join("work/現場B");
+        let inner = [
+            "01_図面/元データ".to_string(),
+            "01_図面".into(),
+            "02_写真".into(),
+        ];
+        engine.mkdir_tree(&base, &inner, Actor::Human).unwrap();
+        assert!(base.join("01_図面/元データ").is_dir() && base.join("02_写真").is_dir());
+        engine.undo_last(Actor::Human).unwrap();
+        assert!(!base.exists());
+    }
+
+    #[test]
+    fn refuses_paths_that_leave_the_folder() {
+        let (tmp, engine) = setup(None);
+        let base = tmp.path().join("work/x");
+        for bad in ["../escape", "/abs", ""] {
+            assert!(
+                engine
+                    .mkdir_tree(&base, &[bad.to_string()], Actor::Human)
+                    .is_err(),
+                "{bad}"
+            );
+        }
+        assert!(!base.exists(), "nothing is left behind");
+    }
+
+    #[test]
+    fn a_taken_name_makes_nothing() {
+        let (tmp, engine) = setup(None);
+        let base = tmp.path().join("work/y");
+        fs::create_dir(&base).unwrap();
+        assert!(engine
+            .mkdir_tree(&base, &["a".to_string()], Actor::Human)
+            .is_err());
+        assert!(!base.join("a").exists());
+    }
+}
+
+mod compare {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use tsukimi_core::DiffKind;
+
+    #[test]
+    fn finds_one_sided_and_changed_files() {
+        let (tmp, engine) = setup(None);
+        let (a, b) = (tmp.path().join("work/a"), tmp.path().join("work/b"));
+        for d in [&a, &b] {
+            fs::create_dir_all(d.join("図面")).unwrap();
+            write(&d.join("same.txt"), "x");
+        }
+        // Same content written at slightly different moments still counts as the same.
+        write(&a.join("図面/平面図.dwg"), "old");
+        write(&b.join("図面/平面図.dwg"), "newer");
+        write(&a.join("only-a.txt"), "a");
+        fs::create_dir(b.join("写真")).unwrap();
+        write(&b.join("写真/1.jpg"), "j");
+        let c = engine
+            .compare(&a, &b, 100, &AtomicBool::new(false))
+            .unwrap();
+        let mut got: Vec<_> = c.diffs.iter().map(|d| (d.rel.as_str(), d.kind)).collect();
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                ("only-a.txt", DiffKind::OnlyLeft),
+                ("写真", DiffKind::OnlyRight),
+                ("図面/平面図.dwg", DiffKind::Differs),
+            ]
+        );
+        assert_eq!(c.same, 1);
+        assert!(!c.truncated);
+    }
+
+    #[test]
+    fn stops_at_the_limit() {
+        let (tmp, engine) = setup(None);
+        let (a, b) = (tmp.path().join("work/a"), tmp.path().join("work/b"));
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        for i in 0..5 {
+            write(&a.join(format!("{i}.txt")), "x");
+        }
+        let c = engine.compare(&a, &b, 3, &AtomicBool::new(false)).unwrap();
+        assert_eq!(c.diffs.len(), 3);
+        assert!(c.truncated);
+    }
+}
