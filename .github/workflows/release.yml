@@ -1,12 +1,12 @@
 name: release
+# A release is made by changing .github/release/VERSION on main (or by
+# running this workflow by hand). The workflow creates the v<VERSION> tag
+# itself, so nobody has to push tags.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: [".github/release/VERSION"]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Tag to release (must already exist)"
-        required: true
 
 permissions:
   contents: write
@@ -14,12 +14,13 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    env:
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+      - name: Read version
+        shell: pwsh
+        run: |
+          $v = (Get-Content .github/release/VERSION -Raw).Trim()
+          "TAG=v$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test
@@ -57,5 +58,5 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $env:TAG @files --clobber
           } else {
-            gh release create $env:TAG @files --prerelease --title "Tsukimi $env:TAG" --notes-file .github/release/notes.md
+            gh release create $env:TAG @files --prerelease --target $env:GITHUB_SHA --title "Tsukimi $env:TAG" --notes-file .github/release/notes.md
           }

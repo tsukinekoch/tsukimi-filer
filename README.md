@@ -85,7 +85,7 @@ UI スレッドはディスクを一切待たない。読み込みはタブご�
 
 [Releases](../../releases) からインストーラー（`Tsukimi_*_x64-setup.exe`）かポータブル版（`Tsukimi-*-windows-portable.zip`）をダウンロードする。どちらも管理者権限は不要。WebView2（Windows 11 は標準搭載）が必要。
 
-リリースの作り方：`v0.1.0-alpha.2` のようなタグを push すると、`release` ワークフローが Windows 版をビルドしてプレリリースとして公開する。
+リリースの作り方：`.github/release/VERSION` の版番号（例 `0.1.0-alpha.2`）を書き換えて main に push すると、`release` ワークフローが Windows 版をビルドし、`v<版番号>` のタグを付けてプレリリースとして公開する。Actions 画面の「Run workflow」から手動でも実行できる（同じ版なら成果物を差し替える）。
 
 ## 今後
 
