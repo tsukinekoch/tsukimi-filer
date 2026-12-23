@@ -83,7 +83,9 @@ UI スレッドはディスクを一切待たない。読み込みはタブご�
 
 ## Windows で試す
 
-GitHub Actions の最新の `ci` 実行から `tsukimi-windows` をダウンロードし、`tsukimi-app.exe` を起動する。WebView2（Windows 11 は標準搭載）が必要。
+[Releases](../../releases) からインストーラー（`Tsukimi_*_x64-setup.exe`）かポータブル版（`Tsukimi-*-windows-portable.zip`）をダウンロードする。どちらも管理者権限は不要。WebView2（Windows 11 は標準搭載）が必要。
+
+リリースの作り方：`v0.1.0-alpha.2` のようなタグを push すると、`release` ワークフローが Windows 版をビルドしてプレリリースとして公開する。
 
 ## 今後
 

@@ -1,0 +1,61 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release (must already exist)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test
+      - run: cargo build --release -p tsukimi-app -p tsukimi-cli -p tsukimi-mcp
+
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          $dir = "dist/Tsukimi"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item target/release/tsukimi-app.exe, target/release/tsukimi.exe, target/release/tsukimi-mcp.exe $dir
+          if (Test-Path target/release/WebView2Loader.dll) { Copy-Item target/release/WebView2Loader.dll $dir }
+          Copy-Item .github/release/README.txt $dir
+          Compress-Archive -Path $dir -DestinationPath "dist/Tsukimi-$env:TAG-windows-portable.zip"
+
+      # The installer is a bonus: if it fails, the portable zip still ships.
+      - name: Build NSIS installer
+        id: nsis
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          cargo install tauri-cli --version "^2" --locked
+          Push-Location crates/tsukimi-app
+          cargo tauri build --bundles nsis
+          Pop-Location
+          Get-ChildItem target/release/bundle/nsis/*.exe | Copy-Item -Destination dist/
+
+      - name: Publish pre-release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = Get-ChildItem dist -File | ForEach-Object { $_.FullName }
+          gh release view $env:TAG 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG @files --clobber
+          } else {
+            gh release create $env:TAG @files --prerelease --title "Tsukimi $env:TAG" --notes-file .github/release/notes.md
+          }
