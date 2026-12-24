@@ -73,7 +73,7 @@ export async function openHistory({ onChange }) {
 }
 
 export async function undoLast() {
-  try { await invoke("undo_last"); toast("元に戻した（Ctrl+Y でやり直せる）"); }
+  try { await invoke("undo_last"); toast("元に戻した"); }
   catch (err) { toast("戻せなかった: " + err); }
 }
 
@@ -157,13 +157,13 @@ export async function deleteItems(paths, { permanent = false } = {}) {
     return true;
   }
   if (settings.delete?.target === "recycle" && navigator.userAgent.includes("Windows")) {
-    try { await invoke("recycle", { paths }); toast(`${label}を Windows のごみ箱へ（戻すときはごみ箱から）`); }
+    try { await invoke("recycle", { paths }); toast(`${label}を Windows のごみ箱へ移した`); }
     catch (e) { toast("ごみ箱に送れなかった: " + e); }
     return true;
   }
   try {
     await invoke("trash", { paths });
-    toast(`${label}をゴミ箱へ（Ctrl+Z で戻せる）`);
+    toast(`${label}をゴミ箱へ移した`);
   } catch (e) { toast("移動できなかった: " + e); }
   return true;
 }

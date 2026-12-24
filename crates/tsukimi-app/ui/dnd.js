@@ -66,7 +66,17 @@ export function beginDrag(ev, payload) {
       started = true;
       if (typeof payload === "function") payload = payload();
       if (!payload) return end(false);
-      active = { payload, hl: null, ghost: el("div", { id: "drag-ghost" }) };
+      const label = el("div", { class: "dg-label" });
+      const icons = (payload.icons ?? []).slice(0, 3);
+      const count = payload.count ?? icons.length;
+      active = {
+        payload, hl: null, label,
+        ghost: el("div", { id: "drag-ghost" },
+          icons.length ? el("div", { class: "dg-icons" + (icons.length > 1 ? " many" : "") },
+            ...icons.map((n, i) => el("div", { class: "dg-icon", style: `--i:${i}` }, n)),
+            count > 1 ? el("span", { class: "dg-badge" }, String(count)) : null) : null,
+          label),
+      };
       document.body.append(active.ghost);
       document.body.classList.add("dragging");
       getSelection()?.removeAllRanges();
@@ -85,9 +95,9 @@ export function beginDrag(ev, payload) {
     const target = outside ? null : findTarget(pt, payload, mods(e));
     setHighlight(target);
     active.target = target;
-    active.ghost.textContent = ghostText(payload, target);
+    active.label.textContent = ghostText(payload, target);
     active.ghost.classList.toggle("nodrop", !target);
-    active.ghost.style.transform = `translate(${pt.x + 14}px, ${pt.y + 16}px)`;
+    active.ghost.style.transform = `translate(${pt.x + 12}px, ${pt.y + 10}px)`;
     target?.hover?.();
   };
   const up = (e) => {

@@ -112,9 +112,9 @@ function finished(j) {
   const o = j.outcome ?? {};
   if (j.state === "failed") toast(`${j.title}：失敗した（${j.error}）`);
   else if (j.state === "cancelled" && (j.kind === "zip" || j.kind === "unzip")) toast(`${j.title}：途中でやめた（作りかけは消した）`);
-  else if (j.state === "cancelled") toast(`${j.title}：途中でやめた（終わった ${o.done ?? 0} 個は Ctrl+Z で戻せる）`);
+  else if (j.state === "cancelled") toast(`${j.title}：途中でやめた`);
   else if (o.errors?.length) toast(`${j.title}：${o.errors.length} 個できなかった（${o.errors[0][1]}）`);
-  else if (o.skipped?.length && j.kind === "unzip") toast(`${j.title}：完了（外へ出る危ない名前の ${o.skipped.length} 個は展開しなかった）`);
+  else if (o.skipped?.length && j.kind === "unzip") toast(`${j.title}：${o.skipped.length} 個は危ない名前なので展開しなかった`);
   else if (o.skipped?.length) toast(`${j.title}：完了（${o.skipped.length} 個スキップ）`);
   onChange({ refresh: true });
   // Keep a finished job visible briefly, then remove it.

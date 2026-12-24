@@ -23,6 +23,10 @@
 * { box-sizing: border-box; }
 #bgimage { position: fixed; inset: 0; z-index: -1; background: center / cover no-repeat; opacity: 0; pointer-events: none; }
 html, body { margin: 0; height: 100%; }
+#ambient { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 8; pointer-events: none; }
+.ap-seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.ap-seg button { border-radius: 0; min-width: 52px; }
+.ap-seg button.on { background: var(--sel); color: var(--sel-text); }
 body {
   display: grid; grid-template-rows: auto auto 1fr auto; grid-template-columns: minmax(0, 1fr); background: var(--chrome); color: var(--text);
   font: 13px/1.4 "Segoe UI Variable", "Segoe UI", "Yu Gothic UI", system-ui, sans-serif;
@@ -55,6 +59,18 @@ button:disabled { opacity: .35; cursor: default; background: transparent; }
   background: var(--bg); color: var(--text); font: inherit; user-select: text;
 }
 #address:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+#addrbox { position: relative; flex: 1 1 0; min-width: 80px; display: flex; }
+#addrbox #address { width: 100%; }
+/* Path as clickable pieces over the input; the input shows when editing. */
+#crumbs { position: absolute; inset: 1px; display: flex; align-items: center; overflow: hidden; border-radius: 5px; background: var(--bg); padding: 0 4px; cursor: text; white-space: nowrap; }
+#addrbox:focus-within #crumbs { display: none; }
+#crumbs .crumbs-inner { display: flex; align-items: center; margin-left: auto; min-width: 0; }
+#crumbs.fits .crumbs-inner { margin-left: 0; }
+#crumbs button { height: 22px; padding: 0 6px; border-radius: 4px; color: var(--text); flex: none; }
+#crumbs button:hover { background: var(--hover); border-color: var(--border); }
+#crumbs button.sep { padding: 0 3px; color: var(--muted); font-size: 11px; }
+#crumbs button.last { font-weight: 600; }
+#crumbs button.drop-into { outline: 2px solid var(--accent); }
 
 #main { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 0; }
 #sidebar { background: var(--panel2-bg); padding: 8px 6px; overflow-y: auto; border-right: 1px solid var(--border); }
@@ -303,9 +319,17 @@ dialog select { height: 28px; color: var(--text); background: var(--bg); border:
 dialog menu button.primary { background: var(--accent); color: #1d1f27; border-color: transparent; }
 
 /* ---- drag and drop ---- */
-#drag-ghost { position: fixed; left: 0; top: 0; z-index: 20; pointer-events: none; padding: 5px 10px; border-radius: 8px;
-  background: var(--accent); color: #1d1f27; font-size: 12px; font-weight: 600; white-space: nowrap; box-shadow: 0 4px 14px #0005; }
-#drag-ghost.nodrop { background: var(--panel); color: var(--muted); border: 1px solid var(--border); }
+#drag-ghost { position: fixed; left: 0; top: 0; z-index: 20; pointer-events: none; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.dg-label { padding: 5px 10px; border-radius: 8px; background: var(--accent); color: #1d1f27; font-size: 12px; font-weight: 600; white-space: nowrap; box-shadow: 0 4px 14px #0005; }
+#drag-ghost.nodrop .dg-label { background: var(--panel); color: var(--muted); border: 1px solid var(--border); }
+/* What is being dragged follows the pointer, like in Explorer. */
+.dg-icons { position: relative; width: 56px; height: 56px; opacity: .85; }
+.dg-icons.many { width: 66px; height: 66px; }
+.dg-icon { position: absolute; left: calc(var(--i) * 5px); top: calc(var(--i) * 5px); width: 56px; height: 56px; display: flex; align-items: center; justify-content: center;
+  border-radius: 8px; background: color-mix(in srgb, var(--panel) 75%, transparent); box-shadow: 0 3px 10px #0004; overflow: hidden; z-index: calc(3 - var(--i)); }
+.dg-icon svg, .dg-icon .icon { width: 40px; height: 40px; }
+.dg-icon img { max-width: 100%; max-height: 100%; object-fit: cover; }
+.dg-badge { position: absolute; right: -6px; top: -6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: #e5484d; color: #fff; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; z-index: 5; box-sizing: border-box; }
 body.dragging, body.dragging * { cursor: grabbing !important; user-select: none; }
 .row.drop-into, .tile.drop-into, .tab.drop-into, .place.drop-into { outline: 2px solid var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 18%, transparent); }
 #list.drop-into { outline: 2px dashed var(--accent); outline-offset: -4px; }

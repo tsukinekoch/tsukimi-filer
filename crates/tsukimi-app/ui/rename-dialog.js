@@ -99,9 +99,9 @@ function wire() {
     current = null;
     try {
       await invoke("rename_batch", { items });
-      toast(`${items.length} 件の名前を変えた（Ctrl+Z でまとめて戻せる）`);
+      toast(`${items.length} 件の名前を変えた`);
     } catch (e) {
-      toast("変更できなかった（何も変えてない）: " + e);
+      toast("変更できなかった: " + e);
     }
     done();
   });

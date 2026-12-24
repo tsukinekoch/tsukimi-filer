@@ -15,6 +15,7 @@
 </head>
 <body>
   <div id="bgimage"></div>
+  <canvas id="ambient" hidden></canvas>
   <div id="tabbar" role="tablist">
     <div id="tabs"></div>
     <button id="new-tab" title="新しいタブ (Ctrl+T)">＋</button>
@@ -24,7 +25,10 @@
     <button id="forward" title="進む (Alt+→)">→</button>
     <button id="up" title="上の階層 (Alt+↑)">↑</button>
     <button id="reload" title="再読み込み (F5)">⟳</button>
-    <input id="address" spellcheck="false" autocomplete="off" title="アドレス (Ctrl+L)">
+    <div id="addrbox">
+      <input id="address" spellcheck="false" autocomplete="off" title="アドレス (Ctrl+L)">
+      <div id="crumbs"></div>
+    </div>
     <button id="pin" title="このフォルダをサイドバーに追加">☆</button>
     <div id="viewmodes" role="radiogroup" title="表示の切り替え (Ctrl+Shift+1〜3)">
       <button data-mode="details" title="詳細 (Ctrl+Shift+1)">☰</button>
@@ -32,13 +36,13 @@
       <button data-mode="large" title="大きいボックス (Ctrl+Shift+3)">⬚</button>
     </div>
     <div id="searchbox">
-      <input id="search" spellcheck="false" autocomplete="off" placeholder="検索（Enterでサブフォルダも）" title="検索 (Ctrl+F)&#10;Enter でサブフォルダまで検索。条件も使える:&#10;  ext:pdf,docx　拡張子&#10;  size:>10MB　サイズ（< や 1MB..1GB も）&#10;  modified:today / modified:>2026-12-01 / modified:2026-12　更新日（created: で作成日）&#10;  content:&quot;言葉&quot;　中身（テキスト）&#10;  type:folder / type:file&#10;  -言葉　名前に含むものを除く">
+      <input id="search" spellcheck="false" autocomplete="off" placeholder="検索" title="検索 (Ctrl+F)">
       <button id="search-clear" title="検索をやめる (Esc)" hidden>✕</button>
     </div>
     <button id="undo" title="元に戻す (Ctrl+Z)">↶</button>
     <button id="redo" title="やり直す (Ctrl+Y)">↷</button>
     <button id="history-btn" title="履歴とゴミ箱">履歴</button>
-    <button id="theme" title="設定（色・背景画像・プリセット）" aria-label="設定"><svg class="gear" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="3.2" stroke-dasharray="3.2 3.55" stroke-dashoffset="1.6"/><circle cx="12" cy="12" r="6.2" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="12" cy="12" r="2.3" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+    <button id="theme" title="設定" aria-label="設定"><svg class="gear" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="3.2" stroke-dasharray="3.2 3.55" stroke-dashoffset="1.6"/><circle cx="12" cy="12" r="6.2" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="12" cy="12" r="2.3" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
   </div>
   <div id="main">
     <nav id="sidebar">
@@ -76,8 +80,8 @@
           <button type="button" data-token="{time}">{time} 更新時刻</button>
           <button type="button" data-token="{parent}">{parent} フォルダ名</button>
         </div>
-        <label>検索 <input id="rn-find" spellcheck="false" autocomplete="off" placeholder="元の名前から探す文字"></label>
-        <label>置換 <input id="rn-replace" spellcheck="false" autocomplete="off" placeholder="置き換える文字（空なら削除）"></label>
+        <label>検索 <input id="rn-find" spellcheck="false" autocomplete="off"></label>
+        <label>置換 <input id="rn-replace" spellcheck="false" autocomplete="off"></label>
         <div class="opts">
           <label><input type="checkbox" id="rn-regex"> 正規表現</label>
           <label><input type="checkbox" id="rn-case"> 大文字小文字を区別</label>

@@ -32,14 +32,14 @@ export async function openSystemDialog() {
   const d = el("dialog", { class: "list-dialog sys" });
   const setSystem = (k, v) => { settings.system = { ...(settings.system ?? {}), [k]: v }; saveSettings(); };
   const body = el("div", { class: "ld-body sys-body" },
-    row("ウィンドウを閉じても常駐する", "タスクトレイに残るので、次に開くときすぐ出ます。終了はトレイのメニューから。",
+    row("ウィンドウを閉じても常駐する", null,
       toggle(st.resident, (on) => { setSystem("resident", on); invoke("set_resident", { on }); })),
-    row("Windows の起動時に常駐を始める", "ウィンドウは出さず、トレイにだけ入ります。",
+    row("Windows の起動時に常駐を始める", null,
       toggle(st.autostart, async (on, input) => {
         try { await invoke("set_autostart", { on }); }
         catch (e) { input.checked = !on; toast("変えられなかった: " + e); }
       })),
-    row("外から開いたフォルダはタブで開く", "オフだと新しいウィンドウで開きます（エクスプローラーと同じ）。",
+    row("外から開いたフォルダはタブで開く", null,
       toggle(settings.system?.openInTab !== false, (on) => setSystem("openInTab", on))),
     IS_WINDOWS ? defaultAppRow(st.default_app) : null);
   d.append(
@@ -54,12 +54,9 @@ export async function openSystemDialog() {
 function defaultAppRow(status) {
   const box = el("div", { class: "sys-row" });
   const draw = (s) => {
-    const detail = s.enabled
-      ? "フォルダのダブルクリック・Win+E・他のアプリの「フォルダを開く」が Tsukimi で開きます。元に戻すとエクスプローラーに戻ります。"
-      : "フォルダのダブルクリックと Win+E を Tsukimi で開くようにします（このユーザーだけ・管理者権限なし）。PC やゴミ箱のような特別な場所はエクスプローラーで開きます。"
-        + (s.other ? `\n今は別のアプリ（${s.other}）が設定されています。` : "");
+    const detail = !s.enabled && s.other ? `今は ${s.other} が設定されている` : null;
     const btn = el("button", { class: s.enabled ? "" : "primary", onclick: async () => {
-      if (!s.enabled && !(await confirmDialog("フォルダを開くアプリを Tsukimi にする？", "あとで「エクスプローラーに戻す」でいつでも元に戻せます。Tsukimi を消す前には必ず戻してください。", "Tsukimi にする"))) return;
+      if (!s.enabled && !(await confirmDialog("フォルダを開くアプリを Tsukimi にする？", "Tsukimi を消す前には「エクスプローラーに戻す」で戻してください。", "Tsukimi にする"))) return;
       btn.disabled = true;
       try {
         const next = await invoke("set_default_app", { on: !s.enabled });
@@ -67,7 +64,7 @@ function defaultAppRow(status) {
         draw(next);
       } catch (e) { toast("変えられなかった: " + e); btn.disabled = false; }
     } }, s.enabled ? "エクスプローラーに戻す" : "Tsukimi にする");
-    box.replaceChildren(el("div", {}, el("div", { class: "sys-label" }, "フォルダと Win+E を Tsukimi で開く" + (s.enabled ? "（設定中）" : "")), el("div", { class: "sys-detail" }, detail)), btn);
+    box.replaceChildren(el("div", {}, el("div", { class: "sys-label" }, "フォルダと Win+E を Tsukimi で開く" + (s.enabled ? "（設定中）" : "")), detail ? el("div", { class: "sys-detail" }, detail) : null), btn);
   };
   draw(status);
   return box;

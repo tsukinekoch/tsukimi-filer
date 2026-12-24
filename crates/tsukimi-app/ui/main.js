@@ -10,7 +10,7 @@
 // 4. Large folders are rendered virtually: only visible rows exist in the DOM.
 
 import {
-  $, el, invoke, convertFileSrc, parentOf, join, baseName, fmtSize, fmtDate, toast, ask,
+  $, el, invoke, convertFileSrc, parentOf, join, baseName, crumbsOf, fmtSize, fmtDate, toast, ask,
   showMenu, settings, loadSettings, saveSettings,
 } from "./common.js";
 import { iconFor, extOf, IMAGE_EXTS } from "./icons.js";
@@ -292,7 +292,7 @@ function renderTabs() {
       if (ev.button === 1) { ev.preventDefault(); closeTab(t.id); }
       else if (ev.button === 0 && !ev.target.closest(".close")) activate(t.id);
     };
-    e.onpointerdown = (ev) => { if (!ev.target.closest(".close")) beginDrag(ev, { kind: "tab", id: t.id, label: baseName(t.path) }); };
+    e.onpointerdown = (ev) => { if (!ev.target.closest(".close")) beginDrag(ev, { kind: "tab", id: t.id, label: baseName(t.path), icons: [iconFor({ kind: "dir", name: baseName(t.path) })] }); };
     return e;
   }));
 }
@@ -300,6 +300,7 @@ function renderTabs() {
 function renderToolbar() {
   const t = tab();
   if (document.activeElement !== $("address")) $("address").value = t.path;
+  renderCrumbs(t);
   if (document.activeElement !== $("search")) $("search").value = t.search?.query ?? t.filter;
   $("search-clear").hidden = !(t.filter || t.search);
   $("back").disabled = !t.back.length;
@@ -337,7 +338,7 @@ function renderList() {
   else if (s?.status === "ok" && !n) text = `「${s.query}」は見つからなかった`;
   else if (!s && t.status === "error") { text = "開けなかった: " + t.error; error = true; }
   else if (!s && t.status === "loading" && !n) text = "読み込み中…";
-  else if (!s && t.status === "ok" && !n) text = t.filter ? `「${t.filter}」に合うものはない（Enter でサブフォルダも検索）` : "空のフォルダ";
+  else if (!s && t.status === "ok" && !n) text = t.filter ? `「${t.filter}」に合うものはない` : "空のフォルダ";
   msg.hidden = text === null;
   msg.classList.toggle("error", error);
   msg.textContent = text ?? "";
@@ -443,9 +444,8 @@ function renderStatus() {
     parts.push(s.status === "loading" ? `「${s.query}」を検索中…` : `「${s.query}」${t.view.length} 件${s.truncated ? "（多すぎるので途中まで）" : ""}`);
   } else {
     parts.push(t.filter ? `${t.view.length} / ${t.entries.length} 項目` : `${t.view.length} 項目`);
-    if (t.filter && t.filter.split(/\s+/).some((x) => FILTER_TOKEN.test(x.toLowerCase()))) parts.push("条件（ext: size: など）は Enter で検索");
   }
-  if (t.hiddenCount) parts.push(`隠し ${t.hiddenCount} 個（Ctrl+H で表示）`);
+  if (t.hiddenCount) parts.push(`隠し ${t.hiddenCount} 個`);
   if (t.selected.size) {
     let bytes = 0;
     for (const e of t.view) if (t.selected.has(e.path)) bytes += e.kind === "dir" ? sizeCache.get(e.path)?.bytes ?? 0 : e.size ?? 0;
@@ -540,7 +540,7 @@ function historyMenu(ev) {
     { label: "Tsukimi のゴミ箱の中身…", action: () => openTrash({ onChange: refreshAll }) },
     IS_WINDOWS ? "-" : null,
     IS_WINDOWS ? { header: "Delete キーで消したものの行き先" } : null,
-    IS_WINDOWS ? { label: (!recycle ? "● " : "　") + "Tsukimi のゴミ箱（Ctrl+Z で戻せる）", action: () => setDeleteTarget("tsukimi") } : null,
+    IS_WINDOWS ? { label: (!recycle ? "● " : "　") + "Tsukimi のゴミ箱", action: () => setDeleteTarget("tsukimi") } : null,
     IS_WINDOWS ? { label: (recycle ? "● " : "　") + "Windows のごみ箱", action: () => setDeleteTarget("recycle") } : null,
   ].filter(Boolean));
 }
@@ -689,7 +689,7 @@ function itemMenu(ev, e) {
     isImage ? { label: "背景画像にする", action: () => setBackgroundImage(e.path) } : null,
     { label: "パスをコピー", action: () => navigator.clipboard.writeText(items.map((x) => x.path).join("\r\n")).then(() => toast("パスをコピーした")) },
     IS_WINDOWS ? "-" : null,
-    IS_WINDOWS ? { label: "Windows のメニュー（送る・プログラムから開く…）", key: "Shift+右クリック", action: () => shellMenu(items.map((x) => x.path)) } : null,
+    IS_WINDOWS ? { label: "Windows のメニュー", key: "Shift+右クリック", action: () => shellMenu(items.map((x) => x.path)) } : null,
     IS_WINDOWS ? { label: "プロパティ", key: "Alt+Enter", action: () => shellMenu(items.map((x) => x.path), { verb: "properties" }) } : null,
   ].filter(Boolean));
 }
@@ -758,6 +758,15 @@ $("rows").addEventListener("auxclick", (ev) => {
     if (e.kind === "dir") newTab(e.path, false);
   }
 });
+// The picture that follows the pointer: the thumbnail on screen when there
+// is one, otherwise the file's icon.
+function dragIcon(e) {
+  const i = tab().view.indexOf(e);
+  const img = $("rows").querySelector(`[data-index="${i}"] .thumb img`);
+  if (img?.complete && img.naturalWidth) return img.cloneNode();
+  return iconFor(e);
+}
+
 // Dragging files: starts after a few pixels, so clicks stay clicks.
 $("rows").addEventListener("pointerdown", (ev) => {
   if (ev.button !== 0 || !itemAt(ev.target) || ev.detail >= 2) return;
@@ -770,6 +779,8 @@ $("rows").addEventListener("pointerdown", (ev) => {
       paths: items.map((e) => e.path),
       dirs: items.filter((e) => e.kind === "dir").map((e) => e.path),
       label: items.length === 1 ? items[0].name : `${items.length} 個`,
+      icons: items.slice(0, 3).map(dragIcon),
+      count: items.length,
     };
   });
 });
@@ -928,6 +939,52 @@ $("address").addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") { ev.target.value = tab().path; $("list").focus(); }
 });
 $("address").addEventListener("focus", (ev) => ev.target.select());
+
+// ---------- breadcrumbs ----------
+function renderCrumbs(t) {
+  const box = $("crumbs");
+  if (t.search) {
+    box.replaceChildren(el("span", { class: "crumbs-inner" }, el("button", { class: "last", onclick: () => clearSearch(t) }, `「${t.search.query}」の検索結果（${baseName(t.path)}）`)));
+    return;
+  }
+  const parts = crumbsOf(t.path);
+  const inner = el("span", { class: "crumbs-inner" });
+  parts.forEach((c, i) => {
+    if (i > 0 || c.label !== "/") {
+      inner.append(el("button", { class: "crumb" + (i === parts.length - 1 ? " last" : ""), dataset: { path: c.path }, title: c.path,
+        onclick: (ev) => { ev.stopPropagation(); navigate(tab(), c.path); },
+        onauxclick: (ev) => { if (ev.button === 1) { ev.stopPropagation(); newTab(c.path, false); } } }, c.label));
+    }
+    if (i < parts.length - 1 || parts.length === 1) {
+      inner.append(el("button", { class: "sep", onclick: (ev) => { ev.stopPropagation(); childMenu(ev, c.path); } }, "›"));
+    }
+  });
+  box.replaceChildren(inner);
+  // Long paths keep the end (where you are) visible.
+  requestAnimationFrame(() => box.classList.toggle("fits", inner.scrollWidth <= box.clientWidth));
+}
+
+async function childMenu(ev, dir) {
+  const r = ev.currentTarget.getBoundingClientRect();
+  let entries = [];
+  try { entries = await invoke("list_dir", { path: dir }); } catch (e) { toast("開けなかった: " + e); return; }
+  const dirs = entries.filter((e) => e.kind === "dir" && (settings.view.showHidden || !e.hidden));
+  if (!dirs.length) { toast("中にフォルダはない"); return; }
+  showMenu(r.left, r.bottom + 2, dirs.slice(0, 200).map((d) => ({ label: d.name, action: () => navigate(tab(), d.path) })));
+}
+
+$("crumbs").addEventListener("click", () => $("address").focus());
+
+// Dropping onto a piece of the path moves/copies into that folder.
+registerDropZone((pt, payload, mods) => {
+  if (payload.kind !== "files") return null;
+  const hit = document.elementFromPoint(pt.x, pt.y)?.closest("#crumbs .crumb");
+  if (!hit) return null;
+  const dest = hit.dataset.path;
+  if (payload.paths.every((p) => parentOf(p) === dest) && !mods.ctrl) return null;
+  return { el: hit, cls: "drop-into", label: modeLabel(dropMode(payload.paths, dest, mods), dest),
+    drop: (m) => transfer(payload.paths, dest, dropMode(payload.paths, dest, m)) };
+});
 
 // Search box: typing filters this folder instantly; Enter searches subfolders.
 $("search").addEventListener("input", (ev) => {

@@ -10,6 +10,7 @@
 // window, and the image strength is one slider between two little images.
 
 import { $, el, settings, saveSettings, convertFileSrc, toast, ask, uid, invoke } from "./common.js";
+import { setAmbient, defaultAmount, AMOUNTS } from "./ambient.js";
 
 export const VARS = [
   ["--chrome", "一番奥の背景"],
@@ -102,6 +103,7 @@ export function applyLook(look = currentLook()) {
   for (const v of ["chrome", "panel", "panel2"]) {
     root.style.setProperty(`--${v}-bg`, hexToRgba(cs.getPropertyValue(`--${v}`), alpha));
   }
+  setAmbient(look.themeId ?? settings.appearance.preset, look.base, look.ambient ?? settings.appearance.ambient ?? defaultAmount());
   // Cache for the pre-paint script in index.html (no flash on start).
   localStorage.setItem("look", JSON.stringify({ base: look.base, vars: look.vars ?? {} }));
 }
@@ -173,6 +175,9 @@ function buildDialog() {
             el("i", { class: "weak" }),
             el("input", { type: "range", id: "ap-strength-range", min: "0", max: "1", step: "0.01", "aria-label": "画像の強さ" }),
             el("i", { class: "strong" })))),
+      el("fieldset", {}, el("legend", {}, "動き"),
+        el("div", { id: "ap-ambient", class: "ap-seg" },
+          ...AMOUNTS.map(([v, label]) => el("button", { type: "button", dataset: { v } }, label)))),
       el("details", { id: "ap-colors" },
         el("summary", {}, "色を細かく変える",
           el("button", { type: "button", id: "ap-colors-reset", class: "reset", title: "テーマの色に戻す" }, "↺")),
@@ -202,6 +207,11 @@ function buildDialog() {
   };
   $("ap-strength-range").oninput = (ev) => { draft.imageStrength = +ev.target.value; applyLook(draft); };
 
+  $("ap-ambient").onclick = (ev) => {
+    const v = ev.target.closest("button")?.dataset.v;
+    if (v) { draft.ambient = v; refresh(); }
+  };
+
   // Colors: click a part of the window picture.
   const pop = $("ap-pop");
   d.querySelector(".wp").addEventListener("click", (ev) => {
@@ -229,7 +239,9 @@ function buildDialog() {
       settings.appearance.preset = themeId;
       const theme = themeById(themeId);
       const same = draft.base === theme.base && JSON.stringify(draft.vars) === JSON.stringify(theme.vars) && !draft.image;
-      settings.appearance.custom = same ? null : { ...draft, ...strengthToLook(draft.imageStrength) };
+      const { themeId: _t, ambient, ...look } = draft;
+      settings.appearance.ambient = ambient;
+      settings.appearance.custom = same ? null : { ...look, ...strengthToLook(draft.imageStrength) };
       saveSettings();
     }
     closeSwatches();
@@ -241,6 +253,7 @@ function buildDialog() {
 function chooseTheme(id) {
   const t = themeById(id);
   themeId = t.id;
+  draft.themeId = t.id;
   // The theme sets the colors; the background image stays.
   draft.base = t.base;
   draft.vars = { ...t.vars };
@@ -254,6 +267,7 @@ async function saveTheme() {
   const t = { id: "u-" + uid(), name, base: draft.base, vars: { ...draft.vars } };
   settings.appearance.presets.push(t);
   themeId = t.id;
+  draft.themeId = t.id;
   saveSettings();
   refresh();
 }
@@ -307,6 +321,7 @@ function refresh() {
   applyLook(draft);
   renderThemes();
   renderBackground();
+  for (const b of $("ap-ambient").children) b.classList.toggle("on", b.dataset.v === draft.ambient);
   $("ap-colors-reset").hidden = !colorsChanged();
 }
 
@@ -398,6 +413,8 @@ export function openAppearance() {
   const d = $("appearance") ?? buildDialog();
   draft = structuredClone(currentLook());
   themeId = themeById(settings.appearance.preset).id;
+  draft.themeId = themeId;
+  draft.ambient = settings.appearance.ambient ?? defaultAmount();
   d.returnValue = "";
   $("ap-colors").open = false;
   refresh();

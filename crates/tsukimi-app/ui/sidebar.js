@@ -80,7 +80,7 @@ export function renderSidebar() {
       b.onclick = () => hooks.navigate(it.path);
       b.onauxclick = (ev) => { if (ev.button === 1) hooks.openInNewTab(it.path); };
       b.oncontextmenu = (ev) => { ev.preventDefault(); itemMenu(ev, cat, it); };
-      b.onpointerdown = (ev) => beginDrag(ev, { kind: "shortcut", id: it.id, label: it.name });
+      b.onpointerdown = (ev) => beginDrag(ev, { kind: "shortcut", id: it.id, label: it.name, icons: [iconFor({ kind: "dir", name: it.name })] });
       return b;
     }));
     if (!cat.items.length) items.append(el("div", { class: "empty" }, "フォルダをここにドラッグ"));
@@ -185,7 +185,7 @@ function categoryMenu(ev, cat) {
     { label: "新しいカテゴリ", action: addCategory },
     { label: `カテゴリを削除（中の ${cat.items.length} 件も）`, action: () => {
       settings.sidebar.splice(i, 1); saveSettings(); renderSidebar();
-      toast(`「${cat.name}」を削除した（フォルダ自体は消えてない）`);
+      toast(`「${cat.name}」を削除した`);
     } },
   ]);
 }

@@ -40,6 +40,19 @@ export function baseName(p) {
   return s.slice(s.lastIndexOf(sep) + 1) || s;
 }
 
+/** [{ label, path }] from the drive, share or root down to `p`. */
+export function crumbsOf(p) {
+  const unc = /^\\\\[^\\]+\\[^\\]+/.exec(p); // \\server\share
+  const out = [];
+  for (let cur = p; cur; cur = parentOf(cur)) {
+    if (unc && cur.length <= unc[0].length) { out.unshift({ label: unc[0], path: unc[0] }); break; }
+    const label = /^[A-Za-z]:\\?$/.test(cur) ? cur.slice(0, 2) : cur === "/" ? "/" : baseName(cur);
+    out.unshift({ label, path: cur });
+    if (out.length > 64) break;
+  }
+  return out;
+}
+
 // ---------- formatting ----------
 export function fmtSize(n) {
   if (n == null) return "";
@@ -103,7 +116,7 @@ export const settings = {
   view: { showHidden: false, group: "none", show: { type: false, created: false }, preview: false, previewW: 340, mode: "details", cols: { name: 420, size: 100, type: 130, modified: 150, created: 150, location: 320 }, zoom: { details: 1, tiles: 1, large: 1 } },
   sort: { key: "name", desc: false },
   rename: { presets: [], last: null },
-  appearance: { preset: "system", custom: null, presets: [] },
+  appearance: { preset: "system", custom: null, presets: [], ambient: null },
   transfer: { duplicateTemplate: "{name} ({n}){ext}" },
   delete: { target: "tsukimi" },
   system: { resident: true, openInTab: true },
