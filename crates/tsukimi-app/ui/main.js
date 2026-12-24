@@ -102,6 +102,12 @@ async function load(t, { keepSelection = false } = {}) {
 
 function rebuildView(t) {
   let items = t.search ? t.search.hits : t.entries;
+  t.hiddenCount = 0;
+  if (!settings.view.showHidden) {
+    const shown = items.filter((e) => !e.hidden);
+    t.hiddenCount = items.length - shown.length;
+    items = shown;
+  }
   if (!t.search && t.filter) {
     const terms = t.filter.toLowerCase().split(/\s+/).filter(Boolean);
     items = items.filter((e) => terms.every((x) => e.name.toLowerCase().includes(x)));
@@ -297,7 +303,7 @@ function renderRows() {
       const e = t.view[i];
       const sz = sizeText(e);
       const row = el("div", {
-        class: "row " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (cutPaths.has(e.path) ? " cut" : ""),
+        class: "row " + e.kind + (e.hidden ? " hidden-item" : "") + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (cutPaths.has(e.path) ? " cut" : ""),
         dataset: { index: i },
       },
       el("div", { class: "namecell" }, iconFor(e), nameCell(e, "name")),
@@ -324,7 +330,7 @@ function renderRows() {
         img.onerror = () => { thumb.className = "thumb"; thumb.replaceChildren(iconFor(e)); };
       }
       const tile = el("div", {
-        class: "tile " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (cutPaths.has(e.path) ? " cut" : ""),
+        class: "tile " + e.kind + (e.hidden ? " hidden-item" : "") + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (cutPaths.has(e.path) ? " cut" : ""),
         dataset: { index: i }, title: e.path,
       }, thumb, nameCell(e, "label"),
       mode() === "large" ? el("div", { class: "meta" }, sizeText(e).text) : null);
@@ -347,6 +353,7 @@ function renderStatus() {
   } else {
     parts.push(t.filter ? `${t.view.length} / ${t.entries.length} 項目` : `${t.view.length} 項目`);
   }
+  if (t.hiddenCount) parts.push(`隠し ${t.hiddenCount} 個（Ctrl+H で表示）`);
   if (t.selected.size) {
     let bytes = 0;
     for (const e of t.view) if (t.selected.has(e.path)) bytes += e.kind === "dir" ? sizeCache.get(e.path)?.bytes ?? 0 : e.size ?? 0;
@@ -406,6 +413,35 @@ async function newFolder() {
   catch (err) { toast("作れなかった: " + err); }
   refreshAll();
 }
+
+async function newFile() {
+  const t = tab();
+  const name = await ask("新しいファイルの名前", "新しいテキスト ドキュメント.txt");
+  if (!name) return;
+  try { await invoke("create_file", { path: join(t.path, name) }); }
+  catch (err) { toast("作れなかった: " + err); }
+  refreshAll();
+}
+
+async function createShortcuts(items, dir) {
+  let failed = 0;
+  for (const e of items) {
+    try { await invoke("create_shortcut", { target: e.path, dir }); }
+    catch (err) { failed++; toast("ショートカットを作れなかった: " + err); }
+  }
+  if (!failed) toast(items.length === 1 ? "ショートカットを作った" : `ショートカットを ${items.length} 個作った`);
+  refreshAll();
+}
+
+function toggleHidden() {
+  settings.view.showHidden = !settings.view.showHidden;
+  saveSettings();
+  for (const t of state.tabs) rebuildView(t);
+  renderAll();
+  toast(settings.view.showHidden ? "隠しファイルを表示中" : "隠しファイルを隠した");
+}
+
+const isZip = (e) => e.kind === "file" && extOf(e.name) === "zip";
 
 async function undo() {
   try { await invoke("undo_last"); toast("元に戻した"); }
@@ -544,6 +580,9 @@ function itemMenu(ev, e) {
     e.kind === "dir" && !many ? { label: "このフォルダに貼り付け", key: "", action: () => paste(e.path) } : null,
     "-",
     { label: many ? `${items.length} 件の名前を一括変更` : "名前の変更", key: "F2", action: renameItems },
+    { label: "zip に圧縮", action: () => invoke("start_compress", { sources: items.map((x) => x.path) }) },
+    items.every(isZip) ? { label: items.length > 1 ? `${items.length} 個の zip をそれぞれ展開` : "ここに展開", action: () => items.forEach((x) => invoke("start_extract", { archive: x.path })) } : null,
+    !t.search ? { label: "ショートカットを作成", action: () => createShortcuts(items, t.path) } : null,
     { label: "ゴミ箱へ", key: "Delete", action: trashSelected },
     "-",
     e.kind === "dir" ? { label: "サイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, e.path) } : null,
@@ -561,10 +600,12 @@ function backgroundMenu(ev) {
     { label: "貼り付け", key: "Ctrl+V", action: () => paste(t.path) },
     "-",
     { label: "新しいフォルダ", key: "Ctrl+Shift+N", action: newFolder },
+    { label: "新しいファイル", key: "Ctrl+Alt+N", action: newFile },
     { label: "すべて選択", key: "Ctrl+A", action: () => { t.selected = new Set(t.view.map((e) => e.path)); scheduleRows(); } },
     { label: "再読み込み", key: "F5", action: refreshAll },
     "-",
     { header: "表示" },
+    { label: (settings.view.showHidden ? "✓ " : "　") + "隠しファイルを表示", key: "Ctrl+H", action: toggleHidden },
     { label: (mode() === "details" ? "● " : "　") + "詳細", key: "Ctrl+Shift+1", action: () => setMode("details") },
     { label: (mode() === "tiles" ? "● " : "　") + "ボックス", key: "Ctrl+Shift+2", action: () => setMode("tiles") },
     { label: (mode() === "large" ? "● " : "　") + "大きいボックス", key: "Ctrl+Shift+3", action: () => setMode("large") },
@@ -814,6 +855,8 @@ document.addEventListener("keydown", (ev) => {
   if (ctrl && key.toLowerCase() === "v") { handled(); return t.search ? toast("検索結果には貼り付けられない") : paste(t.path); }
   if (ctrl && key.toLowerCase() === "a") { handled(); t.selected = new Set(t.view.map((e) => e.path)); return scheduleRows(); }
   if (ctrl && ev.shiftKey && key.toLowerCase() === "n") { handled(); return newFolder(); }
+  if (ctrl && ev.altKey && key.toLowerCase() === "n") { handled(); return newFile(); }
+  if (ctrl && !ev.shiftKey && !ev.altKey && key.toLowerCase() === "h") { handled(); return toggleHidden(); }
 });
 
 // ---------- start ----------

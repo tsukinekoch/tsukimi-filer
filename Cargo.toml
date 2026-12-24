@@ -15,6 +15,8 @@ rayon = "1"
 tempfile = "3"
 clap = { version = "4", features = ["derive"] }
 dunce = "1"
+zip = { version = "9", default-features = false, features = ["deflate", "deflate64"] }
+encoding_rs = "0.8"
 tauri = { version = "2", features = ["custom-protocol", "protocol-asset"] }
 tauri-build = { version = "2", features = [] }
 tauri-plugin-opener = "2"

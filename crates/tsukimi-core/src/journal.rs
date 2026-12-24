@@ -28,6 +28,9 @@ pub enum Op {
     RenameBatch { pairs: Vec<RenamePair> },
     /// Copy or move of several items into one folder, undone as one.
     Transfer { mode: TransferMode, items: Vec<TransferRecord> },
+    /// A new file, shortcut, zip or extracted folder. Undo sends it to the
+    /// trash (its contents may have been edited since).
+    Create { path: PathBuf },
     Undo { target: String },
 }
 

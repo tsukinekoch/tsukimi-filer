@@ -11,6 +11,7 @@
 mod clipboard;
 mod jobs;
 mod shell_menu;
+mod shortcut;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -178,6 +179,54 @@ async fn save_settings(state: State<'_, AppState>, settings: serde_json::Value) 
 #[tauri::command]
 async fn mkdir(state: State<'_, AppState>, path: PathBuf) -> CmdResult<JournalEntry> {
     blocking(&state, move |e| e.mkdir(&path, Actor::Human)).await
+}
+
+#[tauri::command]
+async fn create_file(state: State<'_, AppState>, path: PathBuf) -> CmdResult<JournalEntry> {
+    blocking(&state, move |e| e.create_file(&path, Actor::Human)).await
+}
+
+/// A Windows shortcut (.lnk) to `target`, made in `dir` and named like
+/// Explorer does ("X - ショートカット.lnk").
+#[tauri::command]
+async fn create_shortcut(state: State<'_, AppState>, target: PathBuf, dir: PathBuf) -> CmdResult<JournalEntry> {
+    blocking(&state, move |e| {
+        let base = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "ドライブ".into());
+        let name = tsukimi_core::unique_name(&dir, &format!("{base} - ショートカット.lnk"), false);
+        e.create_with(&dir.join(name), Actor::Human, |at| shortcut::create(&target, at))
+    })
+    .await
+}
+
+fn file_label(p: &std::path::Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().into_owned())
+}
+
+/// Zip `sources` next to the first one, as a background job.
+#[tauri::command]
+fn start_compress(app: AppHandle, state: State<'_, AppState>, sources: Vec<PathBuf>) -> u64 {
+    let engine = state.engine.clone();
+    let title = match sources.as_slice() {
+        [one] => format!("「{}」を zip に圧縮", file_label(one)),
+        many => format!("{} 個を zip に圧縮", many.len()),
+    };
+    state.jobs.spawn(app, "zip", title, move |cancel, sink| {
+        let out = engine.compress(&sources, None, Actor::Human, cancel, sink).map_err(|e| e.to_string())?;
+        let cancelled = out.cancelled;
+        Ok((serde_json::to_value(out).map_err(|e| e.to_string())?, cancelled))
+    })
+}
+
+/// Extract a zip into a folder next to it, as a background job.
+#[tauri::command]
+fn start_extract(app: AppHandle, state: State<'_, AppState>, archive: PathBuf) -> u64 {
+    let engine = state.engine.clone();
+    let title = format!("「{}」を展開", file_label(&archive));
+    state.jobs.spawn(app, "unzip", title, move |cancel, sink| {
+        let out = engine.extract(&archive, None, Actor::Human, cancel, sink).map_err(|e| e.to_string())?;
+        let cancelled = out.cancelled;
+        Ok((serde_json::to_value(out).map_err(|e| e.to_string())?, cancelled))
+    })
 }
 
 #[tauri::command]
@@ -369,7 +418,11 @@ fn main() {
             clipboard_get,
             clipboard_clear,
             start_os_drag,
-            shell_menu
+            shell_menu,
+            create_file,
+            create_shortcut,
+            start_compress,
+            start_extract
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Tsukimi");

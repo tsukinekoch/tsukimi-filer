@@ -36,6 +36,20 @@ pub struct EntryInfo {
     /// File length in bytes. `None` for folders: use [`Engine::size`].
     pub size: Option<u64>,
     pub modified_unix_ms: Option<u64>,
+    pub created_unix_ms: Option<u64>,
+    /// Dotfiles, and files with the Windows hidden or system attribute.
+    pub hidden: bool,
+}
+
+/// Result of [`Engine::compress`] and [`Engine::extract`].
+#[derive(Debug, Clone, Serialize)]
+pub struct ArchiveOutcome {
+    pub entry: Option<JournalEntry>,
+    /// The zip that was written, or the folder that was extracted into.
+    pub output: PathBuf,
+    pub cancelled: bool,
+    /// Entries skipped because their names would escape the folder.
+    pub skipped: Vec<String>,
 }
 
 /// Result of [`Engine::transfer`].
@@ -149,6 +163,97 @@ impl Engine {
         let path = self.writable_existing(path)?;
         let trash_id = self.trash.put(&path)?;
         self.journal.record(actor, Op::Trash { path: display(&path), trash_id })
+    }
+
+    /// Make something new at `path` with `make` (which must create exactly
+    /// that path), and journal it so undo sends it to the trash.
+    pub fn create_with(
+        &self,
+        path: &Path,
+        actor: Actor,
+        make: impl FnOnce(&Path) -> std::io::Result<()>,
+    ) -> Result<JournalEntry> {
+        let _lock = self.lock()?;
+        let path = self.writable_target(path)?;
+        make(&path).at(&path)?;
+        self.journal.record(actor, Op::Create { path: display(&path) })
+    }
+
+    /// A new empty file.
+    pub fn create_file(&self, path: &Path, actor: Actor) -> Result<JournalEntry> {
+        self.create_with(path, actor, |p| File::create_new(p).map(drop))
+    }
+
+    /// Zip `sources` (all in one folder). Without `dest_zip`, the zip is
+    /// named after the first source, next to it, numbered if taken.
+    pub fn compress(
+        &self,
+        sources: &[PathBuf],
+        dest_zip: Option<&Path>,
+        actor: Actor,
+        cancel: &AtomicBool,
+        sink: &(dyn Fn(&Progress) + Sync),
+    ) -> Result<ArchiveOutcome> {
+        let mut srcs = Vec::new();
+        for s in sources {
+            srcs.push(self.scope.existing(s)?);
+        }
+        let first = srcs.first().ok_or_else(|| Error::InvalidPath(PathBuf::new()))?;
+        let out = match dest_zip {
+            Some(p) => self.writable_target(p)?,
+            None => {
+                let dir = first.parent().ok_or_else(|| Error::InvalidPath(display(first)))?;
+                let stem = match first.is_dir() {
+                    true => first.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                    false => crate::transfer::split_name(&first.file_name().unwrap_or_default().to_string_lossy(), false).0.to_owned(),
+                };
+                let name = crate::transfer::name_or_free(dir, &format!("{stem}.zip"), false);
+                self.writable_target(&dir.join(name))?
+            }
+        };
+        let mut rep = Reporter::new(Progress::default(), sink);
+        match crate::archive::compress(&srcs, &out, &mut rep, cancel) {
+            Ok(()) => {}
+            Err(Error::Cancelled) => return Ok(ArchiveOutcome { entry: None, output: display(&out), cancelled: true, skipped: vec![] }),
+            Err(e) => return Err(e),
+        }
+        rep.tick(true);
+        let _lock = self.lock()?;
+        let entry = self.journal.record(actor, Op::Create { path: display(&out) })?;
+        Ok(ArchiveOutcome { entry: Some(entry), output: display(&out), cancelled: false, skipped: vec![] })
+    }
+
+    /// Extract a zip into a new folder. Without `dest_dir`, the folder is
+    /// named after the zip, next to it, numbered if taken.
+    pub fn extract(
+        &self,
+        archive: &Path,
+        dest_dir: Option<&Path>,
+        actor: Actor,
+        cancel: &AtomicBool,
+        sink: &(dyn Fn(&Progress) + Sync),
+    ) -> Result<ArchiveOutcome> {
+        let archive = self.scope.existing(archive)?;
+        let out = match dest_dir {
+            Some(p) => self.writable_target(p)?,
+            None => {
+                let dir = archive.parent().ok_or_else(|| Error::InvalidPath(display(&archive)))?;
+                let file = archive.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let stem = crate::transfer::split_name(&file, false).0.to_owned();
+                let name = crate::transfer::name_or_free(dir, &stem, true);
+                self.writable_target(&dir.join(name))?
+            }
+        };
+        let mut rep = Reporter::new(Progress::default(), sink);
+        let skipped = match crate::archive::extract(&archive, &out, &mut rep, cancel) {
+            Ok(s) => s,
+            Err(Error::Cancelled) => return Ok(ArchiveOutcome { entry: None, output: display(&out), cancelled: true, skipped: vec![] }),
+            Err(e) => return Err(e),
+        };
+        rep.tick(true);
+        let _lock = self.lock()?;
+        let entry = self.journal.record(actor, Op::Create { path: display(&out) })?;
+        Ok(ArchiveOutcome { entry: Some(entry), output: display(&out), cancelled: false, skipped })
     }
 
     /// What a transfer into `dest_dir` would run into, so the person can be
@@ -371,6 +476,9 @@ impl Engine {
                     }
                 }
             }
+            Op::Create { path } => {
+                self.trash.put(path)?;
+            }
             Op::Undo { .. } => return Err(Error::NotUndoable(id.to_owned())),
         }
         self.journal.record(
@@ -483,17 +591,31 @@ pub(crate) fn info(path: PathBuf, meta: Option<fs::Metadata>) -> EntryInfo {
         Some(m) if m.is_file() => EntryKind::File,
         _ => EntryKind::Other,
     };
+    let ms = |t: std::io::Result<std::time::SystemTime>| {
+        t.ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64)
+    };
     EntryInfo {
-        name,
         path: display(&path),
         size: meta.as_ref().filter(|m| m.is_file()).map(|m| m.len()),
-        modified_unix_ms: meta
-            .as_ref()
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_millis() as u64),
+        modified_unix_ms: meta.as_ref().and_then(|m| ms(m.modified())),
+        created_unix_ms: meta.as_ref().and_then(|m| ms(m.created())),
+        hidden: name.starts_with('.') || meta.as_ref().is_some_and(win_hidden),
+        name,
         kind,
     }
+}
+
+#[cfg(windows)]
+fn win_hidden(m: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const HIDDEN: u32 = 0x2;
+    const SYSTEM: u32 = 0x4;
+    m.file_attributes() & (HIDDEN | SYSTEM) != 0
+}
+
+#[cfg(not(windows))]
+fn win_hidden(_: &fs::Metadata) -> bool {
+    false
 }
 
 /// Rename, falling back to copy + delete when the target is on another drive.

@@ -312,3 +312,4 @@ body.dragging, body.dragging * { cursor: grabbing !important; user-select: none;
 .tab.drop-before { box-shadow: inset 3px 0 0 var(--accent); }
 .tab.drop-after { box-shadow: inset -3px 0 0 var(--accent); }
 #view, #view *, #tabbar, #tabbar *, #sidebar, #sidebar * { -webkit-user-select: none; user-select: none; }
+.hidden-item { opacity: .55; }

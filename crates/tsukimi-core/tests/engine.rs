@@ -325,3 +325,65 @@ mod transfer {
         assert!(names(&d).is_empty());
     }
 }
+
+mod archive {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn new_file_is_undone_to_trash() {
+        let (tmp, engine) = setup(None);
+        let p = tmp.path().join("work").join("新規.txt");
+        let e = engine.create_file(&p, agent()).unwrap();
+        assert!(p.exists());
+        assert!(engine.create_file(&p, agent()).is_err());
+        engine.undo(&e.id, agent()).unwrap();
+        assert!(!p.exists());
+    }
+
+    #[test]
+    fn compress_then_extract_round_trips() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        fs::create_dir_all(w.join("資料").join("sub")).unwrap();
+        write(&w.join("資料").join("sub").join("a.txt"), "hello");
+        write(&w.join("b.txt"), "world");
+        let no = AtomicBool::new(false);
+        let z = engine.compress(&[w.join("資料"), w.join("b.txt")], None, agent(), &no, &|_| {}).unwrap();
+        assert_eq!(z.output.file_name().unwrap(), "資料.zip");
+        // A second zip of the same thing gets a number instead of replacing.
+        let z2 = engine.compress(&[w.join("資料")], None, agent(), &no, &|_| {}).unwrap();
+        assert_eq!(z2.output.file_name().unwrap(), "資料 (1).zip");
+
+        let x = engine.extract(&z.output, None, agent(), &no, &|_| {}).unwrap();
+        let out = tmp.path().join("work").join("資料 (1)");
+        assert_eq!(x.output.file_name().unwrap(), "資料 (1)");
+        assert_eq!(fs::read_to_string(out.join("資料").join("sub").join("a.txt")).unwrap(), "hello");
+        assert_eq!(fs::read_to_string(out.join("b.txt")).unwrap(), "world");
+
+        engine.undo(&x.entry.unwrap().id, agent()).unwrap();
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn cancelled_compress_leaves_nothing() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        write(&w.join("a.txt"), "x");
+        let yes = AtomicBool::new(true);
+        let z = engine.compress(&[w.join("a.txt")], None, agent(), &yes, &|_| {}).unwrap();
+        assert!(z.cancelled);
+        assert!(!w.join("a.zip").exists());
+    }
+
+    #[test]
+    fn dotfiles_are_hidden() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        write(&w.join(".env"), "x");
+        write(&w.join("seen.txt"), "x");
+        let list = engine.list(&w).unwrap();
+        let hidden: Vec<_> = list.iter().filter(|e| e.hidden).map(|e| e.name.as_str()).collect();
+        assert_eq!(hidden, [".env"]);
+    }
+}

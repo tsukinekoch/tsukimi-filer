@@ -84,6 +84,21 @@ pub(crate) fn split_name(name: &str, is_dir: bool) -> (&str, &str) {
     }
 }
 
+/// A name in `dir` that nothing has yet: `name`, or `name (2)`-style.
+pub fn unique_name(dir: &Path, name: &str, is_dir: bool) -> String {
+    name_or_free(dir, name, is_dir)
+}
+
+/// `name` itself when nothing in `dir` has it, otherwise the first free
+/// numbered name.
+pub(crate) fn name_or_free(dir: &Path, name: &str, is_dir: bool) -> String {
+    if dir.join(name).symlink_metadata().is_err() {
+        name.to_owned()
+    } else {
+        free_name(dir, name, is_dir, DEFAULT_DUPLICATE_TEMPLATE)
+    }
+}
+
 /// First free name in `dir` for `name`, using `template`.
 pub(crate) fn free_name(dir: &Path, name: &str, is_dir: bool, template: &str) -> String {
     let (stem, ext) = split_name(name, is_dir);
