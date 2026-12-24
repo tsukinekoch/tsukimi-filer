@@ -1,9 +1,8 @@
 # Tsukimi
-
-Windows 向けの高速ファイラー。人が普段使いするための画面と、Claude などの AI エージェントが使うための CLI / MCP サーバーを、同じファイル操作エンジンの上に載せる。
+Windows 向けの高速ファイラーです。  
+人が普段使いするための画面と、Claude などの AI エージェントが使うための CLI / MCP サーバーを、同じファイル操作エンジンの上に載せています。
 
 ## 構成
-
 | クレート | 役割 |
 | --- | --- |
 | `tsukimi-core` | ファイル操作エンジン。すべての変更はここを通り、操作ログ（journal）に記録され、Undo できる |
@@ -11,8 +10,7 @@ Windows 向けの高速ファイラー。人が普段使いするための画面
 | `tsukimi-mcp` | MCP サーバー（stdio）。core の機能を AI のツールとして公開する |
 | `tsukimi-app` | Tauri の GUI（お試し版）。タブ、フォルダ容量の列、表示切り替え、検索、一括リネーム、見た目のカスタマイズ |
 
-## 安全の考え方
-
+## 安全性に関する取り組み
 AI にはすべての操作を許す。そのかわり、すべてを取り返せる状態に保つ。
 
 - 変更は `journal.jsonl` に追記され、`undo` で巻き戻せる（巻き戻し自体も記録される）
@@ -23,7 +21,6 @@ AI にはすべての操作を許す。そのかわり、すべてを取り返�
 - `--root` を指定したときは、シンボリックリンクや `..` を解決してから範囲を判定する。`C:\work` を許可しても `C:\work-secret` には届かない
 
 ## CLI
-
 ```sh
 tsukimi ls C:\Users\me\Downloads
 tsukimi size C:\Users\me\Downloads          # フォルダ容量を並列計算
@@ -35,8 +32,8 @@ tsukimi log --limit 20
 データフォルダは `TSUKIMI_DATA_DIR`、なければ `%LOCALAPPDATA%\tsukimi`。
 
 ## MCP サーバー
-
-AI（Claude Code など）から Tsukimi の操作を道具として使う。変更はすべて journal に「どの AI がやったか」付きで残り、GUI の Ctrl+Z や `tsukimi undo` からも戻せる。
+AI（Claude Code など）から Tsukimi の操作を道具として使う。  
+変更はすべて journal に「どの AI がやったか」付きで残り、GUI の Ctrl+Z や `tsukimi undo` からも戻せる。
 
 ```sh
 # Claude Code に登録する例（範囲を作業フォルダに絞る）
@@ -53,7 +50,6 @@ claude mcp add tsukimi -- C:\path\to\tsukimi-mcp.exe --agent claude --root C:\Us
 `--root` を付けないと PC 全体に届く（起動時に警告を出す）。
 
 ## GUI の操作
-
 | キー | 動作 |
 | --- | --- |
 | Ctrl+T / Ctrl+W | タブを開く / 閉じる（中クリックでも閉じる） |
@@ -76,19 +72,17 @@ claude mcp add tsukimi -- C:\path\to\tsukimi-mcp.exe --agent claude --root C:\Us
 - 設定は `%LOCALAPPDATA%\tsukimi\settings.json` に保存される
 
 ### 一括リネームのルール
-
 `{name}` 元の名前（拡張子なし）、`{ext}` 拡張子（`.` 付き）、`{n}` 連番（桁数は自動）、`{n:3}` 3 桁の連番、`{date}` 更新日 `YYYYMMDD`、`{time}` 更新時刻 `HHMMSS`、`{parent}` フォルダ名、`{orig}` 元の名前そのまま。検索と置換（正規表現も可）は `{name}` に先に効く。名前がぶつかる・Windows で使えない名前になる場合は実行できない。まとめて 1 回の Ctrl+Z で戻せる。
 
 UI スレッドはディスクを一切待たない。読み込みはタブごとに番号を持ち、遅れて届いた古い結果は捨てる。タブ切り替えは何も待たないので、遅いドライブを開いているタブがあっても他のタブは固まらない。
 
 ## Windows で試す
-
-[Releases](../../releases) からインストーラー（`Tsukimi_*_x64-setup.exe`）かポータブル版（`Tsukimi-*-windows-portable.zip`）をダウンロードする。どちらも管理者権限は不要。WebView2（Windows 11 は標準搭載）が必要。
+[Releases](../../releases) からインストーラー（`Tsukimi_*_x64-setup.exe`）かポータブル版（`Tsukimi-*-windows-portable.zip`）をダウンロードする。  
+どちらも管理者権限は不要で、WebView2（Windows 11 なら標準搭載）が必要。
 
 リリースの作り方：`.github/release/VERSION` の版番号（例 `0.1.0-alpha.2`）を書き換えて main に push すると、`release` ワークフローが Windows 版をビルドし、`v<版番号>` のタグを付けてプレリリースとして公開する。Actions 画面の「Run workflow」から手動でも実行できる（同じ版なら成果物を差し替える）。
 
 ## 今後
-
 - GUI: 常駐とトレイ、画像プレビュー（透過はチェック柄背景）、コピー/貼り付け、右クリックメニュー
 - 重い処理とシェル拡張を UI スレッドから切り離す
 - ドライブごとのゴミ箱（別ドライブへのコピーを避ける）
