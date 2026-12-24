@@ -3,7 +3,7 @@
 // Folders can also be dragged in from the file list.
 
 import { $, el, settings, saveSettings, showMenu, ask, uid, baseName, toast } from "./common.js";
-import { folderIcon } from "./icons.js";
+import { folderIcon, iconFor } from "./icons.js";
 import { beginDrag, registerDropZone, dropMode, modeLabel } from "./dnd.js";
 
 

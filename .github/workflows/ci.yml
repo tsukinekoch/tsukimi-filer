@@ -20,6 +20,7 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: node --test crates/tsukimi-app/ui-tests/rename-rules.test.mjs crates/tsukimi-app/ui-tests/zoom.test.mjs crates/tsukimi-app/ui-tests/types.test.mjs crates/tsukimi-app/ui-tests/crumbs.test.mjs
+      - run: npm install --no-save --no-package-lock eslint@9 globals@16 && npx eslint crates/tsukimi-app/ui
       - if: runner.os == 'Windows'
         run: cargo build --release -p tsukimi-app -p tsukimi-cli -p tsukimi-mcp
       - if: runner.os == 'Windows'
