@@ -2,7 +2,7 @@
 //
 //   node crates/tsukimi-app/e2e/windows.mjs path\to\tsukimi-app.exe
 //
-// Starts the app with WebView2's remote debugging port open, drives the
+// Starts the app with WebView2's debugging port open (TSUKIMI_DEBUG_PORT), drives the
 // window through Playwright (connectOverCDP, no browser download) and
 // checks the results on disk. Works only in a fresh temporary folder and
 // data folder. Prints one line per check and exits with 1 if any failed.
@@ -49,7 +49,7 @@ async function until(fn, ms = 10000, what = "condition") {
 
 const started = Date.now();
 const app = spawn(exe, [work], {
-  env: { ...process.env, TSUKIMI_DATA_DIR: data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` },
+  env: { ...process.env, TSUKIMI_DATA_DIR: data, TSUKIMI_DEBUG_PORT: String(PORT) },
   stdio: ["ignore", "pipe", "pipe"],
 });
 app.stdout.on("data", (d) => process.stdout.write(`[app] ${d}`));

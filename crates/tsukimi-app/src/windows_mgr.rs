@@ -60,6 +60,14 @@ pub fn open_window(app: &AppHandle, path: Option<&str>) -> tauri::Result<()> {
             .inner_size(c.width, c.height)
             .min_inner_size(c.min_width.unwrap_or(640.0), c.min_height.unwrap_or(400.0));
     }
+    // For the end-to-end test (CI): open WebView2's debugging port so the
+    // window can be driven. Every window must get the same arguments.
+    #[cfg(windows)]
+    if let Some(port) = std::env::var("TSUKIMI_DEBUG_PORT").ok().filter(|p| p.parse::<u16>().is_ok()) {
+        b = b.additional_browser_args(&format!(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
+        ));
+    }
     let w = b.build()?;
     let _ = w.set_focus();
     Ok(())
