@@ -183,6 +183,21 @@ export function syncBoard() {
   drawBoard(g);
 }
 
+/** Redraw only the still pictures of the panels not in use (after a zoom or a column change). */
+let stillTimer = 0;
+export function refreshStills() {
+  clearTimeout(stillTimer);
+  stillTimer = setTimeout(() => {
+    const g = boardGroup();
+    if (!g || $("board")?.hidden) return;
+    for (const node of $("board").querySelectorAll(".panel:not(.active)")) {
+      const t = h.state.tabs.find((x) => "t" + x.id === node.dataset.key);
+      const r = g.layout[node.dataset.key];
+      if (t && r) node.querySelector(".panel-body")?.replaceChildren(copyOf(t, r));
+    }
+  }, 120);
+}
+
 const scroller = () => $("board").querySelector(".board-scroll");
 function bounds() { const b = scroller(); return { w: b.clientWidth, h: b.clientHeight }; }
 
@@ -245,7 +260,7 @@ function panel(g, t, active) {
     el("span", { class: "panel-title", title: t.path }, h.baseName(t.path) || t.path),
     el("button", { class: "panel-lock" + (t.locked ? " on" : ""), title: t.locked ? "ロックを外す" : "ロック", onclick: () => { t.locked = !t.locked; h.renderAll(); } }, uiIcon("lock")),
     t.locked ? null : el("button", { class: "panel-close", title: "閉じる", onclick: () => h.closeTab(t.id) }, uiIcon("close")));
-  const body = el("div", { class: "panel-body" }, active ? null : copyOf(t));
+  const body = el("div", { class: "panel-body" }, active ? null : copyOf(t, r));
   const grip = el("div", { class: "panel-grip" });
   const node = el("div", { class: "panel" + (active ? " active" : "") + (t.locked ? " locked" : ""), dataset: { key: k } }, head, body, grip);
   place(node, r);
@@ -261,16 +276,24 @@ function panel(g, t, active) {
   return node;
 }
 
-/** A light, read-only copy of a tab's list for the panels not in use. */
-function copyOf(t) {
-  const rows = (t.view ?? []).slice(0, 300).map((e) => {
-    const r = el("div", { class: "copy-row" + (e.kind === "dir" ? " dir" : ""), dataset: { path: e.path, kind: e.kind } }, iconFor(e), el("span", {}, e.name));
+/**
+ * The panels not in use show a still picture of their list: the same zoom,
+ * columns and scroll as when in use, but nothing in it runs.
+ */
+function copyOf(t, r) {
+  const status = t.status === "loading" ? "読み込み中…" : t.status === "error" ? "開けなかった" : !(t.view ?? []).length ? "空のフォルダ" : null;
+  if (status) return el("div", { class: "panel-copy" }, el("div", { class: "copy-empty" }, status));
+  // The panel's border and head (32px) are not part of the list.
+  const still = h.stillView(t, Math.max(0, r.w - 2), Math.max(0, r.h - 34));
+  for (const n of still.querySelectorAll("[data-index]")) {
+    const e = t.view[+n.dataset.index];
+    if (!e) continue;
+    n.dataset.path = e.path;
+    if (e.kind === "dir") n.classList.add("copy-dir");
     // Files can be dragged straight out of a panel that is not in use.
-    r.onpointerdown = (ev) => beginDrag(ev, { kind: "files", paths: [e.path], label: e.name, icons: [iconFor(e)] });
-    return r;
-  });
-  const status = t.status === "loading" ? "読み込み中…" : t.status === "error" ? "開けなかった" : !rows.length ? "空のフォルダ" : null;
-  return el("div", { class: "panel-copy" }, ...(status ? [el("div", { class: "copy-empty" }, status)] : rows));
+    n.onpointerdown = (ev) => beginDrag(ev, { kind: "files", paths: [e.path], label: e.name, icons: [iconFor(e)] });
+  }
+  return el("div", { class: "panel-copy" }, still);
 }
 
 function card(g, c) {
@@ -528,7 +551,7 @@ export function panelDrop(pt, payload, mods) {
     const p = hit?.closest(".panel:not(.active)");
     if (!p) return null;
     const t = h.state.tabs.find((x) => "t" + x.id === p.dataset.key);
-    const row = hit.closest(".copy-row.dir");
+    const row = hit.closest(".copy-dir");
     if (row && !payload.paths.includes(row.dataset.path)) { dest = row.dataset.path; target = row; }
     else { dest = t?.path; target = p; }
   }

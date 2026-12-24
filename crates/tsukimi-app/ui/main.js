@@ -18,7 +18,7 @@ import { initSidebar, renderSidebar, pinMenu, setPlaces, mapNetworkDrive } from 
 import { beginDrag, registerDropZone, dropMode, modeLabel, initExternalDrops } from "./dnd.js";
 import { applyLook, setBackgroundImage } from "./appearance.js";
 import { openSettings, initSettings } from "./settings-ui.js";
-import { initGroups, tabStrip, subStrip, renderSaved, syncBoard, chipDrop, boardDrop, panelDrop, afterReorder, keepOpenGroups, restoreOpenGroups } from "./groups.js";
+import { initGroups, tabStrip, subStrip, renderSaved, syncBoard, chipDrop, boardDrop, panelDrop, afterReorder, keepOpenGroups, restoreOpenGroups, refreshStills } from "./groups.js";
 import { openBatchRename } from "./rename-dialog.js";
 import { initTransfers, copyToClipboard, paste, transfer, cutPaths } from "./transfer-ui.js";
 import { openHistory, openTrash, undoLast, redoLast, deleteItems } from "./history-ui.js";
@@ -254,6 +254,12 @@ function sortByShownColumn() {
   if ((k === "type" || k === "created") && !settings.view.show?.[k]) settings.sort = { key: "name", desc: false };
 }
 function applyColumns(t) {
+  const { cols, roww } = columnWidths(t, $("list").clientWidth);
+  $("view").style.setProperty("--cols", cols);
+  // Rows end with the last column: the space to the right is background.
+  $("view").style.setProperty("--roww", roww);
+}
+function columnWidths(t, width) {
   const cols = columns(t);
   // Widths are stored at 100%. The short columns grow with the details
   // zoom so sizes and dates are not cut off; the name column keeps its
@@ -264,18 +270,16 @@ function applyColumns(t) {
   // other columns stay in view; it scrolls sideways only below NAME_MIN.
   const others = cols.reduce((n, c) => n + (c[0] === "name" ? 0 : scaled(c)), 0);
   // clientWidth is rounded; keep 2px spare so a fractional width does not scroll.
-  const room = $("list").clientWidth - others - 2;
+  const room = width - others - 2;
   const px = (c) => (c[0] === "name" && room > 0 ? Math.max(Math.min(scaled(c), room), Math.min(NAME_MIN, scaled(c))) : scaled(c));
-  $("view").style.setProperty("--cols", cols.map((c) => px(c) + "px").join(" ") + " 1fr");
-  // Rows end with the last column: the space to the right is background.
-  $("view").style.setProperty("--roww", cols.reduce((n, c) => n + px(c), 0) + "px");
+  return { cols: cols.map((c) => px(c) + "px").join(" ") + " 1fr", roww: cols.reduce((n, c) => n + px(c), 0) + "px" };
 }
 
 // Where each item goes, with a heading above every group. Without
 // grouping this is the plain list / grid.
-function layout(t) {
+function layout(t, width = $("list").clientWidth) {
   const grid = mode() !== "details";
-  const g = grid ? gridMetrics() : { w: 0, h: rowH(), perRow: 1 };
+  const g = grid ? gridMetrics(width) : { w: 0, h: rowH(), perRow: 1 };
   const pad = grid ? GRID_PAD : 0;
   const grouped = (t.groups ?? []).some((x) => x.label !== null);
   const headH = grouped ? Math.round(30 * textScale(mode(), zoomOf())) : 0;
@@ -316,10 +320,9 @@ function layout(t) {
   };
 }
 
-function gridMetrics() {
-  const list = $("list");
+function gridMetrics(width = $("list").clientWidth) {
   const { w, h, tw, th } = metrics(mode(), zoomOf(), spacingOf());
-  const perRow = Math.max(1, Math.floor((list.clientWidth - 2 * GRID_PAD) / w));
+  const perRow = Math.max(1, Math.floor((width - 2 * GRID_PAD) / w));
   return { w, h, tw, th, perRow };
 }
 
@@ -383,6 +386,66 @@ function renderToolbar() {
   for (const b of $("viewmodes").children) b.classList.toggle("on", b.dataset.mode === mode());
 }
 
+function headerCells(t) {
+  return columns(t).map(([key, label]) => el("div", { dataset: { sort: key, col: key }, class: sortKey(t) === key ? "sorted" + (settings.sort.desc ? " desc" : "") : "" },
+    label, el("span", { class: "grip", dataset: { col: key } })));
+}
+
+// Rows (or boxes) of item i in a layout, shared by the list and the still copies.
+function itemNode(t, e, i, L, cols) {
+  const cls = e.kind + (e.hidden ? " hidden-item" : "") + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (cutPaths.has(e.path) ? " cut" : "");
+  const p = L.pos(i);
+  if (cols) {
+    const row = el("div", { class: "row " + cls, dataset: { index: i } }, ...cols.map((k) => cellFor(k, e, t)));
+    row.style.top = p.y + "px";
+    return row;
+  }
+  const tile = el("div", { class: "tile " + cls, dataset: { index: i }, title: e.path },
+    thumbFor(e), nameCell(e, "label"),
+    mode() === "large" ? el("div", { class: "meta" }, sizeText(e).text) : null);
+  tile.style.left = p.x + Math.round((L.w - L.tw) / 2) + "px";
+  tile.style.top = p.y + Math.round((L.h - L.th) / 2) + "px";
+  tile.style.width = L.tw + "px";
+  tile.style.height = L.th + "px";
+  return tile;
+}
+function groupHead(b, L) {
+  const h = el("div", { class: "group-head" }, el("span", {}, b.label), el("span", { class: "count" }, `${b.end - b.start}`));
+  h.style.top = b.top + "px";
+  h.style.height = L.headH + "px";
+  return h;
+}
+
+/**
+ * A still picture of tab t's list at w x h: same zoom, columns and scroll
+ * as when it is in use, but nothing runs in it. Used for the board panels
+ * that are not in use. Item nodes carry data-index into t.view.
+ */
+function stillView(t, w, h) {
+  const grid = mode() !== "details";
+  const wrap = el("div", { class: "still" + (grid ? " grid-mode" : "") });
+  wrap.style.setProperty("--row", rowH() + "px");
+  wrap.style.setProperty("--zt", textScale(mode(), zoomOf()));
+  const listH = Math.max(0, h - (grid ? 0 : 31));
+  let cols = null;
+  if (!grid) {
+    const cw = columnWidths(t, w);
+    wrap.style.setProperty("--cols", cw.cols);
+    wrap.style.setProperty("--roww", cw.roww);
+    wrap.append(el("div", { class: "still-head" }, ...headerCells(t)));
+    cols = columns(t).map((c) => c[0]);
+  }
+  const L = layout(t, w);
+  const top = Math.max(0, Math.min(t.scrollTop || 0, L.height - listH));
+  const rows = el("div", { class: grid ? "still-rows grid " + mode() : "still-rows" });
+  rows.style.transform = `translateY(${-top}px)`;
+  if (L.headH) for (const b of L.blocks) if (b.top + L.headH >= top && b.top <= top + listH) rows.append(groupHead(b, L));
+  const [first, last] = L.range(top, top + listH);
+  for (let i = first; i < last; i++) rows.append(itemNode(t, t.view[i], i, L, cols));
+  wrap.append(el("div", { class: "still-list" }, rows));
+  return wrap;
+}
+
 function renderList() {
   const t = tab();
   const grid = mode() !== "details";
@@ -392,11 +455,7 @@ function renderList() {
   $("header").hidden = grid;
   if (!grid) {
     applyColumns(t);
-    $("header").replaceChildren(...columns(t).map(([key, label]) => {
-      const h = el("div", { dataset: { sort: key, col: key }, class: sortKey(t) === key ? "sorted" + (settings.sort.desc ? " desc" : "") : "" },
-        label, el("span", { class: "grip", dataset: { col: key } }));
-      return h;
-    }));
+    $("header").replaceChildren(...headerCells(t));
   }
   const n = t.view.length;
   if (grid) {
@@ -487,32 +546,11 @@ function renderRows() {
   if (L.headH) {
     for (const b of L.blocks) {
       if (b.top + L.headH < list.scrollTop - margin || b.top > list.scrollTop + list.clientHeight + margin) continue;
-      const h = el("div", { class: "group-head" }, el("span", {}, b.label), el("span", { class: "count" }, `${b.end - b.start}`));
-      h.style.top = b.top + "px";
-      h.style.height = L.headH + "px";
-      frag.append(h);
+      frag.append(groupHead(b, L));
     }
   }
   const cols = mode() === "details" ? columns(t).map((c) => c[0]) : null;
-  for (let i = first; i < last; i++) {
-    const e = t.view[i];
-    const cls = e.kind + (e.hidden ? " hidden-item" : "") + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (cutPaths.has(e.path) ? " cut" : "");
-    const p = L.pos(i);
-    if (cols) {
-      const row = el("div", { class: "row " + cls, dataset: { index: i } }, ...cols.map((k) => cellFor(k, e, t)));
-      row.style.top = p.y + "px";
-      frag.append(row);
-    } else {
-      const tile = el("div", { class: "tile " + cls, dataset: { index: i }, title: e.path },
-        thumbFor(e), nameCell(e, "label"),
-        mode() === "large" ? el("div", { class: "meta" }, sizeText(e).text) : null);
-      tile.style.left = p.x + Math.round((L.w - L.tw) / 2) + "px";
-      tile.style.top = p.y + Math.round((L.h - L.th) / 2) + "px";
-      tile.style.width = L.tw + "px";
-      tile.style.height = L.th + "px";
-      frag.append(tile);
-    }
-  }
+  for (let i = first; i < last; i++) frag.append(itemNode(t, t.view[i], i, L, cols));
   $("rows").replaceChildren(frag);
 }
 
@@ -688,6 +726,7 @@ function setZoom(z, y = null) {
   renderList();
   list.scrollTop = anchoredScrollTop(list.scrollTop, at, before, layoutShape());
   renderRows();
+  refreshStills();
   saveSettings();
   if (Math.round(next * 100) !== Math.round(prev * 100)) toast(`大きさ ${Math.round(next * 100)}%`);
 }
@@ -1094,6 +1133,7 @@ $("header").addEventListener("pointerdown", (ev) => {
     document.body.classList.remove("resizing");
     grip.removeEventListener("pointermove", move);
     saveSettings();
+    refreshStills();
   };
   grip.addEventListener("pointermove", move);
   grip.addEventListener("pointerup", up, { once: true });
@@ -1309,7 +1349,7 @@ function typeAhead(t, ch) {
   addEventListener("focus", refreshPlaces);
   setInterval(() => { if (!document.hidden) refreshPlaces(); }, 5000);
   syncSystemSettings();
-  initGroups({ state, tab, activate, newTab, closeTab, renderAll, baseName, transfer, afterMove: () => requestAnimationFrame(renderList),
+  initGroups({ state, tab, activate, stillView, newTab, closeTab, renderAll, baseName, transfer, afterMove: () => requestAnimationFrame(renderList),
     isFirstWindow: () => soloWindow });
   initSettings({ onChange: () => { applyKeyHints(); renderSidebar(); renderAll(); }, openTrash: () => openTrash({ onChange: refreshAll }) });
   applyKeyHints();
