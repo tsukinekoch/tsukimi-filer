@@ -9,6 +9,7 @@
 
 import { $, el, toast, showMenu, ask, settings, saveSettings, uid } from "./common.js";
 import { uiIcon, iconFor, folderIcon } from "./icons.js";
+import { beginDrag, dropMode, modeLabel } from "./dnd.js";
 import { snapRect, pushApart, settle, freeSpot, keepInside, GAP, MIN_W, MIN_H } from "./board.js";
 
 const COLORS = ["#6aa9ff", "#f2b84b", "#5fcf8f", "#f27a9b", "#b48cf2", "#4fd0d0"];
@@ -53,6 +54,7 @@ export function joinGroup(t, g) { t.group = g?.id ?? null; normalize(); }
 
 /** The top row: ungrouped tabs, and one tab-sized entry per group. */
 export function tabStrip(tabEl) {
+  normalize(); // tabs may have been closed or moved since
   const out = [];
   const shown = new Set();
   const active = h.tab();
@@ -146,7 +148,7 @@ function groupMenu(ev, g) {
     ...COLORS.map((c, i) => ({ label: (c === g.color ? "✓ " : "　") + COLOR_NAMES[i], action: () => { g.color = c; h.renderAll(); } })),
     "-",
     { label: "グループを解除（タブは残す）", action: () => { for (const t of membersOf(g)) t.group = null; normalize(); h.renderAll(); } },
-    { label: "グループのタブを閉じる", action: () => closeMany(membersOf(g)) },
+    { label: "グループを閉じる", action: () => closeGroup(g) },
   ]);
 }
 
@@ -254,13 +256,19 @@ function panel(g, t, active) {
   }, true);
   head.onpointerdown = (ev) => { if (!ev.target.closest("button")) moveStart(ev, g, k, node, "move"); };
   grip.onpointerdown = (ev) => moveStart(ev, g, k, node, "size");
+  head.oncontextmenu = (ev) => { ev.preventDefault(); tabMenu(ev, t); };
   head.ondblclick = (ev) => { if (!ev.target.closest("button")) setMode(g, "tabs"); };
   return node;
 }
 
 /** A light, read-only copy of a tab's list for the panels not in use. */
 function copyOf(t) {
-  const rows = (t.view ?? []).slice(0, 300).map((e) => el("div", { class: "copy-row" + (e.kind === "dir" ? " dir" : "") }, iconFor(e), el("span", {}, e.name)));
+  const rows = (t.view ?? []).slice(0, 300).map((e) => {
+    const r = el("div", { class: "copy-row" + (e.kind === "dir" ? " dir" : ""), dataset: { path: e.path, kind: e.kind } }, iconFor(e), el("span", {}, e.name));
+    // Files can be dragged straight out of a panel that is not in use.
+    r.onpointerdown = (ev) => beginDrag(ev, { kind: "files", paths: [e.path], label: e.name, icons: [iconFor(e)] });
+    return r;
+  });
   const status = t.status === "loading" ? "読み込み中…" : t.status === "error" ? "開けなかった" : !rows.length ? "空のフォルダ" : null;
   return el("div", { class: "panel-copy" }, ...(status ? [el("div", { class: "copy-empty" }, status)] : rows));
 }
@@ -418,17 +426,46 @@ function overwrite(g) {
 export function openSaved(s) {
   const open = groups().find((g) => g.savedId === s.id);
   if (open) return openGroup(open);
-  if (!s.tabs.length) return;
+  openSnapshot(s, s.id);
+}
+
+/** Make a group from a snapshot (saved, closed or kept over a restart). */
+function openSnapshot(s, savedId, activate = true) {
+  if (!s.tabs.length) return null;
   const made = s.tabs.map((x) => { const t = h.newTab(x.path, false); t.locked = !!x.locked; return t; });
   const g = newGroup(made, s.name);
-  Object.assign(g, { color: s.color ?? g.color, mode: s.mode ?? "tabs", overlap: !!s.overlap, savedId: s.id });
+  Object.assign(g, { color: s.color ?? g.color, mode: s.mode ?? "tabs", overlap: !!s.overlap, savedId });
   s.tabs.forEach((x, i) => { if (x.rect) g.layout["t" + made[i].id] = { ...x.rect, z: g.z++ }; });
   for (const c of s.cards ?? []) {
     const id = "c" + uid();
     g.cards.push({ id, path: c.path });
     g.layout[id] = { ...(c.rect ?? { x: GAP, y: GAP, w: 170, h: 44 }), z: g.z++ };
   }
-  h.activate(made[0].id);
+  if (activate) h.activate(made[0].id);
+  return g;
+}
+
+// ---------- kept over a restart ----------
+// The window that opened alone keeps its open groups in the settings and opens them
+// again on the next start (other windows' groups end with the window).
+
+let lastKept = null;
+let restoring = false;
+export function keepOpenGroups() {
+  if (!h?.isFirstWindow() || restoring) return;
+  const now = JSON.stringify(groups().map((g) => ({ ...snapshotOf(g, g.savedId, g.name), at: 0 })));
+  if (now === lastKept) return;
+  lastKept = now;
+  settings.openGroups = JSON.parse(now);
+  saveSettings();
+}
+
+export function restoreOpenGroups() {
+  if (!h.isFirstWindow()) return;
+  const list = settings.openGroups ?? [];
+  lastKept = JSON.stringify(list);
+  restoring = true;
+  try { for (const s of list) openSnapshot(s, s.id ?? null, false); } finally { restoring = false; }
 }
 
 /** The list in the sidebar. */
@@ -472,3 +509,57 @@ function savedMenu(ev, s) {
     } },
   ]);
 }
+
+/**
+ * Files dropped on a panel that is not in use go into its folder (or into
+ * the folder row they are dropped on); files dropped on a card go into the
+ * card's folder. The panel in use is the normal list and handles its own.
+ */
+export function panelDrop(pt, payload, mods) {
+  if (payload.kind !== "files" || !boardGroup()) return null;
+  const hit = document.elementFromPoint(pt.x, pt.y);
+  const cardEl = hit?.closest(".card");
+  const g = boardGroup();
+  let dest = null, target = null;
+  if (cardEl) {
+    dest = g.cards.find((c) => c.id === cardEl.dataset.key)?.path;
+    target = cardEl;
+  } else {
+    const p = hit?.closest(".panel:not(.active)");
+    if (!p) return null;
+    const t = h.state.tabs.find((x) => "t" + x.id === p.dataset.key);
+    const row = hit.closest(".copy-row.dir");
+    if (row && !payload.paths.includes(row.dataset.path)) { dest = row.dataset.path; target = row; }
+    else { dest = t?.path; target = p; }
+  }
+  if (!dest || payload.paths.every((x) => x === dest)) return null;
+  const mode = dropMode(payload.paths, dest, mods);
+  return { el: target, cls: "drop-into", label: modeLabel(mode, dest), drop: (m) => h.transfer(payload.paths, dest, dropMode(payload.paths, dest, m)) };
+}
+
+// ---------- closed groups come back ----------
+const closed = [];
+
+/** Close all tabs of a group (locked ones stay); the notice can bring them back. */
+function closeGroup(g) {
+  const snap = snapshotOf(g, g.savedId, g.name);
+  const tabs = membersOf(g);
+  const locked = tabs.filter((t) => t.locked).length;
+  if (locked === tabs.length) return toast("ロック中のタブだけなので閉じなかった");
+  closed.push(snap);
+  if (closed.length > 10) closed.shift();
+  for (const t of tabs) if (!t.locked && h.state.tabs.length > 1) h.closeTab(t.id);
+  toast(locked ? `「${g.name}」を閉じた（ロック中の ${locked} 個は残した）` : `「${g.name}」を閉じた`, { label: "元に戻す", run: () => reopenClosed(snap) });
+}
+
+function reopenClosed(snap) {
+  const i = closed.indexOf(snap);
+  if (i >= 0) closed.splice(i, 1);
+  // Tabs kept by their lock are still open; bring back only the others.
+  const open = new Set(h.state.tabs.map((t) => t.path));
+  openSnapshot({ ...snap, tabs: snap.tabs.filter((x) => !(x.locked && open.has(x.path))) }, snap.id ?? null);
+}
+
+/** The groups closed in this window, newest first (for the tab bar's menu). */
+export const closedGroups = () => [...closed].reverse();
+export { reopenClosed };

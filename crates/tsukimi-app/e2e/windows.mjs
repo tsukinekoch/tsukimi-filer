@@ -151,6 +151,61 @@ try {
     await until(async () => !(await page.locator("dialog#settings[open]").count()), 5000, "settings to close");
   });
 
+  await check("a locked tab cannot be closed", async () => {
+    await page.keyboard.press("Control+T");
+    await until(async () => (await page.locator("#tabs .tab").count()) === 2, 5000, "second tab");
+    await page.locator("#tabs .tab.active").click({ button: "right" });
+    await page.locator("#menu button", { hasText: "ロック" }).first().click();
+    await page.keyboard.press("Control+W");
+    await sleep(300);
+    assert((await page.locator("#tabs .tab").count()) === 2, "the locked tab was closed");
+    await page.locator("#tabs .tab.active").click({ button: "right" });
+    await page.locator("#menu button", { hasText: "ロックを外す" }).click();
+  });
+
+  await check("group tabs show in a second row", async () => {
+    // Second tab goes to the sub folder, then both tabs into one group.
+    await page.keyboard.press("Control+L");
+    await page.keyboard.type(path.join(work, "sub"));
+    await page.keyboard.press("Enter");
+    await until(async () => (await names()).includes("inner.txt"), 5000, "sub folder");
+    for (let i = 0; i < 2; i++) {
+      const t = page.locator("#tabs > .tab:not(.group-tab)").first();
+      await t.click({ button: "right" });
+      const join = page.locator("#menu button", { hasText: "」に入れる" }).first();
+      if (await join.count()) await join.click();
+      else await page.locator("#menu button", { hasText: "新しいグループに入れる" }).click();
+    }
+    await until(async () => (await page.locator("#tabs .group-tab").count()) === 1, 5000, "one group entry");
+    await page.locator("#tabs .group-tab").click();
+    await until(async () => (await page.locator("#subtabs:not([hidden]) .sub-tabs .tab").count()) === 2, 5000, "two tabs in the second row");
+  });
+
+  await check("board shows both folders and takes a drop between them", async () => {
+    await page.locator("#subtabs button", { hasText: "ボードで表示" }).click();
+    await until(async () => (await page.locator("#board .panel").count()) === 2, 5000, "two panels");
+    // Make the work folder the panel in use, then drag gamma.md onto the other panel.
+    await page.locator("#subtabs .sub-tabs .tab").first().click();
+    await until(async () => (await names()).includes("gamma.md"), 5000, "work folder in use");
+    const from = await row("gamma").boundingBox();
+    const to = await page.locator("#board .panel:not(.active) .panel-body").boundingBox();
+    await page.mouse.move(from.x + 30, from.y + from.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 12; i++) await page.mouse.move(from.x + 30 + ((to.x + to.width / 2 - from.x - 30) * i) / 12, from.y + ((to.y + to.height / 2 - from.y) * i) / 12);
+    await sleep(200);
+    await page.mouse.up();
+    await until(() => fs.existsSync(path.join(work, "sub", "gamma.md")), 10000, "file in the other folder");
+  });
+
+  await check("a group can be saved", async () => {
+    await page.locator("#subtabs button", { hasText: "保存" }).click();
+    await page.locator("#ask[open] #ask-input").fill("e2e group");
+    await page.keyboard.press("Enter");
+    await until(() => (settings().savedGroups ?? []).some((g) => g.name === "e2e group" && g.tabs.length === 2), 5000, "saved group in settings");
+    await until(async () => page.locator("#saved-groups .saved-group").count(), 5000, "saved group in the sidebar");
+    await page.locator("#subtabs button", { hasText: "タブで表示" }).click();
+  });
+
   await check("a folder with 20,000 files opens", async () => {
     const big = path.join(work, "big");
     fs.mkdirSync(big);

@@ -18,7 +18,7 @@ import { initSidebar, renderSidebar, pinMenu, setPlaces, mapNetworkDrive } from 
 import { beginDrag, registerDropZone, dropMode, modeLabel, initExternalDrops } from "./dnd.js";
 import { applyLook, setBackgroundImage } from "./appearance.js";
 import { openSettings, initSettings } from "./settings-ui.js";
-import { initGroups, tabStrip, subStrip, renderSaved, syncBoard, chipDrop, boardDrop, afterReorder } from "./groups.js";
+import { initGroups, tabStrip, subStrip, renderSaved, syncBoard, chipDrop, boardDrop, panelDrop, afterReorder, keepOpenGroups, restoreOpenGroups } from "./groups.js";
 import { openBatchRename } from "./rename-dialog.js";
 import { initTransfers, copyToClipboard, paste, transfer, cutPaths } from "./transfer-ui.js";
 import { openHistory, openTrash, undoLast, redoLast, deleteItems } from "./history-ui.js";
@@ -38,6 +38,7 @@ const GRID_PAD = 4;
 const SIZE_WORKERS = 2;
 
 const state = { tabs: [], active: null, nextId: 1 };
+let soloWindow = false;
 const sizeCache = new Map(); // folder path -> DirSize | null
 const sizeQueue = [];
 let sizeRunning = 0;
@@ -366,6 +367,7 @@ function renderTabs() {
   subStrip(tabEl);
   renderSaved();
   syncBoard();
+  keepOpenGroups();
 }
 
 function renderToolbar() {
@@ -900,6 +902,7 @@ registerDropZone((pt, payload, mods) => {
 
 registerDropZone(chipDrop);
 registerDropZone(boardDrop);
+registerDropZone(panelDrop);
 
 // Tabs: drop files into a tab's folder (hovering switches to it), or drag
 // a tab to reorder.
@@ -1283,13 +1286,18 @@ function typeAhead(t, ch) {
   addEventListener("focus", refreshPlaces);
   setInterval(() => { if (!document.hidden) refreshPlaces(); }, 5000);
   syncSystemSettings();
-  initGroups({ state, tab, activate, newTab, closeTab, renderAll, baseName, afterMove: () => requestAnimationFrame(renderList) });
+  initGroups({ state, tab, activate, newTab, closeTab, renderAll, baseName, transfer, afterMove: () => requestAnimationFrame(renderList),
+    isFirstWindow: () => soloWindow });
   initSettings({ onChange: () => { applyKeyHints(); renderSidebar(); renderAll(); }, openTrash: () => openTrash({ onChange: refreshAll }) });
   applyKeyHints();
   initUpdates();
   setTimeout(maybeAskDefaultApp, 800);
   const start = new URLSearchParams(location.search).get("path");
   newTab(start || (places.find((p) => p.kind === "folder")?.path ?? places[0]?.path ?? "/"));
+  // The window that opens when no other is open keeps the groups over a restart.
+  soloWindow = await window.__TAURI__.webviewWindow.getAllWebviewWindows().then((all) => all.length <= 1).catch(() => false);
+  restoreOpenGroups();
+  renderAll();
   $("list").focus();
   // Folders opened from outside (Win+E, a double-click on the desktop…)
   // while this window is the current one.
