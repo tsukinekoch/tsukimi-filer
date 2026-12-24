@@ -86,12 +86,12 @@ impl Trash {
                     .unwrap_or_default(),
                 original: dunce::simplified(&origin.original).to_owned(),
                 is_dir: meta.is_dir(),
-                size: meta.is_file().then(|| meta.len()),
+                size: meta.is_file().then_some(meta.len()),
                 trashed_unix_ms: at,
                 id,
             });
         }
-        out.sort_by(|a, b| b.trashed_unix_ms.cmp(&a.trashed_unix_ms));
+        out.sort_by_key(|t| std::cmp::Reverse(t.trashed_unix_ms));
         Ok(out)
     }
 
