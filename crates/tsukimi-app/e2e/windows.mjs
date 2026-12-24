@@ -187,8 +187,10 @@ try {
     // Make the work folder the panel in use, then drag gamma.md onto the other panel.
     await page.locator("#subtabs .sub-tabs .tab").first().click();
     await until(async () => (await names()).includes("gamma.md"), 5000, "work folder in use");
-    const from = await row("gamma").boundingBox();
-    const to = await page.locator("#board .panel:not(.active) .panel-body").boundingBox();
+    await sleep(500); // the board redraws after the switch
+    await row("gamma").scrollIntoViewIfNeeded();
+    const from = await until(() => row("gamma").boundingBox(), 5000, "gamma.md on screen");
+    const to = await until(() => page.locator("#board .panel:not(.active) .panel-body").boundingBox(), 5000, "the other panel");
     await page.mouse.move(from.x + 30, from.y + from.height / 2);
     await page.mouse.down();
     for (let i = 1; i <= 12; i++) await page.mouse.move(from.x + 30 + ((to.x + to.width / 2 - from.x - 30) * i) / 12, from.y + ((to.y + to.height / 2 - from.y) * i) / 12);
