@@ -152,8 +152,8 @@ mod imp {
             }
             // BGRA -> RGBA. Many thumbnails carry no alpha at all (all 0):
             // those are opaque.
-            let opaque = pixels.chunks_exact(4).all(|p| p[3] == 0);
-            for p in pixels.chunks_exact_mut(4) {
+            let opaque = pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 0);
+            for p in pixels.as_chunks_mut::<4>().0 {
                 p.swap(0, 2);
                 if opaque {
                     p[3] = 255;
