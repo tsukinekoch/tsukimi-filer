@@ -179,7 +179,7 @@ impl PartialOrd for Version {
     }
 }
 
-fn installed() -> bool {
+pub fn installed() -> bool {
     cfg!(windows)
         && std::env::current_exe()
             .ok()

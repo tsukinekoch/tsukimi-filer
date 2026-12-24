@@ -3,7 +3,6 @@
 import { el, settings, saveSettings } from "./common.js";
 import { COMMANDS, FIXED, bindings, keymap, refusal, owner, assign, reset, comboOf, keyText } from "./keys.js";
 import { confirmDialog } from "./history-ui.js";
-import { uiIcon } from "./icons.js";
 
 let cached = null, cachedFor = null;
 export function currentKeymap() {
@@ -29,10 +28,9 @@ function save(next) {
   applyKeyHints();
 }
 
-export function openShortcuts() {
-  const d = el("dialog", { class: "list-dialog keys" });
-  const body = el("div", { class: "ld-body" });
-  const tools = el("div", { class: "ld-tools" });
+/** The keys section of the settings. `tools` holds the section's buttons. */
+export function renderShortcuts(pane, tools) {
+  const body = el("div", { class: "keys" });
   let capturing = null; // { id, cell }
 
   const render = () => {
@@ -60,7 +58,7 @@ export function openShortcuts() {
       } }, "すべて初期値に戻す"));
   };
 
-  const note = (text) => { const n = d.querySelector("#keys-note"); if (n) n.textContent = text; };
+  const note = (text) => { const n = tools.querySelector("#keys-note"); if (n) n.textContent = text; };
 
   const startCapture = (c, cell) => {
     if (capturing) capturing.cell.classList.remove("capturing");
@@ -86,15 +84,8 @@ export function openShortcuts() {
     note(other ? `「${other.label}」のキーはなしになった` : "");
     render();
   };
-  d.addEventListener("keydown", onKey, true);
-  d.addEventListener("cancel", (ev) => { if (capturing) ev.preventDefault(); });
-
-  d.append(
-    el("div", { class: "ld-head" }, el("h2", {}, "ショートカット"), tools,
-      el("button", { class: "ld-close", title: "閉じる (Esc)", onclick: () => d.close() }, uiIcon("close"))),
-    body);
-  d.onclose = () => d.remove();
-  document.body.append(d);
+  pane.replaceChildren(body);
   render();
-  d.showModal();
+  // While a key is being chosen, Esc and every other key belong to it.
+  return { onKey, busy: () => !!capturing };
 }

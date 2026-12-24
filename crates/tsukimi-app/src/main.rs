@@ -374,6 +374,18 @@ struct SystemStatus {
     resident: bool,
     autostart: bool,
     default_app: defaults::Status,
+    /// Installed with the installer (not the portable zip).
+    installed: bool,
+}
+
+/// The question at start (open folders with Tsukimi?) is asked at most once
+/// per run, in the first window, and never when Tsukimi started in the
+/// background or with a folder to open.
+static STARTUP_ASKED: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+fn claim_startup_prompt() -> bool {
+    !STARTUP_ASKED.swap(true, Ordering::Relaxed)
 }
 
 fn exe_path() -> PathBuf {
@@ -462,6 +474,7 @@ fn system_status(app: AppHandle) -> SystemStatus {
         resident: windows_mgr::RESIDENT.load(Ordering::Relaxed),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         default_app: defaults::status(&exe_path()),
+        installed: update::installed(),
     }
 }
 
@@ -731,6 +744,9 @@ fn main() {
                 eprintln!("tray icon: {e}");
             }
             let mut l = launch;
+            if l.background || l.path.is_some() {
+                STARTUP_ASKED.store(true, Ordering::Relaxed);
+            }
             if l.background && !saved.resident {
                 l.background = false;
             }
@@ -800,7 +816,8 @@ fn main() {
             update_install,
             open_release_page,
             running_jobs,
-            path_kinds
+            path_kinds,
+            claim_startup_prompt
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Tsukimi")

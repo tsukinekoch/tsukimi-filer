@@ -232,7 +232,7 @@ dialog select { height: 28px; color: var(--text); background: var(--bg); border:
 #rn-summary { margin-right: auto; color: var(--muted); }
 
 /* ---- appearance dialog ---- */
-#appearance { width: min(600px, 94vw); padding: 18px 20px 14px; }
+#appearance { padding: 0; }
 #appearance h2 { margin: 0 0 12px; font-size: var(--fs-title); }
 #appearance fieldset { border: 1px solid var(--border); border-radius: var(--r-l); margin: 0 0 12px; padding: 10px 12px 12px; min-width: 0; }
 #appearance legend { padding: 0 6px; font-size: var(--fs-cap); color: var(--muted); }
@@ -494,3 +494,34 @@ dialog:focus, dialog:focus-visible { outline: none; }
 #toast[hidden] { display: none; }
 #toast button { height: 24px; min-width: 0; padding: 0 10px; color: var(--bg); border: 1px solid color-mix(in srgb, var(--bg) 50%, transparent); font-weight: 600; }
 #toast button:hover { background: color-mix(in srgb, var(--bg) 18%, transparent); }
+/* ---- settings ---- */
+dialog#settings { width: min(880px, 94vw); height: min(640px, 88vh); }
+.st-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 180px minmax(0, 1fr); }
+.st-nav { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; border-right: 1px solid var(--border); background: var(--panel2-bg); }
+.st-nav button { text-align: left; padding: 0 12px; height: 32px; color: var(--text); }
+.st-nav button.on { background: var(--sel); color: var(--sel-text); font-weight: 600; }
+.st-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.st-head { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 18px 0; }
+.st-head h3 { margin: 0 auto 0 0; font-size: var(--fs-title); font-weight: 600; }
+.st-head .ld-tools button { height: 28px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); color: var(--text); }
+.st-head .ld-tools button[hidden] { display: none; }
+.st-pane { flex: 1; min-height: 0; overflow: auto; padding: 8px 18px 18px; }
+.st-pane .sys-row button { height: 28px; padding: 0 14px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); color: var(--text); white-space: nowrap; }
+.st-pane .sys-row input { height: 28px; width: 220px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); color: var(--text); font: inherit; user-select: text; }
+.st-pane .sys-row:last-child { border-bottom: 0; }
+.seg { display: flex; border: 1px solid var(--border); border-radius: var(--r-m); overflow: hidden; flex: none; }
+.seg button { border-radius: 0; height: 28px; padding: 0 12px; border: 0 !important; background: transparent !important; }
+.seg button.on { background: var(--sel) !important; color: var(--sel-text); font-weight: 600; }
+.st-pane .keys table { width: 100%; border-collapse: collapse; }
+.st-pane .keys td { padding: 4px 6px; border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
+.st-pane .keys tr.keys-group td { padding-top: 14px; color: var(--accent); font-weight: 600; border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.st-pane .keys td.keys-label { width: 100%; }
+.st-pane .keys td.keys-key { text-align: right; white-space: nowrap; }
+.st-pane .keys td.keys-reset { width: 64px; min-width: 64px; }
+.st-pane .keys td.keys-reset button { height: 24px; padding: 0 8px; font-size: var(--fs-cap); border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); color: var(--text); }
+.st-pane button.key-chip { height: 24px; padding: 0 10px; font: var(--fs-body)/1 ui-monospace, "Cascadia Mono", Consolas, monospace; border: 1px solid var(--border); border-radius: var(--r-s); background: var(--bg); color: var(--text); }
+.st-pane button.key-chip.changed, .st-pane button.key-chip.capturing { border-color: var(--accent); }
+.st-pane button.key-chip.capturing { color: var(--accent); font-family: inherit; }
+dialog.confirm p + p { margin-top: 6px; }
+dialog .check { display: flex; align-items: center; gap: 6px; margin: 14px 0 0; color: var(--muted); }
+dialog .check input { width: auto; height: auto; margin: 0; }

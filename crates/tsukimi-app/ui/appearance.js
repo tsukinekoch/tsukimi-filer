@@ -160,14 +160,20 @@ function windowPicture() {
 }
 
 // ---------- editor dialog ----------
-let draft = null; // look being edited; shown live, kept only on 保存
-let savedSpacing = null; // spacing when the dialog opened, for キャンセル
+let draft = null; // look being edited; shown and saved as it changes
 let themeId = null; // theme the draft is based on
 
-function buildDialog() {
-  const d = el("dialog", { id: "appearance" },
-    el("form", { method: "dialog" },
-      el("h2", {}, "見た目"),
+let opened = null; // look and spacing when the pane opened, for 元に戻す
+let onDirty = () => {};
+
+/**
+ * The look section of the settings. Changes show and save at once;
+ * `dirty(changed)` tells the settings window whether 元に戻す applies.
+ */
+export function buildLookPane(dirty = () => {}) {
+  onDirty = dirty;
+  const d = el("div", { id: "appearance" },
+    el("div", {},
       el("fieldset", {}, el("legend", {}, "テーマ"), el("div", { id: "ap-themes" })),
       el("fieldset", {}, el("legend", {}, "背景"),
         el("div", { class: "ap-bg" },
@@ -201,11 +207,17 @@ function buildDialog() {
         el("div", { class: "ap-wp-wrap" }, windowPicture(),
           el("div", { id: "ap-pop", class: "ap-pop", hidden: true },
             el("div", { class: "ap-pop-name" }),
-            el("div", { class: "ap-pop-swatches" })))),
-      el("menu", {},
-        el("button", { value: "cancel" }, "キャンセル"),
-        el("button", { value: "ok", class: "primary" }, "保存"))));
-  document.body.append(d);
+            el("div", { class: "ap-pop-swatches" }))))));
+  return d;
+}
+
+/** Wire the pane once it is in the document. */
+export function startLookPane(d) {
+  draft = structuredClone(currentLook());
+  themeId = themeById(settings.appearance.preset).id;
+  draft.themeId = themeId;
+  draft.ambient = amountValue(settings.appearance.ambient ?? defaultAmount());
+  opened = { draft: structuredClone(draft), themeId, spacing: { ...(settings.view.spacing ?? {}) } };
 
   // Themes
   $("ap-themes").addEventListener("click", async (ev) => {
@@ -223,6 +235,7 @@ function buildDialog() {
     if (path) { draft.image = path; refresh(); }
   };
   $("ap-strength-range").oninput = (ev) => { draft.imageStrength = +ev.target.value; paintSlider(ev.target); applyLook(draft); };
+  $("ap-strength-range").onchange = commitLook;
 
   for (const k of ["details", "boxes"]) {
     $("ap-sp-" + k).oninput = (ev) => {
@@ -230,8 +243,10 @@ function buildDialog() {
       paintSlider(ev.target);
       dispatchEvent(new Event("tsukimi-layout"));
     };
+    $("ap-sp-" + k).onchange = commitLook;
   }
   $("ap-ambient").oninput = (ev) => { draft.ambient = +ev.target.value; paintSlider(ev.target); applyLook(draft); };
+  $("ap-ambient").onchange = commitLook;
 
   // Colors: click a part of the window picture.
   const pop = $("ap-pop");
@@ -255,23 +270,37 @@ function buildDialog() {
     if (!pop.hidden && !ev.target.closest(".ap-pop") && !ev.target.closest(".wp")) closeSwatches();
   });
 
-  d.addEventListener("close", () => {
-    if (d.returnValue === "ok") {
-      settings.appearance.preset = themeId;
-      const theme = themeById(themeId);
-      const same = draft.base === theme.base && JSON.stringify(draft.vars) === JSON.stringify(theme.vars) && !draft.image;
-      const { themeId: _t, ambient, ...look } = draft;
-      settings.appearance.ambient = ambient;
-      savedSpacing = null;
-      settings.appearance.custom = same ? null : { ...look, ...strengthToLook(draft.imageStrength) };
-      saveSettings();
-    }
-    if (savedSpacing) { settings.view.spacing = savedSpacing; dispatchEvent(new Event("tsukimi-layout")); }
-    savedSpacing = null;
-    closeSwatches();
-    applyLook();
-  });
-  return d;
+  refresh();
+}
+
+/** Keep what the pane shows as the saved look. */
+function commitLook() {
+  settings.appearance.preset = themeId;
+  const theme = themeById(themeId);
+  const same = draft.base === theme.base && JSON.stringify(draft.vars) === JSON.stringify(theme.vars) && !draft.image;
+  const { themeId: _t, ambient, ...look } = draft;
+  settings.appearance.ambient = ambient;
+  settings.appearance.custom = same ? null : { ...look, ...strengthToLook(draft.imageStrength) };
+  saveSettings();
+  onDirty(JSON.stringify([draft, settings.view.spacing ?? {}]) !== JSON.stringify([opened.draft, opened.spacing]));
+}
+
+/** Back to the look the settings opened with. */
+export function revertLook() {
+  if (!opened) return;
+  draft = structuredClone(opened.draft);
+  themeId = opened.themeId;
+  settings.view.spacing = { ...opened.spacing };
+  dispatchEvent(new Event("tsukimi-layout"));
+  closeSwatches();
+  refresh();
+}
+
+export function closeLookPane() {
+  if (!opened) return;
+  closeSwatches();
+  opened = null;
+  applyLook();
 }
 
 function chooseTheme(id) {
@@ -349,6 +378,7 @@ function paintSlider(input) {
 
 function refresh() {
   applyLook(draft);
+  if (opened) commitLook();
   renderThemes();
   renderBackground();
   for (const k of ["details", "boxes"]) {
@@ -441,22 +471,10 @@ function closeSwatches() {
 function setColor(v, c) {
   draft.vars = { ...draft.vars, [v]: c };
   applyLook(draft);
+  commitLook();
   $("ap-colors-reset").hidden = !colorsChanged();
   renderThemes();
   for (const i of $("ap-pop").querySelectorAll(".ap-pop-swatches i")) i.classList.toggle("cur", i.dataset.color === c);
-}
-
-export function openAppearance() {
-  const d = $("appearance") ?? buildDialog();
-  draft = structuredClone(currentLook());
-  themeId = themeById(settings.appearance.preset).id;
-  draft.themeId = themeId;
-  draft.ambient = amountValue(settings.appearance.ambient ?? defaultAmount());
-  savedSpacing = { ...(settings.view.spacing ?? {}) };
-  d.returnValue = "";
-  $("ap-colors").open = false;
-  refresh();
-  d.showModal();
 }
 
 export function setBackgroundImage(path) {

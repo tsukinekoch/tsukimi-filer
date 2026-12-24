@@ -16,17 +16,18 @@ import {
 import { iconFor, extOf, IMAGE_EXTS, uiIcon } from "./icons.js";
 import { initSidebar, renderSidebar, pinMenu, setPlaces, mapNetworkDrive } from "./sidebar.js";
 import { beginDrag, registerDropZone, dropMode, modeLabel, initExternalDrops } from "./dnd.js";
-import { applyLook, openAppearance, setBackgroundImage } from "./appearance.js";
+import { applyLook, setBackgroundImage } from "./appearance.js";
+import { openSettings, initSettings } from "./settings-ui.js";
 import { openBatchRename } from "./rename-dialog.js";
 import { initTransfers, copyToClipboard, paste, transfer, cutPaths } from "./transfer-ui.js";
-import { openHistory, openTrash, undoLast, redoLast, deleteItems, setDeleteTarget } from "./history-ui.js";
+import { openHistory, openTrash, undoLast, redoLast, deleteItems } from "./history-ui.js";
 import { typeName, groupOf, GROUPS } from "./types.js";
 import { isDenied, retryElevated } from "./elevate.js";
 import { initPreview, updatePreview, togglePreview } from "./preview.js";
-import { newWindow, openSystemDialog, syncSystemSettings } from "./system-ui.js";
-import { initUpdates, openAboutDialog } from "./update-ui.js";
+import { newWindow, syncSystemSettings, maybeAskDefaultApp } from "./system-ui.js";
+import { initUpdates } from "./update-ui.js";
 import { comboOf, keyText, COMMANDS } from "./keys.js";
-import { openShortcuts, currentKeymap, applyKeyHints, withKey } from "./shortcuts-ui.js";
+import { currentKeymap, applyKeyHints, withKey } from "./shortcuts-ui.js";
 
 const COMMAND_BY_ID = new Map(COMMANDS.map((c) => [c.id, c]));
 const K = (id) => keyText(settings.keys, id);
@@ -597,15 +598,10 @@ async function redo() { await redoLast(); refreshAll(); }
 
 function historyMenu(ev) {
   const r = ev.currentTarget.getBoundingClientRect();
-  const recycle = settings.delete?.target === "recycle";
   showMenu(r.left, r.bottom + 4, [
     { label: "履歴…", action: () => openHistory({ onChange: refreshAll }) },
     { label: "Tsukimi のゴミ箱の中身…", action: () => openTrash({ onChange: refreshAll }) },
-    IS_WINDOWS ? "-" : null,
-    IS_WINDOWS ? { header: "Delete キーで消したものの行き先" } : null,
-    IS_WINDOWS ? { label: (!recycle ? "● " : "　") + "Tsukimi のゴミ箱", action: () => setDeleteTarget("tsukimi") } : null,
-    IS_WINDOWS ? { label: (recycle ? "● " : "　") + "Windows のごみ箱", action: () => setDeleteTarget("recycle") } : null,
-  ].filter(Boolean));
+  ]);
 }
 
 function refreshAll() {
@@ -786,13 +782,10 @@ function backgroundMenu(ev) {
     ...groupItems(),
     "-",
     { label: "このフォルダをサイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, t.path) },
-    { label: "見た目の設定…", action: openAppearance },
     { label: "新しいウィンドウ", key: K("newWindow"), action: () => newWindow(t.path) },
-    { label: "Windows との連携…", action: openSystemDialog },
-    { label: "ショートカット…", key: K("shortcuts"), action: openShortcuts },
-    { label: "バージョンと更新…", action: openAboutDialog },
     { label: "履歴…", action: () => openHistory({ onChange: refreshAll }) },
     { label: "Tsukimi のゴミ箱の中身…", action: () => openTrash({ onChange: refreshAll }) },
+    { label: "設定…", action: () => openSettings() },
     IS_WINDOWS && !t.search ? "-" : null,
     IS_WINDOWS && !t.search ? { label: "このフォルダのプロパティ", action: () => shellMenu([t.path], { verb: "properties" }) } : null,
   ].filter(Boolean));
@@ -1077,7 +1070,7 @@ addEventListener("unhandledrejection", (ev) => toast("内部エラー: " + (ev.r
 $("undo").onclick = undo;
 $("redo").onclick = redo;
 $("history-btn").onclick = historyMenu;
-$("theme").onclick = openAppearance;
+$("theme").onclick = () => openSettings();
 $("pin").onclick = (ev) => { const r = ev.currentTarget.getBoundingClientRect(); pinMenu(r.left, r.bottom + 4, tab().path); };
 for (const b of $("viewmodes").children) b.onclick = () => setMode(b.dataset.mode);
 
@@ -1184,7 +1177,7 @@ function commandActions(t) {
     zoomReset: () => setZoom(1),
     preview: () => togglePreview(),
     hidden: () => toggleHidden(),
-    shortcuts: () => openShortcuts(),
+    shortcuts: () => openSettings("keys"),
   };
 }
 
@@ -1264,8 +1257,10 @@ function typeAhead(t, ch) {
   addEventListener("focus", refreshPlaces);
   setInterval(() => { if (!document.hidden) refreshPlaces(); }, 5000);
   syncSystemSettings();
+  initSettings({ onChange: () => { applyKeyHints(); renderSidebar(); renderAll(); }, openTrash: () => openTrash({ onChange: refreshAll }) });
   applyKeyHints();
   initUpdates();
+  setTimeout(maybeAskDefaultApp, 800);
   const start = new URLSearchParams(location.search).get("path");
   newTab(start || (places.find((p) => p.kind === "folder")?.path ?? places[0]?.path ?? "/"));
   $("list").focus();

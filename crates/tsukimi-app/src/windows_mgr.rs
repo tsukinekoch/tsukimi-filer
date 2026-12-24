@@ -127,7 +127,7 @@ fn open_in_explorer(app: &AppHandle, p: &str) {
         if let Some((t, last)) = prev.split_once('\n') {
             if last == p && now.saturating_sub(t.parse().unwrap_or(0)) < 5000 {
                 if let Some(w) = focused_or_any(app) {
-                    let _ = w.emit_to(w.label(), "notice", format!("「{p}」は Tsukimi でも Explorer でも開けませんでした"));
+                    let _ = w.emit_to(w.label(), "notice", format!("「{p}」は Tsukimi でもエクスプローラーでも開けなかった"));
                 }
                 return;
             }

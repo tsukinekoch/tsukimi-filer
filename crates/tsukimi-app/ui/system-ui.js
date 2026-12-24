@@ -3,7 +3,6 @@
 
 import { el, invoke, toast, settings, saveSettings } from "./common.js";
 import { confirmDialog } from "./history-ui.js";
-import { uiIcon } from "./icons.js";
 
 const IS_WINDOWS = navigator.userAgent.includes("Windows");
 
@@ -27,12 +26,13 @@ function toggle(on, onchange) {
   return el("label", { class: "switch" }, input, el("span"));
 }
 
-export async function openSystemDialog() {
+/** The Windows section of the settings. */
+export async function renderSystem(pane) {
   let st;
-  try { st = await invoke("system_status"); } catch (e) { toast("状態を読めなかった: " + e); return; }
-  const d = el("dialog", { class: "list-dialog sys" });
+  try { st = await invoke("system_status"); } catch (e) { pane.replaceChildren(el("p", { class: "ld-empty" }, "状態を読めなかった: " + e)); return; }
   const setSystem = (k, v) => { settings.system = { ...(settings.system ?? {}), [k]: v }; saveSettings(); };
-  const body = el("div", { class: "ld-body sys-body" },
+  pane.replaceChildren(
+    IS_WINDOWS ? defaultAppRow(st.default_app) : null,
     row("ウィンドウを閉じても常駐する", null,
       toggle(st.resident, (on) => { setSystem("resident", on); invoke("set_resident", { on }); })),
     row("Windows の起動時に常駐を始める", null,
@@ -42,14 +42,8 @@ export async function openSystemDialog() {
       })),
     row("外から開いたフォルダはタブで開く", null,
       toggle(settings.system?.openInTab !== false, (on) => setSystem("openInTab", on))),
-    IS_WINDOWS ? defaultAppRow(st.default_app) : null);
-  d.append(
-    el("div", { class: "ld-head" }, el("h2", {}, "Windows との連携"), el("div", { class: "ld-tools" }),
-      el("button", { class: "ld-close", title: "閉じる (Esc)", onclick: () => d.close() }, uiIcon("close"))),
-    body);
-  d.onclose = () => d.remove();
-  document.body.append(d);
-  d.showModal();
+    IS_WINDOWS ? row("起動時に、Tsukimi で開くか確認する", null,
+      toggle(settings.system?.askDefaultApp !== false, (on) => setSystem("askDefaultApp", on))) : null);
 }
 
 function defaultAppRow(status) {
@@ -69,4 +63,45 @@ function defaultAppRow(status) {
   };
   draw(status);
   return box;
+}
+
+/**
+ * At start, while folders still open in Explorer: ask once whether
+ * Tsukimi should open them. Only on Windows, in the first window of a run,
+ * not after an update restarts Tsukimi, and never again once declined
+ * with the box ticked.
+ */
+export async function maybeAskDefaultApp() {
+  if (!IS_WINDOWS) return;
+  if (settings.system?.skipAskOnce) {
+    settings.system = { ...settings.system, skipAskOnce: false };
+    saveSettings();
+    return;
+  }
+  if (settings.system?.askDefaultApp === false) return;
+  if (!(await invoke("claim_startup_prompt").catch(() => false))) return;
+  let st;
+  try { st = await invoke("system_status"); } catch { return; }
+  if (st.default_app?.enabled) return;
+  if (document.querySelector("dialog[open]")) return;
+
+  const never = el("input", { type: "checkbox" });
+  const d = el("dialog", { class: "confirm ask-default" },
+    el("form", { method: "dialog" },
+      el("h2", {}, "フォルダと Win+E を Tsukimi で開く？"),
+      el("p", {}, "設定の「Windows との連携」からいつでも設定可能。"),
+      st.installed ? null : el("p", {}, "ポータブル版のフォルダを移動・削除する前には、設定で「エクスプローラーに戻す」を押してください。"),
+      el("label", { class: "check" }, never, "次回からこの確認を出さない"),
+      el("menu", {}, el("button", { value: "later" }, "あとで"), el("button", { value: "yes", class: "primary" }, "Tsukimi で開く"))));
+  document.body.append(d);
+  d.onclose = async () => {
+    if (never.checked) { settings.system = { ...(settings.system ?? {}), askDefaultApp: false }; saveSettings(); }
+    if (d.returnValue === "yes") {
+      try { await invoke("set_default_app", { on: true }); toast("フォルダと Win+E を Tsukimi で開くようにした"); }
+      catch (e) { toast("変えられなかった: " + e); }
+    }
+    d.remove();
+  };
+  d.showModal();
+  d.querySelector('button[value="later"]').focus();
 }
