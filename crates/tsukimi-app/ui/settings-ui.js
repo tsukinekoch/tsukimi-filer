@@ -52,7 +52,7 @@ export function openSettings(section = "look") {
     } else if (id === "files") renderFiles(pane);
     else if (id === "keys") keys = renderShortcuts(pane, tools);
     else if (id === "system") await renderSystem(pane);
-    else if (id === "about") await renderAbout(pane);
+    else if (id === "about") await renderAbout(pane, () => d.close());
   };
   let current = null;
   nav.append(...SECTIONS.map(([id, label]) => el("button", { dataset: { id }, onclick: () => show(id) }, label)));

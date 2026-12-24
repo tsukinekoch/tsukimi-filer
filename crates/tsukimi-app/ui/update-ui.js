@@ -2,6 +2,7 @@
 // newer version is out, and a small "version and updates" dialog. Nothing
 // is installed until the person presses the button.
 
+import { benchRow } from "./bench-ui.js";
 import { $, el, invoke, toast, settings, saveSettings } from "./common.js";
 import { uiIcon } from "./icons.js";
 
@@ -51,7 +52,7 @@ async function install() {
 }
 
 /** The version section of the settings. */
-export async function renderAbout(pane) {
+export async function renderAbout(pane, closeSettings = () => {}) {
   const now = el("div", { class: "sys-detail" });
   const latest = el("div", { class: "sys-detail" });
   const action = el("div");
@@ -72,6 +73,7 @@ export async function renderAbout(pane) {
   };
   pane.replaceChildren(
     el("div", { class: "sys-row" }, el("div", {}, el("div", { class: "sys-label" }, "今の版"), now)),
-    el("div", { class: "sys-row" }, el("div", {}, el("div", { class: "sys-label" }, "最新の版"), latest), action));
+    el("div", { class: "sys-row" }, el("div", {}, el("div", { class: "sys-label" }, "最新の版"), latest), action),
+    benchRow(closeSettings));
   draw(await invoke("update_check", { force: false }).catch(() => null));
 }

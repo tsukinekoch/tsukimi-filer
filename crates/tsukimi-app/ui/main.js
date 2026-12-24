@@ -18,6 +18,7 @@ import { initSidebar, renderSidebar, pinMenu, setPlaces, mapNetworkDrive } from 
 import { beginDrag, registerDropZone, dropMode, modeLabel, initExternalDrops } from "./dnd.js";
 import { applyLook, setBackgroundImage } from "./appearance.js";
 import { openSettings, initSettings } from "./settings-ui.js";
+import { initBench } from "./bench-ui.js";
 import { openBatchRename } from "./rename-dialog.js";
 import { initTransfers, copyToClipboard, paste, transfer, cutPaths } from "./transfer-ui.js";
 import { openHistory, openTrash, undoLast, redoLast, deleteItems } from "./history-ui.js";
@@ -116,6 +117,22 @@ async function load(t, { keepSelection = false, quiet = false } = {}) {
   if (atCursor) { const i = t.view.findIndex((x) => x.path === atCursor); if (i >= 0) t.cursor = i; }
   if (t.id === state.active) { renderAll(); queueSizes(t); }
   else renderTabs();
+  if (!readySent && t.id === state.active && t.status === "ok") {
+    readySent = true;
+    // After the list has been painted: the start-up time for the measurement.
+    requestAnimationFrame(() => requestAnimationFrame(() => invoke("window_ready").catch(() => {})));
+  }
+  for (const w of t.waiters?.splice(0) ?? []) w();
+}
+let readySent = false;
+
+/** Open `path` in the current tab; resolves once its list is on screen. */
+function openAndWait(path) {
+  const t = tab();
+  return new Promise((resolve) => {
+    (t.waiters ??= []).push(() => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (t.path === path) load(t); else navigate(t, path);
+  });
 }
 
 const FILTER_TOKEN = /^-|^(ext|size|modified|date|created|content|type|kind|拡張子|サイズ|更新|更新日|作成|作成日|中身|内容|種類):/;
@@ -1271,6 +1288,7 @@ function typeAhead(t, ch) {
   addEventListener("focus", refreshPlaces);
   setInterval(() => { if (!document.hidden) refreshPlaces(); }, 5000);
   syncSystemSettings();
+  initBench({ openAndWait, currentPath: () => tab().path, list: () => $("list") });
   initSettings({ onChange: () => { applyKeyHints(); renderSidebar(); renderAll(); }, openTrash: () => openTrash({ onChange: refreshAll }) });
   applyKeyHints();
   initUpdates();

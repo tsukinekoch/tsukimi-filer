@@ -43,8 +43,12 @@ fn is_virtual(p: &str) -> bool {
     p.starts_with("::") || p.to_ascii_lowercase().starts_with("shell:") || !Path::new(p).exists()
 }
 
-/// Open a new window, showing `path` (or the home folder).
-pub fn open_window(app: &AppHandle, path: Option<&str>) -> tauri::Result<()> {
+/// True while Tsukimi is starting (the window opened then counts as the
+/// start-up for the speed measurement).
+pub static STARTING: AtomicBool = AtomicBool::new(true);
+
+/// Open a new window, showing `path` (or the home folder). Returns its label.
+pub fn open_window(app: &AppHandle, path: Option<&str>) -> tauri::Result<String> {
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let label = if n == 1 && app.get_webview_window("main").is_none() { "main".to_owned() } else { format!("w{n}") };
     let mut url = "index.html".to_owned();
@@ -53,16 +57,17 @@ pub fn open_window(app: &AppHandle, path: Option<&str>) -> tauri::Result<()> {
         url.push_str(&percent_encoding::utf8_percent_encode(p, percent_encoding::NON_ALPHANUMERIC).to_string());
     }
     let conf = app.config().app.windows.first().cloned();
-    let mut b = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()));
+    let mut b = WebviewWindowBuilder::new(app, label.clone(), WebviewUrl::App(url.into()));
     if let Some(c) = conf {
         b = b
             .title(c.title)
             .inner_size(c.width, c.height)
             .min_inner_size(c.min_width.unwrap_or(640.0), c.min_height.unwrap_or(400.0));
     }
+    crate::bench::window_opened(&label, STARTING.load(Ordering::Relaxed));
     let w = b.build()?;
     let _ = w.set_focus();
-    Ok(())
+    Ok(label)
 }
 
 /// The window the person used last, if any is open.

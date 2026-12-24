@@ -20,6 +20,7 @@ mod update;
 mod watch;
 mod winplaces;
 mod elevated;
+mod bench;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -415,7 +416,7 @@ async fn peek_text(state: State<'_, AppState>, path: PathBuf, max: usize) -> Cmd
 
 #[tauri::command]
 fn new_window(app: AppHandle, path: Option<String>) -> CmdResult<()> {
-    windows_mgr::open_window(&app, path.as_deref()).map_err(|e| e.to_string())
+    windows_mgr::open_window(&app, path.as_deref()).map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[derive(serde::Serialize)]
@@ -761,7 +762,73 @@ async fn watch_dirs(window: tauri::Window, paths: Vec<String>) -> CmdResult<()> 
         .map_err(|e| e.to_string())
 }
 
+// ---- speed measurement (Settings > バージョンと更新) ----
+
+/// The window's first list is on screen.
+#[tauri::command]
+fn window_ready(window: tauri::Window) {
+    bench::window_ready(window.label());
+}
+
+#[derive(Serialize)]
+struct BenchMarks {
+    /// Exe start to the first list, when Tsukimi started with a window.
+    startup_ms: Option<u64>,
+    /// This window: asked for to its first list.
+    window_ms: Option<u64>,
+    version: Option<&'static str>,
+}
+
+#[tauri::command]
+fn bench_marks(window: tauri::Window) -> BenchMarks {
+    BenchMarks { startup_ms: bench::startup_ms(), window_ms: bench::ready_ms(window.label()), version: option_env!("TSUKIMI_RELEASE") }
+}
+
+#[tauri::command]
+async fn bench_prepare() -> CmdResult<bench::Prepared> {
+    tauri::async_runtime::spawn_blocking(bench::prepare).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn bench_copy(root: PathBuf, src: PathBuf) -> CmdResult<bench::CopyTimes> {
+    tauri::async_runtime::spawn_blocking(move || bench::copy_times(&root, &src)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn bench_memory() -> CmdResult<bench::Memory> {
+    tauri::async_runtime::spawn_blocking(bench::memory).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn bench_cleanup(root: PathBuf) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || bench::cleanup(&root)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+/// Open a window on `path` and wait until it shows its list; the time it
+/// took, in ms. The window is closed again.
+#[tauri::command]
+async fn bench_window(app: AppHandle, path: String) -> CmdResult<u64> {
+    let label = windows_mgr::open_window(&app, Some(&path)).map_err(|e| e.to_string())?;
+    let mut ms = None;
+    for _ in 0..300 {
+        tokio_sleep(50).await;
+        if let Some(v) = bench::ready_ms(&label) {
+            ms = Some(v);
+            break;
+        }
+    }
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.destroy();
+    }
+    ms.ok_or_else(|| "新しいウィンドウが 15 秒たっても表示されなかった".into())
+}
+
+async fn tokio_sleep(ms: u64) {
+    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(std::time::Duration::from_millis(ms))).await;
+}
+
 fn main() {
+    let _ = bench::START.set(std::time::Instant::now());
     let launch = windows_mgr::parse_args(std::env::args());
     tauri::Builder::default()
         // Must come first: a second start hands its arguments to the
@@ -811,12 +878,14 @@ fn main() {
                 l.background = false;
             }
             if l.background && l.path.is_none() {
+                windows_mgr::STARTING.store(false, Ordering::Relaxed);
                 return Ok(());
             }
             windows_mgr::handle_launch(app.handle(), l, false);
             if app.webview_windows().is_empty() {
                 windows_mgr::open_window(app.handle(), None)?;
             }
+            windows_mgr::STARTING.store(false, Ordering::Relaxed);
             Ok(())
         })
         .on_window_event(|w, e| {
@@ -878,7 +947,14 @@ fn main() {
             running_jobs,
             path_kinds,
             claim_startup_prompt,
-            sidebar_backups
+            sidebar_backups,
+            window_ready,
+            bench_marks,
+            bench_prepare,
+            bench_copy,
+            bench_memory,
+            bench_cleanup,
+            bench_window
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Tsukimi")
