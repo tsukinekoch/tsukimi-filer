@@ -17,6 +17,7 @@ import { iconFor, extOf, IMAGE_EXTS } from "./icons.js";
 import { initSidebar, renderSidebar, pinMenu, MIME_PATHS } from "./sidebar.js";
 import { applyLook, openAppearance, setBackgroundImage } from "./appearance.js";
 import { openBatchRename } from "./rename-dialog.js";
+import { initTransfers, copyToClipboard, paste, cutPaths } from "./transfer-ui.js";
 import { clampZoom, wheelFactor, metrics, textScale, anchoredScrollTop } from "./zoom.js";
 
 const GRID_PAD = 4;
@@ -294,7 +295,7 @@ function renderRows() {
       const e = t.view[i];
       const sz = sizeText(e);
       const row = el("div", {
-        class: "row " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : ""),
+        class: "row " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (cutPaths.has(e.path) ? " cut" : ""),
         dataset: { index: i }, draggable: "true",
       },
       el("div", { class: "namecell" }, iconFor(e), nameCell(e, "name")),
@@ -321,7 +322,7 @@ function renderRows() {
         img.onerror = () => { thumb.className = "thumb"; thumb.replaceChildren(iconFor(e)); };
       }
       const tile = el("div", {
-        class: "tile " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : ""),
+        class: "tile " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (cutPaths.has(e.path) ? " cut" : ""),
         dataset: { index: i }, draggable: "true", title: e.path,
       }, thumb, nameCell(e, "label"),
       mode() === "large" ? el("div", { class: "meta" }, sizeText(e).text) : null);
@@ -524,6 +525,10 @@ function itemMenu(ev, e) {
     e.kind === "dir" ? { label: "新しいタブで開く", key: "中クリック", action: () => newTab(e.path, false) } : null,
     t.search ? { label: "この場所を開く", action: () => navigate(t, parentOf(e.path)) } : null,
     "-",
+    { label: "切り取り", key: "Ctrl+X", action: () => copyToClipboard(items, true) },
+    { label: "コピー", key: "Ctrl+C", action: () => copyToClipboard(items, false) },
+    e.kind === "dir" && !many ? { label: "このフォルダに貼り付け", key: "", action: () => paste(e.path) } : null,
+    "-",
     { label: many ? `${items.length} 件の名前を一括変更` : "名前の変更", key: "F2", action: renameItems },
     { label: "ゴミ箱へ", key: "Delete", action: trashSelected },
     "-",
@@ -536,6 +541,8 @@ function itemMenu(ev, e) {
 function backgroundMenu(ev) {
   const t = tab();
   showMenu(ev.clientX, ev.clientY, [
+    { label: "貼り付け", key: "Ctrl+V", action: () => paste(t.path) },
+    "-",
     { label: "新しいフォルダ", key: "Ctrl+Shift+N", action: newFolder },
     { label: "すべて選択", key: "Ctrl+A", action: () => { t.selected = new Set(t.view.map((e) => e.path)); scheduleRows(); } },
     { label: "再読み込み", key: "F5", action: refreshAll },
@@ -710,6 +717,9 @@ document.addEventListener("keydown", (ev) => {
   if (key === "Delete") { handled(); return trashSelected(); }
   if (key === "F2") { handled(); return renameItems(); }
   if (ctrl && key.toLowerCase() === "z") { handled(); return undo(); }
+  if (ctrl && key.toLowerCase() === "c") { handled(); return copyToClipboard(targets(t), false); }
+  if (ctrl && key.toLowerCase() === "x") { handled(); return copyToClipboard(targets(t), true); }
+  if (ctrl && key.toLowerCase() === "v") { handled(); return t.search ? toast("検索結果には貼り付けられない") : paste(t.path); }
   if (ctrl && key.toLowerCase() === "a") { handled(); t.selected = new Set(t.view.map((e) => e.path)); return scheduleRows(); }
   if (ctrl && ev.shiftKey && key.toLowerCase() === "n") { handled(); return newFolder(); }
 });
@@ -718,6 +728,7 @@ document.addEventListener("keydown", (ev) => {
 (async () => {
   await loadSettings();
   applyLook();
+  initTransfers({ onChange: (o) => (o?.refresh ? refreshAll() : scheduleRows()) });
   const places = await invoke("places");
   initSidebar(places, {
     navigate: (p) => navigate(tab(), p),

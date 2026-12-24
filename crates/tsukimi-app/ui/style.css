@@ -279,3 +279,25 @@ dialog select { height: 28px; color: var(--text); background: var(--bg); border:
   background: conic-gradient(#e44, #ec4, #4c6, #4ae, #84e, #e4a, #e44); }
 .ap-pop-more::-webkit-color-swatch-wrapper { padding: 0; }
 .ap-pop-more::-webkit-color-swatch { border: 0; opacity: 0; }
+
+/* ---- jobs (copy / move progress) ---- */
+#jobs { position: fixed; right: 14px; bottom: 34px; z-index: 9; width: 340px; display: flex; flex-direction: column; gap: 8px; }
+#jobs[hidden] { display: none; }
+.job { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; box-shadow: 0 6px 20px #0004; }
+.job-head { display: flex; align-items: center; gap: 8px; }
+.job-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.job-state { color: var(--muted); font-size: 12px; }
+.job.failed .job-state { color: var(--danger); }
+.job .bar { height: 6px; margin: 8px 0 6px; border-radius: 3px; background: var(--hover); overflow: hidden; }
+.job .bar > div { height: 100%; background: var(--accent); transition: width .15s linear; }
+.job.cancelled .bar > div, .job.failed .bar > div { background: var(--muted); }
+.job-meta, .job-current { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.cut, .tile.cut { opacity: .45; }
+#conflict { width: min(520px, 92vw); }
+#conflict h2 { margin: 0 0 10px; font-size: 15px; }
+#cf-list { max-height: 180px; overflow: auto; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; margin-bottom: 10px; }
+#cf-list .more { color: var(--muted); }
+.cf-template { display: grid !important; grid-template-columns: auto 1fr; gap: 8px; align-items: center; }
+.cf-help { font-size: 11px; color: var(--muted); margin-top: 6px; }
+#conflict menu button { border: 1px solid var(--border); padding: 0 12px; }
+dialog menu button.primary { background: var(--accent); color: #1d1f27; border-color: transparent; }

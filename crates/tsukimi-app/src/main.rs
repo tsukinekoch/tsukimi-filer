@@ -8,13 +8,21 @@
 //! slow network drive or a huge folder can delay one tab's contents but
 //! can never freeze the window or the other tabs.
 
+mod clipboard;
+mod jobs;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::{Manager, State};
-use tsukimi_core::{default_data_dir, Actor, DirSize, Engine, EntryInfo, JournalEntry, Scope, SearchResult};
+use tauri::{AppHandle, Manager, State};
+use tsukimi_core::{
+    default_data_dir, Actor, Conflict, DirSize, Engine, EntryInfo, JournalEntry, Plan, Scope, SearchResult, TransferMode,
+};
+
+use clipboard::{Clipboard, FileClip};
+use jobs::Jobs;
 
 struct AppState {
     engine: Arc<Engine>,
@@ -22,6 +30,8 @@ struct AppState {
     /// the old one, so fast typing never piles up disk walks.
     search_cancel: Mutex<Arc<AtomicBool>>,
     settings_path: PathBuf,
+    jobs: Arc<Jobs>,
+    clipboard: Clipboard,
 }
 
 const SEARCH_LIMIT: usize = 5000;
@@ -174,6 +184,62 @@ async fn undo_last(state: State<'_, AppState>) -> CmdResult<JournalEntry> {
     blocking(&state, |e| e.undo_last(Actor::Human)).await
 }
 
+#[tauri::command]
+async fn plan_transfer(state: State<'_, AppState>, sources: Vec<PathBuf>, dest: PathBuf) -> CmdResult<Plan> {
+    blocking(&state, move |e| e.plan_transfer(&sources, &dest)).await
+}
+
+/// Start a copy or move as a background job and return its id at once.
+#[tauri::command]
+fn start_transfer(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    sources: Vec<PathBuf>,
+    dest: PathBuf,
+    mode: TransferMode,
+    conflict: Conflict,
+) -> u64 {
+    let engine = state.engine.clone();
+    let (kind, verb) = match mode {
+        TransferMode::Copy => ("copy", "コピー"),
+        TransferMode::Move => ("move", "移動"),
+    };
+    let title = format!(
+        "{} 個を「{}」へ{}",
+        sources.len(),
+        dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dest.to_string_lossy().into_owned()),
+        verb
+    );
+    state.jobs.spawn(app, kind, title, move |cancel, sink| {
+        let out = engine
+            .transfer(&sources, &dest, mode, &conflict, Actor::Human, cancel, sink)
+            .map_err(|e| e.to_string())?;
+        let cancelled = out.cancelled;
+        Ok((serde_json::to_value(out).map_err(|e| e.to_string())?, cancelled))
+    })
+}
+
+#[tauri::command]
+fn cancel_job(state: State<'_, AppState>, id: u64) {
+    state.jobs.cancel(id);
+}
+
+#[tauri::command]
+async fn clipboard_set(state: State<'_, AppState>, paths: Vec<PathBuf>, cut: bool) -> CmdResult<()> {
+    state.clipboard.set(FileClip { paths, cut })
+}
+
+#[tauri::command]
+async fn clipboard_get(state: State<'_, AppState>) -> CmdResult<FileClip> {
+    Ok(state.clipboard.get())
+}
+
+#[tauri::command]
+async fn clipboard_clear(state: State<'_, AppState>) -> CmdResult<()> {
+    state.clipboard.clear();
+    Ok(())
+}
+
 /// Let the person choose an image for the background. `None` when they
 /// close the dialog without choosing.
 #[tauri::command]
@@ -239,6 +305,8 @@ fn main() {
                 engine: Arc::new(engine),
                 search_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
                 settings_path: dir.join("settings.json"),
+                jobs: Arc::new(Jobs::default()),
+                clipboard: Clipboard::default(),
             });
             Ok(())
         })
@@ -256,7 +324,13 @@ fn main() {
             mkdir,
             undo_last,
             open_path,
-            pick_image
+            pick_image,
+            plan_transfer,
+            start_transfer,
+            cancel_job,
+            clipboard_set,
+            clipboard_get,
+            clipboard_clear
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Tsukimi");

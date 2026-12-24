@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, IoContext, Result};
+use crate::transfer::{TransferMode, TransferRecord};
 
 /// Who asked for an operation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +26,8 @@ pub enum Op {
     Trash { path: PathBuf, trash_id: String },
     /// Several renames inside their own folders, applied and undone as one.
     RenameBatch { pairs: Vec<RenamePair> },
+    /// Copy or move of several items into one folder, undone as one.
+    Transfer { mode: TransferMode, items: Vec<TransferRecord> },
     Undo { target: String },
 }
 

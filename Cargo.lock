@@ -4022,6 +4022,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tsukimi-core",
+ "windows",
 ]
 
 [[package]]

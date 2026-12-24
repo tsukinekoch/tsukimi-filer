@@ -18,6 +18,10 @@ pub enum Error {
     EntryNotFound(String),
     #[error("journal entry {0} cannot be undone")]
     NotUndoable(String),
+    #[error("cancelled")]
+    Cancelled,
+    #[error("cannot put a folder inside itself: {0}")]
+    IntoItself(PathBuf),
     #[error("journal error: {0}")]
     Journal(String),
 }

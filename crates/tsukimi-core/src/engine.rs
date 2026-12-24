@@ -7,13 +7,17 @@ use serde::Serialize;
 
 use crate::dirsize::{dir_size, DirSize};
 use crate::error::{Error, IoContext, Result};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::journal::{Actor, Journal, JournalEntry, Op, RenamePair};
 use crate::rename::{apply_batch, check_batch, validate_name};
 use crate::search::{self, SearchResult};
 use crate::scope::Scope;
 use crate::trash::Trash;
+use crate::transfer::{
+    copy_tree, free_name, is_cross_device, is_inside, measure, remove_tree, Conflict, Plan, Progress,
+    Reporter, TransferMode, TransferRecord,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -32,6 +36,17 @@ pub struct EntryInfo {
     /// File length in bytes. `None` for folders: use [`Engine::size`].
     pub size: Option<u64>,
     pub modified_unix_ms: Option<u64>,
+}
+
+/// Result of [`Engine::transfer`].
+#[derive(Debug, Clone, Serialize)]
+pub struct TransferOutcome {
+    /// The journal entry (None when nothing was transferred).
+    pub entry: Option<JournalEntry>,
+    pub done: usize,
+    pub skipped: Vec<PathBuf>,
+    pub errors: Vec<(PathBuf, String)>,
+    pub cancelled: bool,
 }
 
 /// The one place where files are changed. Front ends never call `std::fs`
@@ -136,6 +151,150 @@ impl Engine {
         self.journal.record(actor, Op::Trash { path: display(&path), trash_id })
     }
 
+    /// What a transfer into `dest_dir` would run into, so the person can be
+    /// asked once before anything starts.
+    pub fn plan_transfer(&self, sources: &[PathBuf], dest_dir: &Path) -> Result<Plan> {
+        let dest = self.scope.existing(dest_dir)?;
+        let mut conflicts = Vec::new();
+        let mut resolved = Vec::new();
+        for src in sources {
+            let src = self.scope.existing(src)?;
+            if let Some(name) = src.file_name() {
+                if src.parent() != Some(dest.as_path()) && dest.join(name).symlink_metadata().is_ok() {
+                    conflicts.push(name.to_string_lossy().into_owned());
+                }
+            }
+            resolved.push(src);
+        }
+        let (total_bytes, total_files) = measure(&resolved, &AtomicBool::new(false));
+        Ok(Plan { conflicts, total_bytes, total_files })
+    }
+
+    /// Copy or move `sources` into `dest_dir`. Runs without holding the
+    /// engine lock (so other changes are not blocked by a long copy) and
+    /// journals everything that finished as one undoable entry. Stops
+    /// cleanly when `cancel` is set: the item being copied is removed, the
+    /// finished ones stay and are journaled.
+    #[allow(clippy::too_many_arguments)]
+    pub fn transfer(
+        &self,
+        sources: &[PathBuf],
+        dest_dir: &Path,
+        mode: TransferMode,
+        conflict: &Conflict,
+        actor: Actor,
+        cancel: &AtomicBool,
+        sink: &(dyn Fn(&Progress) + Sync),
+    ) -> Result<TransferOutcome> {
+        let dest = self.guard_data_dir(self.scope.existing(dest_dir)?)?;
+        if !dest.is_dir() {
+            return Err(Error::InvalidPath(display(&dest)));
+        }
+        let mut srcs = Vec::new();
+        for s in sources {
+            srcs.push(match mode {
+                TransferMode::Move => self.writable_existing(s)?,
+                TransferMode::Copy => self.scope.existing(s)?,
+            });
+        }
+        let (total_bytes, total_files) = measure(&srcs, cancel);
+        let mut rep = Reporter::new(Progress { total_bytes, total_files, ..Default::default() }, sink);
+        rep.tick(true);
+
+        let mut out = TransferOutcome { entry: None, done: 0, skipped: vec![], errors: vec![], cancelled: false };
+        let mut records = Vec::new();
+        for src in &srcs {
+            if cancel.load(Ordering::Relaxed) {
+                out.cancelled = true;
+                break;
+            }
+            let Some(name) = src.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
+            let is_dir = src.is_dir();
+            let same_folder = src.parent() == Some(dest.as_path());
+            if is_dir && is_inside(&dest, src) {
+                out.errors.push((display(src), Error::IntoItself(display(src)).to_string()));
+                continue;
+            }
+            if same_folder && mode == TransferMode::Move {
+                out.skipped.push(display(src));
+                continue;
+            }
+            let mut target = dest.join(&name);
+            let mut replaced_trash_id = None;
+            if target.symlink_metadata().is_ok() {
+                let policy = if same_folder { &Conflict::default() } else { conflict };
+                match policy {
+                    Conflict::Skip => {
+                        out.skipped.push(display(src));
+                        continue;
+                    }
+                    Conflict::KeepBoth { template } => target = dest.join(free_name(&dest, &name, is_dir, template)),
+                    Conflict::Replace => match self.trash.put(&target) {
+                        Ok(id) => replaced_trash_id = Some(id),
+                        Err(e) => {
+                            out.errors.push((display(src), e.to_string()));
+                            continue;
+                        }
+                    },
+                }
+            }
+
+            // Ok(leftover) = done; leftover is an error that did not lose data
+            // (a cross-drive move whose source could not be fully removed).
+            let result: Result<Option<String>> = match mode {
+                TransferMode::Copy => copy_tree(src, &target, &mut rep, cancel).map(|()| None),
+                TransferMode::Move => match fs::rename(src, &target) {
+                    Ok(()) => {
+                        let (b, f) = measure(std::slice::from_ref(&target), &AtomicBool::new(false));
+                        rep.progress.done_bytes += b;
+                        rep.progress.done_files += f;
+                        rep.tick(false);
+                        Ok(None)
+                    }
+                    Err(e) if is_cross_device(&e) => copy_tree(src, &target, &mut rep, cancel)
+                        .map(|()| remove_tree(src).err().map(|e| format!("移動先には全部コピーしたが、元の場所に一部が残った: {e}"))),
+                    Err(e) => Err(e).at(src),
+                },
+            };
+            match result {
+                Ok(leftover) => {
+                    out.done += 1;
+                    if let Some(msg) = leftover {
+                        out.errors.push((display(src), msg));
+                    }
+                    records.push(TransferRecord { from: display(src), to: display(&target), replaced_trash_id });
+                }
+                Err(e) => {
+                    // The source is untouched here; take back the half-made
+                    // copy and put back whatever was moved aside.
+                    if target.symlink_metadata().is_ok() {
+                        let _ = remove_tree(&target);
+                    }
+                    if let Some(id) = replaced_trash_id {
+                        let _ = self.trash.restore(&id);
+                    }
+                    if matches!(e, Error::Cancelled) {
+                        out.cancelled = true;
+                        break;
+                    }
+                    out.errors.push((display(src), e.to_string()));
+                }
+            }
+        }
+        rep.progress.current = None;
+        if !out.cancelled {
+            // Skipped and failed items count as handled.
+            rep.progress.done_bytes = rep.progress.total_bytes;
+            rep.progress.done_files = rep.progress.total_files;
+        }
+        rep.tick(true);
+        if !records.is_empty() {
+            let _lock = self.lock()?;
+            out.entry = Some(self.journal.record(actor, Op::Transfer { mode, items: records })?);
+        }
+        Ok(out)
+    }
+
     /// Rename many entries inside their own folders as one undoable step.
     /// `items` are (existing path, new file name). Unchanged names are
     /// skipped. Nothing is touched unless the whole batch is valid.
@@ -195,6 +354,22 @@ impl Engine {
                 let back: Vec<_> = pairs.iter().map(|p| (p.to.clone(), p.from.clone())).collect();
                 check_batch(&back)?;
                 apply_batch(&back)?;
+            }
+            Op::Transfer { mode, items } => {
+                for it in items.iter().rev() {
+                    match mode {
+                        TransferMode::Copy => {
+                            self.trash.put(&it.to)?;
+                        }
+                        TransferMode::Move => {
+                            ensure_free(&it.from)?;
+                            move_any(&it.to, &it.from)?;
+                        }
+                    }
+                    if let Some(id) = &it.replaced_trash_id {
+                        self.trash.restore(id)?;
+                    }
+                }
             }
             Op::Undo { .. } => return Err(Error::NotUndoable(id.to_owned())),
         }

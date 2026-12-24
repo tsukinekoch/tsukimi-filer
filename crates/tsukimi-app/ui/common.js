@@ -104,6 +104,7 @@ export const settings = {
   sort: { key: "name", desc: false },
   rename: { presets: [], last: null },
   appearance: { preset: "system", custom: null, presets: [] },
+  transfer: { duplicateTemplate: "{name} ({n}){ext}" },
 };
 
 export async function loadSettings() {

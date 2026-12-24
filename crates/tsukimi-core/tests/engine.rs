@@ -234,3 +234,94 @@ fn simultaneous_undo_last_from_two_front_ends_undoes_two_entries() {
         assert!(!tmp.path().join("work/d0").exists() && !tmp.path().join("work/d1").exists());
     }
 }
+
+mod transfer {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Mutex;
+    use tsukimi_core::{Conflict, Progress, TransferMode};
+
+    fn run(engine: &Engine, src: &[std::path::PathBuf], dest: &Path, mode: TransferMode, c: Conflict) -> tsukimi_core::TransferOutcome {
+        let last = Mutex::new(Progress::default());
+        let out = engine
+            .transfer(src, dest, mode, &c, agent(), &AtomicBool::new(false), &|p| *last.lock().unwrap() = p.clone())
+            .unwrap();
+        let p = last.lock().unwrap();
+        assert_eq!(p.done_bytes, p.total_bytes);
+        out
+    }
+
+    #[test]
+    fn copy_keeps_both_with_template_and_undoes() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        let d = tmp.path().join("work-secret");
+        write(&w.join("a.zip"), "new");
+        write(&d.join("a.zip"), "old");
+        let out = run(&engine, &[w.join("a.zip")], &d, TransferMode::Copy, Conflict::KeepBoth { template: "{name}_{n}{ext}".into() });
+        assert_eq!(out.done, 1);
+        assert_eq!(fs::read_to_string(d.join("a_1.zip")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(d.join("a.zip")).unwrap(), "old");
+        engine.undo(&out.entry.unwrap().id, Actor::Human).unwrap();
+        assert_eq!(names(&d), vec!["a.zip"]);
+        assert!(w.join("a.zip").exists());
+    }
+
+    #[test]
+    fn move_replace_trashes_existing_and_undo_restores_both() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        let d = tmp.path().join("work-secret");
+        fs::create_dir(w.join("dir")).unwrap();
+        write(&w.join("dir/x.txt"), "x");
+        write(&d.join("dir"), "a file in the way");
+        let out = run(&engine, &[w.join("dir")], &d, TransferMode::Move, Conflict::Replace);
+        assert_eq!(out.done, 1);
+        assert!(!w.join("dir").exists());
+        assert_eq!(fs::read_to_string(d.join("dir/x.txt")).unwrap(), "x");
+        engine.undo(&out.entry.unwrap().id, Actor::Human).unwrap();
+        assert_eq!(fs::read_to_string(w.join("dir/x.txt")).unwrap(), "x");
+        assert_eq!(fs::read_to_string(d.join("dir")).unwrap(), "a file in the way");
+    }
+
+    #[test]
+    fn skip_and_into_itself_are_reported() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        fs::create_dir(w.join("box")).unwrap();
+        write(&w.join("f.txt"), "1");
+        write(&w.join("box/f.txt"), "2");
+        let out = run(&engine, &[w.join("f.txt"), w.join("box")], &w.join("box"), TransferMode::Move, Conflict::Skip);
+        assert_eq!(out.done, 0);
+        assert_eq!(out.skipped.len(), 1);
+        assert_eq!(out.errors.len(), 1);
+        assert!(out.entry.is_none());
+        assert_eq!(fs::read_to_string(w.join("f.txt")).unwrap(), "1");
+    }
+
+    #[test]
+    fn copy_into_same_folder_makes_a_numbered_copy() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        write(&w.join("memo.txt"), "m");
+        run(&engine, &[w.join("memo.txt")], &w, TransferMode::Copy, Conflict::Skip);
+        assert_eq!(names(&w), vec!["memo (1).txt", "memo.txt"]);
+    }
+
+    #[test]
+    fn cancel_leaves_no_partial_copy() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        let d = tmp.path().join("work-secret");
+        fs::write(w.join("big.bin"), vec![7u8; 5 << 20]).unwrap();
+        let cancel = AtomicBool::new(false);
+        let out = engine
+            .transfer(&[w.join("big.bin")], &d, TransferMode::Copy, &Conflict::Skip, agent(), &cancel, &|_| {
+                // Cancel as soon as the first progress report arrives.
+                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            })
+            .unwrap();
+        assert!(out.cancelled);
+        assert!(names(&d).is_empty());
+    }
+}

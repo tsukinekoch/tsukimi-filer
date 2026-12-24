@@ -1,0 +1,217 @@
+//! Copying and moving many items with progress, cancellation and a choice
+//! of what to do when a name is already taken.
+//!
+//! The copy itself runs without the engine lock, so a long copy never
+//! blocks renames, undo or the other front ends; only the journal entry is
+//! written under the lock at the end.
+
+use std::fs;
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, IoContext, Result};
+use crate::rename::fold;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferMode {
+    Copy,
+    Move,
+}
+
+/// What to do when the destination folder already has an entry with the
+/// same name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Conflict {
+    /// Keep both: the new one gets a name from `template`
+    /// (`{name}`, `{ext}`, `{n}`), e.g. `{name} ({n}){ext}`.
+    KeepBoth { template: String },
+    Skip,
+    /// Send the existing entry to Tsukimi's trash first (so it can be
+    /// undone), then put the new one in its place.
+    Replace,
+}
+
+impl Default for Conflict {
+    fn default() -> Self {
+        Conflict::KeepBoth {
+            template: DEFAULT_DUPLICATE_TEMPLATE.into(),
+        }
+    }
+}
+
+pub const DEFAULT_DUPLICATE_TEMPLATE: &str = "{name} ({n}){ext}";
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Progress {
+    pub total_bytes: u64,
+    pub done_bytes: u64,
+    pub total_files: u64,
+    pub done_files: u64,
+    /// Path being copied right now.
+    pub current: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Plan {
+    /// Names (in the destination) that already exist.
+    pub conflicts: Vec<String>,
+    pub total_bytes: u64,
+    pub total_files: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransferRecord {
+    pub from: PathBuf,
+    pub to: PathBuf,
+    /// The entry that was in the way and went to the trash (Replace).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_trash_id: Option<String>,
+}
+
+pub(crate) fn split_name(name: &str, is_dir: bool) -> (&str, &str) {
+    if is_dir {
+        return (name, "");
+    }
+    match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    }
+}
+
+/// First free name in `dir` for `name`, using `template`.
+pub(crate) fn free_name(dir: &Path, name: &str, is_dir: bool, template: &str) -> String {
+    let (stem, ext) = split_name(name, is_dir);
+    let template = if template.contains("{n}") { template } else { DEFAULT_DUPLICATE_TEMPLATE };
+    for n in 1.. {
+        let candidate = template
+            .replace("{name}", stem)
+            .replace("{ext}", ext)
+            .replace("{n}", &n.to_string());
+        if crate::rename::validate_name(&candidate).is_ok() && dir.join(&candidate).symlink_metadata().is_err() {
+            return candidate;
+        }
+    }
+    unreachable!()
+}
+
+pub(crate) fn measure(paths: &[PathBuf], cancel: &AtomicBool) -> (u64, u64) {
+    fn walk(p: &Path, acc: &mut (u64, u64), cancel: &AtomicBool) {
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        let Ok(m) = fs::symlink_metadata(p) else { return };
+        if m.is_dir() {
+            if let Ok(rd) = fs::read_dir(p) {
+                for e in rd.flatten() {
+                    walk(&e.path(), acc, cancel);
+                }
+            }
+        } else {
+            acc.0 += m.len();
+            acc.1 += 1;
+        }
+    }
+    let mut acc = (0, 0);
+    for p in paths {
+        walk(p, &mut acc, cancel);
+    }
+    acc
+}
+
+/// Reports progress at most ~10 times a second.
+pub(crate) struct Reporter<'a> {
+    pub progress: Progress,
+    last: Instant,
+    sink: &'a (dyn Fn(&Progress) + Sync),
+}
+
+impl<'a> Reporter<'a> {
+    pub fn new(progress: Progress, sink: &'a (dyn Fn(&Progress) + Sync)) -> Self {
+        Self { progress, last: Instant::now() - Duration::from_secs(1), sink }
+    }
+    pub fn tick(&mut self, force: bool) {
+        if force || self.last.elapsed() >= Duration::from_millis(100) {
+            self.last = Instant::now();
+            (self.sink)(&self.progress);
+        }
+    }
+}
+
+/// Copy one file, reporting bytes and stopping when `cancel` is set. A
+/// partly written file is removed. Modification time is kept.
+pub(crate) fn copy_file(from: &Path, to: &Path, rep: &mut Reporter, cancel: &AtomicBool) -> Result<()> {
+    rep.progress.current = Some(from.to_owned());
+    let result = copy_file_inner(from, to, rep, cancel);
+    if result.is_err() {
+        let _ = fs::remove_file(to);
+    }
+    rep.progress.done_files += 1;
+    rep.tick(false);
+    result
+}
+
+fn copy_file_inner(from: &Path, to: &Path, rep: &mut Reporter, cancel: &AtomicBool) -> Result<()> {
+    let mut src = fs::File::open(from).at(from)?;
+    let meta = src.metadata().at(from)?;
+    let mut dst = fs::OpenOptions::new().write(true).create_new(true).open(to).at(to)?;
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Error::Cancelled);
+        }
+        let n = src.read(&mut buf).at(from)?;
+        if n == 0 {
+            break;
+        }
+        dst.write_all(&buf[..n]).at(to)?;
+        rep.progress.done_bytes += n as u64;
+        rep.tick(false);
+    }
+    dst.set_permissions(meta.permissions()).ok();
+    if let Ok(m) = meta.modified() {
+        dst.set_modified(m).ok();
+    }
+    Ok(())
+}
+
+pub(crate) fn copy_tree(from: &Path, to: &Path, rep: &mut Reporter, cancel: &AtomicBool) -> Result<()> {
+    let meta = fs::symlink_metadata(from).at(from)?;
+    if meta.is_dir() {
+        fs::create_dir(to).at(to)?;
+        let entries: Vec<_> = fs::read_dir(from).at(from)?.collect();
+        for entry in entries {
+            let entry = entry.at(from)?;
+            copy_tree(&entry.path(), &to.join(entry.file_name()), rep, cancel)?;
+        }
+        Ok(())
+    } else {
+        copy_file(from, to, rep, cancel)
+    }
+}
+
+pub(crate) fn remove_tree(path: &Path) -> Result<()> {
+    let meta = fs::symlink_metadata(path).at(path)?;
+    if meta.is_dir() && !meta.is_symlink() {
+        fs::remove_dir_all(path).at(path)
+    } else {
+        fs::remove_file(path).at(path)
+    }
+}
+
+/// `to` is `from` itself or lies inside it (moving/copying a folder into
+/// itself would never end).
+pub(crate) fn is_inside(to: &Path, from: &Path) -> bool {
+    let (t, f) = (fold(to), fold(from));
+    let sep = if f.contains('\\') { '\\' } else { '/' };
+    t == f || t.starts_with(&format!("{}{}", f.trim_end_matches(sep), sep))
+}
+
+pub(crate) fn is_cross_device(e: &std::io::Error) -> bool {
+    e.kind() == ErrorKind::CrossesDevices
+}
