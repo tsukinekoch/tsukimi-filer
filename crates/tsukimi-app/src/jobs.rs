@@ -88,6 +88,11 @@ impl Jobs {
         id
     }
 
+    /// How many jobs are still running (an update waits for them).
+    pub fn running(&self) -> usize {
+        self.running.lock().unwrap().len()
+    }
+
     pub fn cancel(&self, id: u64) {
         if let Some(c) = self.running.lock().unwrap().get(&id) {
             c.store(true, Ordering::Relaxed);

@@ -24,6 +24,7 @@ import { typeName, groupOf, GROUPS } from "./types.js";
 import { isDenied, retryElevated } from "./elevate.js";
 import { initPreview, updatePreview, togglePreview } from "./preview.js";
 import { newWindow, openSystemDialog, syncSystemSettings } from "./system-ui.js";
+import { initUpdates, openAboutDialog } from "./update-ui.js";
 import { clampZoom, wheelFactor, metrics, textScale, anchoredScrollTop } from "./zoom.js";
 
 const GRID_PAD = 4;
@@ -778,6 +779,7 @@ function backgroundMenu(ev) {
     { label: "見た目の設定…", action: openAppearance },
     { label: "新しいウィンドウ", key: "Ctrl+N", action: () => newWindow(t.path) },
     { label: "Windows との連携…", action: openSystemDialog },
+    { label: "バージョンと更新…", action: openAboutDialog },
     { label: "履歴…", action: () => openHistory({ onChange: refreshAll }) },
     { label: "Tsukimi のゴミ箱の中身…", action: () => openTrash({ onChange: refreshAll }) },
     IS_WINDOWS && !t.search ? "-" : null,
@@ -1235,6 +1237,7 @@ function typeAhead(t, ch) {
   addEventListener("focus", refreshPlaces);
   setInterval(() => { if (!document.hidden) refreshPlaces(); }, 5000);
   syncSystemSettings();
+  initUpdates();
   const start = new URLSearchParams(location.search).get("path");
   newTab(start || (places.find((p) => p.kind === "folder")?.path ?? places[0]?.path ?? "/"));
   $("list").focus();

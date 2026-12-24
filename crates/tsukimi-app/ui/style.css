@@ -160,7 +160,14 @@ body.resizing, body.resizing * { cursor: col-resize !important; }
 #message { position: absolute; inset: 31px 0 0 0; display: grid; place-items: center; color: var(--muted); padding: 20px; text-align: center; }
 #message.error { color: var(--danger); }
 
-#status { height: 26px; padding: 0 12px; display: flex; align-items: center; gap: 16px; color: var(--muted); background: var(--panel2-bg); border-top: 1px solid var(--border); }
+#statusbar { height: 26px; padding: 0 6px 0 12px; display: flex; align-items: center; gap: 12px; color: var(--muted); background: var(--panel2-bg); border-top: 1px solid var(--border); }
+#status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#update-note { display: flex; align-items: center; gap: 2px; flex: none; }
+#update-note[hidden] { display: none; }
+#update-note button { height: 20px; padding: 0 8px; font-size: var(--fs-cap); }
+#update-note .go { color: var(--accent); font-weight: 600; }
+#update-note .x { min-width: 20px; padding: 0; display: grid; place-items: center; color: var(--muted); }
+#update-note .x .ti { width: 12px; height: 12px; }
 #toast {
   position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%); padding: 8px 14px;
   background: var(--text); color: var(--bg); border-radius: var(--r-l); box-shadow: 0 4px 16px #0004;
@@ -355,7 +362,7 @@ dialog select { height: 28px; color: var(--text); background: var(--bg); border:
 .cf-template { display: grid !important; grid-template-columns: auto 1fr; gap: 8px; align-items: center; }
 .cf-help { font-size: var(--fs-cap); color: var(--muted); margin-top: 6px; }
 #conflict menu button { border: 1px solid var(--border); padding: 0 12px; }
-button.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
+button.primary, dialog button.primary, .ld-body button.primary, .sys-row button.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
 button.primary:hover { background: color-mix(in srgb, var(--accent) 85%, var(--text)); }
 button.primary.danger { background: var(--danger); color: #fff; }
 button.primary.danger:hover { background: color-mix(in srgb, var(--danger) 85%, #000); }
@@ -467,3 +474,6 @@ dialog.sys { height: auto; max-height: 84vh; width: min(640px, 92vw); }
 .corner-x .ti { width: 11px; height: 11px; }
 button:focus { outline: none; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+dialog.list-dialog.about { height: auto; width: min(440px, 92vw); }
+.ld-body.about-body { padding: 4px 16px 12px; }
+.about-body .sys-row:last-child { border-bottom: 0; }

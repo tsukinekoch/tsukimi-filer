@@ -16,6 +16,7 @@ mod shortcut;
 mod thumbs;
 mod defaults;
 mod windows_mgr;
+mod update;
 mod watch;
 mod winplaces;
 mod elevated;
@@ -385,6 +386,40 @@ fn dunce_path(p: &std::path::Path) -> PathBuf {
 }
 
 #[tauri::command]
+async fn update_check(app: AppHandle, force: bool) -> CmdResult<update::Check> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<update::Updater>().check(force))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Open a release page. Only pages of Tsukimi's own repository.
+#[tauri::command]
+fn open_release_page(app: AppHandle, url: String) -> CmdResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let base = format!("https://github.com/{}/releases", update::REPO);
+    if url != base && !url.starts_with(&(base.clone() + "/")) {
+        return Err("Tsukimi のリリースのページではない".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn running_jobs(state: State<'_, AppState>) -> usize {
+    state.jobs.running()
+}
+
+/// Download and start the installer, then quit so it can replace the app.
+#[tauri::command]
+async fn update_install(app: AppHandle) -> CmdResult<()> {
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || a.state::<update::Updater>().install())
+        .await
+        .map_err(|e| e.to_string())??;
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
 fn system_status(app: AppHandle) -> SystemStatus {
     use tauri_plugin_autostart::ManagerExt;
     SystemStatus {
@@ -641,6 +676,7 @@ fn main() {
         .setup(|app| {
             let dir = default_data_dir();
             let engine = Engine::open(&dir, Scope::unrestricted())?;
+            app.manage(update::Updater::default());
             app.manage(watch::Watch::default());
             app.state::<watch::Watch>().start(app.handle().clone());
             app.manage(AppState {
@@ -723,7 +759,11 @@ fn main() {
             drive_space,
             map_drive,
             disconnect_drive,
-            elevated_op
+            elevated_op,
+            update_check,
+            update_install,
+            open_release_page,
+            running_jobs
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Tsukimi")

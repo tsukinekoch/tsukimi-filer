@@ -21,6 +21,8 @@ jobs:
         run: |
           $v = (Get-Content .github/release/VERSION -Raw).Trim()
           "TAG=v$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          # Built into the app so it can tell whether a newer release exists.
+          "TSUKIMI_RELEASE=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test
