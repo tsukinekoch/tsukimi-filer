@@ -513,3 +513,28 @@ fn peek_text_reads_utf8_and_shift_jis() {
     let cut = engine.peek_text(&w.join("u.txt"), 4).unwrap();
     assert_eq!((cut.text.as_str(), cut.encoding, cut.truncated), ("こ", "UTF-8", true));
 }
+
+#[test]
+fn search_filters_by_ext_size_and_content() {
+    use std::sync::atomic::AtomicBool;
+    let (tmp, engine) = setup(None);
+    let w = tmp.path().join("work");
+    fs::create_dir(w.join("sub")).unwrap();
+    fs::write(w.join("sub").join("notes.txt"), "月見 の メモ").unwrap();
+    fs::write(w.join("other.txt"), "nothing here").unwrap();
+    fs::write(w.join("big.bin"), vec![1u8; 3 << 20]).unwrap();
+    let (sjis, _, _) = encoding_rs::SHIFT_JIS.encode("月見だんご");
+    fs::write(w.join("old.txt"), &sjis).unwrap();
+    let no = AtomicBool::new(false);
+    let names = |q: &str| {
+        let mut v: Vec<String> = engine.search(&w, q, 100, &no).unwrap().hits.into_iter().map(|h| h.name).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(names("content:月見"), ["notes.txt", "old.txt"]);
+    assert_eq!(names("ext:txt -other"), ["notes.txt", "old.txt"]);
+    assert_eq!(names("size:>1MB"), ["big.bin"]);
+    assert_eq!(names("type:folder"), ["sub"]);
+    assert_eq!(names("modified:today ext:bin"), ["big.bin"]);
+    assert!(names("modified:<2000-01-01").is_empty());
+}

@@ -53,7 +53,11 @@ pub struct FromToArgs {
 pub struct SearchArgs {
     /// Folder to search below.
     pub root: String,
-    /// Space-separated terms; every term must appear in the name (case-insensitive).
+    /// Space-separated terms; every plain term must appear in the name
+    /// (case-insensitive). Filters: `ext:pdf,docx`, `size:>10MB` (also `<`,
+    /// `a..b`), `modified:>2026-12-01` / `modified:2026-12` / `modified:today`
+    /// (dates in UTC), `created:` likewise, `content:"some text"` (text
+    /// files up to 32 MB), `type:file` or `type:folder`, `-word` to exclude.
     pub query: String,
     /// Maximum hits to return (default 200, at most 5000).
     pub limit: Option<usize>,
@@ -154,7 +158,7 @@ impl TsukimiServer {
     }
 
     #[tool(
-        description = "Find files and folders by name below a folder.",
+        description = "Find files and folders below a folder, by name and optional filters (ext:, size:, modified:, created:, content:, type:, -word). See the query field.",
         annotations(read_only_hint = true)
     )]
     async fn search(&self, Parameters(a): Parameters<SearchArgs>) -> CallToolResult {

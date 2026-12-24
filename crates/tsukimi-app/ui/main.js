@@ -103,6 +103,8 @@ async function load(t, { keepSelection = false } = {}) {
   else renderTabs();
 }
 
+const FILTER_TOKEN = /^-|^(ext|size|modified|date|created|content|type|kind|拡張子|サイズ|更新|更新日|作成|作成日|中身|内容|種類):/;
+
 function rebuildView(t) {
   let items = t.search ? t.search.hits : t.entries;
   t.hiddenCount = 0;
@@ -112,7 +114,9 @@ function rebuildView(t) {
     items = shown;
   }
   if (!t.search && t.filter) {
-    const terms = t.filter.toLowerCase().split(/\s+/).filter(Boolean);
+    // Filters such as ext:pdf or size:>1MB only work with Enter (search
+    // below this folder), so typing them does not empty the list.
+    const terms = t.filter.toLowerCase().split(/\s+/).filter((x) => x && !FILTER_TOKEN.test(x));
     items = items.filter((e) => terms.every((x) => e.name.toLowerCase().includes(x)));
   }
   const { key, desc } = settings.sort;
@@ -158,7 +162,7 @@ async function deepSearch(t, query) {
   t.selected.clear(); t.cursor = 0;
   rebuildView(t); renderAll();
   try {
-    const r = await invoke("search", { root: t.path, query });
+    const r = await invoke("search", { root: t.path, query, offsetMin: -new Date().getTimezoneOffset() });
     if (seq !== t.seq || !state.tabs.includes(t) || !t.search) return;
     if (r.cancelled) return;
     t.search = { query, status: "ok", hits: r.hits, truncated: r.truncated };
@@ -437,6 +441,7 @@ function renderStatus() {
     parts.push(s.status === "loading" ? `「${s.query}」を検索中…` : `「${s.query}」${t.view.length} 件${s.truncated ? "（多すぎるので途中まで）" : ""}`);
   } else {
     parts.push(t.filter ? `${t.view.length} / ${t.entries.length} 項目` : `${t.view.length} 項目`);
+    if (t.filter && t.filter.split(/\s+/).some((x) => FILTER_TOKEN.test(x.toLowerCase()))) parts.push("条件（ext: size: など）は Enter で検索");
   }
   if (t.hiddenCount) parts.push(`隠し ${t.hiddenCount} 個（Ctrl+H で表示）`);
   if (t.selected.size) {

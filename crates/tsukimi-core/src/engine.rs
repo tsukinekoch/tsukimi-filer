@@ -149,8 +149,21 @@ impl Engine {
         limit: usize,
         cancel: &AtomicBool,
     ) -> Result<SearchResult> {
+        self.search_local(root, query, limit, 0, cancel)
+    }
+
+    /// [`Engine::search`] with date words ("today", "2026-12-24") in a
+    /// local time zone `offset_min` minutes ahead of UTC.
+    pub fn search_local(
+        &self,
+        root: &Path,
+        query: &str,
+        limit: usize,
+        offset_min: i64,
+        cancel: &AtomicBool,
+    ) -> Result<SearchResult> {
         let root = self.scope.existing(root)?;
-        Ok(search::search(&root, query, limit, cancel))
+        Ok(search::search(&root, query, limit, offset_min, cancel))
     }
 
     pub fn history(&self) -> Result<Vec<JournalEntry>> {

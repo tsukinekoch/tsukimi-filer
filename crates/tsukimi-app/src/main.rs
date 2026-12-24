@@ -131,13 +131,13 @@ async fn rename_batch(
 }
 
 #[tauri::command]
-async fn search(state: State<'_, AppState>, root: PathBuf, query: String) -> CmdResult<SearchResult> {
+async fn search(state: State<'_, AppState>, root: PathBuf, query: String, offset_min: Option<i64>) -> CmdResult<SearchResult> {
     let cancel = Arc::new(AtomicBool::new(false));
     if let Ok(mut cur) = state.search_cancel.lock() {
         cur.store(true, Ordering::Relaxed);
         *cur = cancel.clone();
     }
-    blocking(&state, move |e| e.search(&root, &query, SEARCH_LIMIT, &cancel)).await
+    blocking(&state, move |e| e.search_local(&root, &query, SEARCH_LIMIT, offset_min.unwrap_or(0), &cancel)).await
 }
 
 #[tauri::command]
