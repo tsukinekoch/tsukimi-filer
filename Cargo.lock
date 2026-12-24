@@ -4069,6 +4069,7 @@ name = "tsukimi-app"
 version = "0.1.0"
 dependencies = [
  "drag",
+ "dunce",
  "serde",
  "serde_json",
  "tauri",

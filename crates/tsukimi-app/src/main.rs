@@ -10,6 +10,7 @@
 
 mod clipboard;
 mod jobs;
+mod shell_menu;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -240,6 +241,16 @@ async fn clipboard_clear(state: State<'_, AppState>) -> CmdResult<()> {
     Ok(())
 }
 
+/// The Windows shell's context menu for these items (or run one of its
+/// verbs, such as "properties"). Returns whether something was run, so the
+/// UI can refresh the folder.
+#[tauri::command]
+async fn shell_menu(paths: Vec<PathBuf>, verb: Option<String>, extended: bool) -> CmdResult<bool> {
+    tauri::async_runtime::spawn_blocking(move || shell_menu::show(paths, verb, extended))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Hand a drag that left the window to the OS, so the files can be dropped
 /// into Explorer, a browser, a chat app… Runs on the main thread, where the
 /// window's OLE drag-and-drop lives.
@@ -357,7 +368,8 @@ fn main() {
             clipboard_set,
             clipboard_get,
             clipboard_clear,
-            start_os_drag
+            start_os_drag,
+            shell_menu
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Tsukimi");

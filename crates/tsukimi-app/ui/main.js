@@ -517,6 +517,18 @@ function setCursor(t, i, { extend = false, toggle = false } = {}) {
 }
 
 // ---------- context menus ----------
+const IS_WINDOWS = navigator.userAgent.includes("Windows");
+
+/** The Windows shell's own menu (Open with, Send to, 7-Zip…) or one of its verbs. */
+async function shellMenu(paths, { verb = null, extended = false } = {}) {
+  try {
+    const ran = await invoke("shell_menu", { paths, verb, extended });
+    if (ran) setTimeout(refreshAll, 600);
+  } catch (err) {
+    toast(String(err));
+  }
+}
+
 function itemMenu(ev, e) {
   const t = tab();
   const items = targets(t);
@@ -537,6 +549,9 @@ function itemMenu(ev, e) {
     e.kind === "dir" ? { label: "サイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, e.path) } : null,
     isImage ? { label: "背景画像にする", action: () => setBackgroundImage(e.path) } : null,
     { label: "パスをコピー", action: () => navigator.clipboard.writeText(items.map((x) => x.path).join("\r\n")).then(() => toast("パスをコピーした")) },
+    IS_WINDOWS ? "-" : null,
+    IS_WINDOWS ? { label: "Windows のメニュー（送る・プログラムから開く…）", key: "Shift+右クリック", action: () => shellMenu(items.map((x) => x.path)) } : null,
+    IS_WINDOWS ? { label: "プロパティ", key: "Alt+Enter", action: () => shellMenu(items.map((x) => x.path), { verb: "properties" }) } : null,
   ].filter(Boolean));
 }
 
@@ -557,7 +572,9 @@ function backgroundMenu(ev) {
     "-",
     { label: "このフォルダをサイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, t.path) },
     { label: "見た目の設定…", action: openAppearance },
-  ]);
+    IS_WINDOWS && !t.search ? "-" : null,
+    IS_WINDOWS && !t.search ? { label: "このフォルダのプロパティ", action: () => shellMenu([t.path], { verb: "properties" }) } : null,
+  ].filter(Boolean));
 }
 
 // ---------- events ----------
@@ -665,6 +682,12 @@ registerDropZone((pt, payload, mods) => {
 $("list").addEventListener("contextmenu", (ev) => {
   ev.preventDefault();
   const it = itemAt(ev.target);
+  if (it && ev.shiftKey && IS_WINDOWS) {
+    const t = tab();
+    const e = t.view[+it.dataset.index];
+    if (!t.selected.has(e.path)) { t.selected = new Set([e.path]); t.cursor = +it.dataset.index; scheduleRows(); }
+    return shellMenu(targets(t).map((x) => x.path), { extended: true });
+  }
   if (it) itemMenu(ev, tab().view[+it.dataset.index]);
   else backgroundMenu(ev);
 });
@@ -762,6 +785,11 @@ document.addEventListener("keydown", (ev) => {
 
   const grid = mode() !== "details";
   const perRow = grid ? gridMetrics().perRow : 1;
+  if (ev.altKey && key === "Enter" && IS_WINDOWS) {
+    handled();
+    const items = targets(tab());
+    return shellMenu(items.length ? items.map((x) => x.path) : [tab().path], { verb: "properties" });
+  }
   if (ev.altKey && key === "ArrowLeft") { handled(); return $("back").onclick(); }
   if (ev.altKey && key === "ArrowRight") { handled(); return $("forward").onclick(); }
   if ((ev.altKey && key === "ArrowUp") || key === "Backspace") { handled(); return $("up").onclick(); }
