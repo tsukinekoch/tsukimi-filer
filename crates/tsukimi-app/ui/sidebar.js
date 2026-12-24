@@ -13,17 +13,20 @@ let drives = [];
 let specials = [];
 const spaces = new Map(); // drive path -> { free, total }
 
+let defaultFolders = [];
 export function initSidebar(places, h) {
   hooks = h;
+  defaultFolders = places.filter((p) => p.kind === "folder");
   setPlaces(places);
   if (!Array.isArray(settings.sidebar)) {
     settings.sidebar = [{
       id: uid(), name: "お気に入り", collapsed: false,
-      items: places.filter((p) => p.kind === "folder").map((p) => ({ id: uid(), name: p.name, path: p.path })),
+      items: defaultFolders.map((p) => ({ id: uid(), name: p.name, path: p.path })),
     }];
     saveSettings();
   }
   $("add-category").onclick = addCategory;
+  $("sidebar").addEventListener("contextmenu", sidebarMenu);
   initResize();
   renderSidebar();
 }
@@ -295,18 +298,58 @@ function categoryMenu(ev, cat) {
   ]);
 }
 
+// Anything that takes entries off the sidebar can be taken back from the
+// notice that follows.
+function snapshot() {
+  return JSON.stringify({ sidebar: settings.sidebar, loose: settings.sidebarLoose ?? null });
+}
+function undoable(text, before) {
+  saveSettings(); renderSidebar();
+  toast(text, { label: "元に戻す", run: () => {
+    const s = JSON.parse(before);
+    settings.sidebar = s.sidebar; settings.sidebarLoose = s.loose;
+    saveSettings(); renderSidebar();
+  } });
+}
+
+/** Put back the starting folders (Home, Desktop, …) that are missing. */
+function restoreDefaults() {
+  const before = snapshot();
+  const have = new Set(allCats().flatMap((c) => c.items.map((x) => x.path)));
+  const missing = defaultFolders.filter((p) => !have.has(p.path));
+  if (!missing.length) return toast("初期のフォルダはもう全部ある");
+  let cat = settings.sidebar.find((c) => c.name === "お気に入り");
+  if (!cat) { cat = { id: uid(), name: "お気に入り", collapsed: false, items: [] }; settings.sidebar.unshift(cat); }
+  cat.items.push(...missing.map((p) => ({ id: uid(), name: p.name, path: p.path })));
+  cat.collapsed = false;
+  undoable(`${missing.length} 個を「お気に入り」に戻した`, before);
+}
+
+/** Right-click on the empty part of the sidebar. */
+function sidebarMenu(ev) {
+  if (ev.target.closest(".place, .category-head, #drives")) return;
+  ev.preventDefault();
+  showMenu(ev.clientX, ev.clientY, [
+    { label: "新しいカテゴリ", action: addCategory },
+    { label: "初期のお気に入りを戻す", action: restoreDefaults },
+  ]);
+}
+
 // Deleting a category only removes the sidebar entries, never files.
 // "Keep" moves its entries into the category next to it.
 function deleteCategoryItems(cat) {
   const n = cat.items.length;
   const remove = (keep) => {
+    const before = snapshot();
+    const i = settings.sidebar.findIndex((c) => c.id === cat.id);
+    if (i < 0) return;
+    const target = settings.sidebar[i];
     if (keep) {
       const to = loose();
-      to.items.push(...cat.items.filter((x) => !to.items.some((y) => y.path === x.path)));
+      to.items.push(...target.items.filter((x) => !to.items.some((y) => y.path === x.path)));
     }
-    settings.sidebar.splice(settings.sidebar.indexOf(cat), 1);
-    saveSettings(); renderSidebar();
-    toast(`「${cat.name}」を解除した`);
+    settings.sidebar.splice(i, 1);
+    undoable(keep ? `「${cat.name}」を解除した（${target.items.length} 件は残した）` : `「${cat.name}」を解除した`, before);
   };
   if (!n) return [{ label: "カテゴリを解除", action: () => remove(false) }];
   return [
@@ -340,6 +383,12 @@ function itemMenu(ev, cat, it) {
       cat.items.splice(i, 1); c.items.push(it); saveSettings(); renderSidebar();
     } })),
     "-",
-    { label: "登録を解除", action: () => { cat.items.splice(i, 1); saveSettings(); renderSidebar(); } },
+    { label: "登録を解除", action: () => {
+      const f = findItem(it.id);
+      if (!f) return;
+      const before = snapshot();
+      f.cat.items.splice(f.index, 1);
+      undoable(`「${it.name}」の登録を解除した`, before);
+    } },
   ]);
 }

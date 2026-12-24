@@ -11,7 +11,7 @@
 
 import {
   $, el, invoke, convertFileSrc, parentOf, join, baseName, crumbsOf, isVirtual, VIRTUAL, fmtSize, fmtDate, toast, ask,
-  showMenu, settings, loadSettings, saveSettings,
+  showMenu, settings, loadSettings, saveSettings, followSettings,
 } from "./common.js";
 import { iconFor, extOf, IMAGE_EXTS, uiIcon } from "./icons.js";
 import { initSidebar, renderSidebar, pinMenu, setPlaces, mapNetworkDrive } from "./sidebar.js";
@@ -1268,5 +1268,6 @@ function typeAhead(t, ch) {
   me.listen("open-path", (ev) => newTab(ev.payload));
   me.listen("notice", (ev) => toast(String(ev.payload)));
   me.listen("dir-changed", (ev) => onDirChanged(String(ev.payload)));
+  followSettings(() => { applyLook(); applyZoomStyle(); renderSidebar(); applyKeyHints(); renderAll(); });
   addEventListener("tsukimi-layout", () => { applyZoomStyle(); renderAll(); });
 })();

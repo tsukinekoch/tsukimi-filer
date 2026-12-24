@@ -80,11 +80,16 @@ export const fmtDate = (ms) => (ms == null ? "" : dateFmt.format(new Date(ms)));
 
 // ---------- feedback ----------
 let toastTimer;
-export function toast(text) {
+/** A short notice. With `action` ({ label, run }) it carries a button and stays longer. */
+export function toast(text, action = null) {
   const t = $("toast");
-  t.textContent = text; t.hidden = false;
+  t.replaceChildren(text);
+  if (action) {
+    t.append(el("button", { onclick: () => { t.hidden = true; action.run(); } }, action.label));
+  }
+  t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), 3000);
+  toastTimer = setTimeout(() => (t.hidden = true), action ? 8000 : 3000);
 }
 
 /** One-line text input. `yes` names what the main button does. */
@@ -152,11 +157,14 @@ export const settings = {
   keys: {}, // command id -> keys, only where changed (see keys.js)
 };
 
+const DEFAULTS = JSON.parse(JSON.stringify(settings));
+
 export async function loadSettings() {
   try {
     const saved = await invoke("load_settings");
     if (saved && typeof saved === "object") {
-      for (const k of Object.keys(settings)) {
+      for (const k of Object.keys(DEFAULTS)) {
+        settings[k] = JSON.parse(JSON.stringify(DEFAULTS[k]));
         if (saved[k] !== undefined) {
           settings[k] = typeof settings[k] === "object" && settings[k] && !Array.isArray(settings[k])
             ? { ...settings[k], ...saved[k] }
@@ -170,9 +178,27 @@ export async function loadSettings() {
 }
 
 let saveTimer;
+// Every window keeps its own copy of the settings. After a save the
+// other windows reload theirs, so a window opened earlier cannot write
+// back what this one just changed.
+const myLabel = () => window.__TAURI__?.webviewWindow?.getCurrentWebviewWindow?.().label ?? "";
 export function saveSettings() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    invoke("save_settings", { settings }).catch((e) => toast("設定を保存できなかった: " + e));
-  }, 300);
+  saveTimer = setTimeout(flushSettings, 300);
+}
+async function flushSettings() {
+  saveTimer = null;
+  try {
+    await invoke("save_settings", { settings });
+    window.__TAURI__?.event?.emit("settings-saved", myLabel()).catch?.(() => {});
+  } catch (e) { toast("設定を保存できなかった: " + e); }
+}
+/** Call once per window; `onChange` redraws what depends on the settings. */
+export function followSettings(onChange) {
+  window.__TAURI__?.event?.listen("settings-saved", async (ev) => {
+    if (ev.payload === myLabel()) return;
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+    await loadSettings();
+    onChange();
+  });
 }
