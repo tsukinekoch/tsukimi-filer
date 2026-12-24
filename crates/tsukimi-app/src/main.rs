@@ -240,6 +240,32 @@ async fn clipboard_clear(state: State<'_, AppState>) -> CmdResult<()> {
     Ok(())
 }
 
+/// Hand a drag that left the window to the OS, so the files can be dropped
+/// into Explorer, a browser, a chat app… Runs on the main thread, where the
+/// window's OLE drag-and-drop lives.
+#[tauri::command]
+async fn start_os_drag(window: tauri::WebviewWindow, paths: Vec<PathBuf>, move_mode: bool) -> CmdResult<()> {
+    #[cfg(windows)]
+    {
+        let w = window.clone();
+        window
+            .run_on_main_thread(move || {
+                let options = drag::Options {
+                    mode: if move_mode { drag::DragMode::Move } else { drag::DragMode::Copy },
+                    ..Default::default()
+                };
+                let image = drag::Image::Raw(include_bytes!("../icons/32x32.png").to_vec());
+                let _ = drag::start_drag(&w, drag::DragItem::Files(paths), image, |_, _| {}, options);
+            })
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, paths, move_mode);
+        Err("この OS では他のアプリへのドラッグに未対応".into())
+    }
+}
+
 /// Let the person choose an image for the background. `None` when they
 /// close the dialog without choosing.
 #[tauri::command]
@@ -330,7 +356,8 @@ fn main() {
             cancel_job,
             clipboard_set,
             clipboard_get,
-            clipboard_clear
+            clipboard_clear,
+            start_os_drag
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Tsukimi");

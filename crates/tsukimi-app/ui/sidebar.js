@@ -4,12 +4,10 @@
 
 import { $, el, settings, saveSettings, showMenu, ask, uid, baseName, toast } from "./common.js";
 import { folderIcon } from "./icons.js";
+import { beginDrag, registerDropZone, dropMode, modeLabel } from "./dnd.js";
 
-const MIME_ITEM = "application/x-tsukimi-shortcut";
-const MIME_CAT = "application/x-tsukimi-category";
-export const MIME_PATHS = "application/x-tsukimi-paths";
 
-let hooks = { navigate: () => {}, openInNewTab: () => {}, currentPath: () => "" };
+let hooks = { navigate: () => {}, openInNewTab: () => {}, currentPath: () => "", transferInto: () => {} };
 let drives = [];
 
 export function initSidebar(places, h) {
@@ -70,41 +68,28 @@ export function pinMenu(x, y, path) {
 export function renderSidebar() {
   const current = hooks.currentPath();
   $("categories").replaceChildren(...settings.sidebar.map((cat) => {
-    const head = el("div", { class: "category-head", draggable: "true" },
+    const head = el("div", { class: "category-head", dataset: { cat: cat.id } },
       el("span", { class: "twisty" }, cat.collapsed ? "▶" : "▼"), el("span", {}, cat.name));
     head.onclick = () => { cat.collapsed = !cat.collapsed; saveSettings(); renderSidebar(); };
     head.oncontextmenu = (ev) => { ev.preventDefault(); categoryMenu(ev, cat); };
-    head.ondragstart = (ev) => ev.dataTransfer.setData(MIME_CAT, cat.id);
+    head.onpointerdown = (ev) => beginDrag(ev, { kind: "category", id: cat.id, label: cat.name });
 
     const items = el("div", { class: "items" }, ...cat.items.map((it) => {
-      const b = el("button", { class: "place" + (it.path === current ? " active" : ""), title: it.path, draggable: "true" },
+      const b = el("button", { class: "place" + (it.path === current ? " active" : ""), title: it.path, dataset: { item: it.id } },
         it.name);
       b.onclick = () => hooks.navigate(it.path);
       b.onauxclick = (ev) => { if (ev.button === 1) hooks.openInNewTab(it.path); };
       b.oncontextmenu = (ev) => { ev.preventDefault(); itemMenu(ev, cat, it); };
-      b.ondragstart = (ev) => ev.dataTransfer.setData(MIME_ITEM, it.id);
-      b.ondragover = (ev) => dragOverItem(ev, b);
-      b.ondragleave = () => b.classList.remove("drop-before", "drop-after");
-      b.ondrop = (ev) => dropOnItem(ev, b, cat, it);
+      b.onpointerdown = (ev) => beginDrag(ev, { kind: "shortcut", id: it.id, label: it.name });
       return b;
     }));
     if (!cat.items.length) items.append(el("div", { class: "empty" }, "フォルダをここにドラッグ"));
 
-    const box = el("div", { class: "category" + (cat.collapsed ? " collapsed" : "") }, head, items);
-    box.ondragover = (ev) => {
-      const t = ev.dataTransfer.types;
-      if (t.includes(MIME_CAT) || t.includes(MIME_ITEM) || t.includes(MIME_PATHS)) {
-        ev.preventDefault();
-        box.classList.add(t.includes(MIME_CAT) ? "drop-before" : "drop-into");
-      }
-    };
-    box.ondragleave = (ev) => { if (!box.contains(ev.relatedTarget)) box.classList.remove("drop-before", "drop-into"); };
-    box.ondrop = (ev) => dropOnCategory(ev, cat);
-    return box;
+    return el("div", { class: "category" + (cat.collapsed ? " collapsed" : ""), dataset: { cat: cat.id } }, head, items);
   }));
 
   $("drives").replaceChildren(...drives.map((d) => {
-    const b = el("button", { class: "place" + (d.path === current ? " active" : ""), title: d.path }, folderIcon(), " ", d.name);
+    const b = el("button", { class: "place" + (d.path === current ? " active" : ""), title: d.path, dataset: { drive: d.path } }, folderIcon(), " ", d.name);
     b.onclick = () => hooks.navigate(d.path);
     b.onauxclick = (ev) => { if (ev.button === 1) hooks.openInNewTab(d.path); };
     b.oncontextmenu = (ev) => { ev.preventDefault(); pinMenu(ev.clientX, ev.clientY, d.path); };
@@ -112,54 +97,79 @@ export function renderSidebar() {
   }));
 }
 
-function dragOverItem(ev, b) {
-  if (!ev.dataTransfer.types.includes(MIME_ITEM) && !ev.dataTransfer.types.includes(MIME_PATHS)) return;
-  ev.preventDefault(); ev.stopPropagation();
-  const r = b.getBoundingClientRect();
-  const after = ev.clientY > r.top + r.height / 2;
-  b.classList.toggle("drop-after", after);
-  b.classList.toggle("drop-before", !after);
+// ---------- drag and drop ----------
+function moveItem(src, cat, index) {
+  src.cat.items.splice(src.index, 1);
+  if (src.cat === cat && src.index < index) index--;
+  cat.items.splice(index, 0, src.item);
 }
 
-function dropOnItem(ev, b, cat, target) {
-  ev.preventDefault(); ev.stopPropagation();
-  const after = b.classList.contains("drop-after");
-  b.classList.remove("drop-before", "drop-after");
-  let index = cat.items.indexOf(target) + (after ? 1 : 0);
-  const moving = ev.dataTransfer.getData(MIME_ITEM);
-  if (moving) {
-    const src = findItem(moving);
-    if (!src || src.item === target) return;
-    src.cat.items.splice(src.index, 1);
-    if (src.cat === cat && src.index < index) index--;
-    cat.items.splice(index, 0, src.item);
-  } else {
-    const paths = JSON.parse(ev.dataTransfer.getData(MIME_PATHS) || "[]");
-    cat.items.splice(index, 0, ...paths.map((p) => ({ id: uid(), name: baseName(p), path: p })));
-  }
-  saveSettings(); renderSidebar();
-}
-
-function dropOnCategory(ev, cat) {
-  ev.preventDefault();
-  const movingCat = ev.dataTransfer.getData(MIME_CAT);
-  if (movingCat) {
-    const from = settings.sidebar.findIndex((c) => c.id === movingCat);
-    if (from < 0 || settings.sidebar[from] === cat) return renderSidebar();
-    const [c] = settings.sidebar.splice(from, 1);
-    settings.sidebar.splice(settings.sidebar.indexOf(cat), 0, c);
-  } else if (ev.dataTransfer.getData(MIME_ITEM)) {
-    const src = findItem(ev.dataTransfer.getData(MIME_ITEM));
-    if (!src) return;
-    src.cat.items.splice(src.index, 1);
-    cat.items.push(src.item);
-  } else {
-    const paths = JSON.parse(ev.dataTransfer.getData(MIME_PATHS) || "[]");
-    for (const p of paths) if (!cat.items.some((x) => x.path === p)) cat.items.push({ id: uid(), name: baseName(p), path: p });
-  }
+function addPaths(cat, paths, index = cat.items.length) {
+  const fresh = paths.filter((p) => !cat.items.some((x) => x.path === p));
+  cat.items.splice(index, 0, ...fresh.map((p) => ({ id: uid(), name: baseName(p), path: p })));
   cat.collapsed = false;
-  saveSettings(); renderSidebar();
 }
+
+const done = () => { saveSettings(); renderSidebar(); };
+
+registerDropZone((pt, payload, mods) => {
+  const hit = document.elementFromPoint(pt.x, pt.y);
+  if (!hit?.closest("#sidebar")) return null;
+
+  // A drive: files go into it.
+  const drive = hit.closest("[data-drive]");
+  if (drive && payload.kind === "files") {
+    const dest = drive.dataset.drive;
+    const mode = dropMode(payload.paths, dest, mods);
+    return { el: drive, cls: "drop-into", label: modeLabel(mode, dest), drop: (m) => hooks.transferInto(payload.paths, dest, dropMode(payload.paths, dest, m)) };
+  }
+
+  const itemEl = hit.closest("[data-item]");
+  const catEl = hit.closest("[data-cat]");
+  const cat = catEl && settings.sidebar.find((c) => c.id === catEl.dataset.cat);
+  if (!cat) return null;
+
+  if (payload.kind === "category") {
+    const box = catEl.closest(".category");
+    if (payload.id === cat.id) return null;
+    return { el: box, cls: "drop-before", label: "ここへ並べ替え", drop: () => {
+      const from = settings.sidebar.findIndex((c) => c.id === payload.id);
+      const [c] = settings.sidebar.splice(from, 1);
+      settings.sidebar.splice(settings.sidebar.indexOf(cat), 0, c);
+      done();
+    } };
+  }
+
+  if (itemEl) {
+    const it = findItem(itemEl.dataset.item);
+    const r = itemEl.getBoundingClientRect();
+    const after = pt.y > r.top + r.height / 2;
+    const index = it.index + (after ? 1 : 0);
+    if (payload.kind === "shortcut") {
+      if (payload.id === it.item.id) return null;
+      return { el: itemEl, cls: after ? "drop-after" : "drop-before", label: "ここへ並べ替え", drop: () => {
+        moveItem(findItem(payload.id), cat, index); done();
+      } };
+    }
+    if (payload.kind === "files") {
+      // Onto a shortcut: put the files into that folder.
+      const dest = it.item.path;
+      const mode = dropMode(payload.paths, dest, mods);
+      return { el: itemEl, cls: "drop-into", label: modeLabel(mode, dest), drop: (m) => hooks.transferInto(payload.paths, dest, dropMode(payload.paths, dest, m)) };
+    }
+    return null;
+  }
+
+  // On the category itself (header or empty space).
+  const box = catEl.closest(".category");
+  if (payload.kind === "shortcut") {
+    return { el: box, cls: "drop-into", label: `「${cat.name}」へ`, drop: () => { moveItem(findItem(payload.id), cat, cat.items.length); done(); } };
+  }
+  if (payload.kind === "files" && payload.dirs?.length) {
+    return { el: box, cls: "drop-into", label: `「${cat.name}」に登録`, drop: () => { addPaths(cat, payload.dirs); done(); } };
+  }
+  return null;
+});
 
 function categoryMenu(ev, cat) {
   const i = settings.sidebar.indexOf(cat);

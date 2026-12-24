@@ -1,0 +1,160 @@
+// Drag and drop without HTML5 drag events.
+//
+// HTML5 drag and drop inside the WebView cannot be used on Windows at the
+// same time as file drops from other apps, so drags inside Tsukimi are
+// done with pointer events instead. Drops from other apps arrive through
+// Tauri's drag-drop event, and a drag that leaves the window is handed to
+// the OS so files can be dropped into Explorer, a browser, chat apps…
+
+import { el, invoke, baseName } from "./common.js";
+
+const THRESHOLD = 5;
+const zones = [];
+let active = null; // current drag
+let suppressClick = false;
+
+/** resolver(pt, payload, mods) -> { el, cls, label, drop(mods) } | null */
+export function registerDropZone(resolver) {
+  zones.push(resolver);
+}
+
+export const isDragging = () => !!active;
+
+// After a drag, swallow the click that the browser fires on pointerup.
+addEventListener("click", (ev) => {
+  if (suppressClick) { ev.stopPropagation(); ev.preventDefault(); suppressClick = false; }
+}, true);
+
+function mods(ev) {
+  return { ctrl: ev.ctrlKey, shift: ev.shiftKey, alt: ev.altKey };
+}
+
+function findTarget(pt, payload, m) {
+  for (const z of zones) {
+    const t = z(pt, payload, m);
+    if (t) return t;
+  }
+  return null;
+}
+
+function setHighlight(target) {
+  if (active.hl && active.hl.el !== target?.el) active.hl.el.classList.remove(...active.hl.cls.split(" "));
+  if (target) target.el.classList.add(...target.cls.split(" "));
+  active.hl = target;
+}
+
+function ghostText(payload, target) {
+  const what = payload.label ?? "";
+  return target?.label ? `${what} → ${target.label}` : what;
+}
+
+/**
+ * Call from a pointerdown handler. payload: { kind, ..., label }, or a
+ * function returning it (called when the drag really starts).
+ * Nothing happens until the pointer moves a few pixels, so plain clicks
+ * keep working.
+ */
+export function beginDrag(ev, payload) {
+  if (ev.button !== 0) return;
+  const start = { x: ev.clientX, y: ev.clientY };
+  const source = ev.currentTarget;
+  let started = false;
+
+  const move = (e) => {
+    if (!started) {
+      if (Math.hypot(e.clientX - start.x, e.clientY - start.y) < THRESHOLD) return;
+      started = true;
+      if (typeof payload === "function") payload = payload();
+      if (!payload) return end(false);
+      active = { payload, hl: null, ghost: el("div", { id: "drag-ghost" }) };
+      document.body.append(active.ghost);
+      document.body.classList.add("dragging");
+      getSelection()?.removeAllRanges();
+      try { source.setPointerCapture(e.pointerId); } catch {}
+    }
+    const pt = { x: e.clientX, y: e.clientY };
+    const outside = pt.x < 0 || pt.y < 0 || pt.x >= innerWidth || pt.y >= innerHeight;
+    if (outside && payload.kind === "files") {
+      // Hand the drag to the OS so the files can go to other apps.
+      const paths = payload.paths;
+      const moveMode = e.shiftKey;
+      end(false);
+      invoke("start_os_drag", { paths, moveMode }).catch(() => {});
+      return;
+    }
+    const target = outside ? null : findTarget(pt, payload, mods(e));
+    setHighlight(target);
+    active.target = target;
+    active.ghost.textContent = ghostText(payload, target);
+    active.ghost.classList.toggle("nodrop", !target);
+    active.ghost.style.transform = `translate(${pt.x + 14}px, ${pt.y + 16}px)`;
+    target?.hover?.();
+  };
+  const up = (e) => {
+    if (started && active?.target) {
+      const t = active.target;
+      end(true);
+      t.drop(mods(e));
+    } else end(started);
+  };
+  const key = (e) => { if (e.key === "Escape") end(true); };
+  function end(wasDrag) {
+    removeEventListener("pointermove", move, true);
+    removeEventListener("pointerup", up, true);
+    removeEventListener("keydown", key, true);
+    if (active) {
+      setHighlight(null);
+      active.ghost.remove();
+      document.body.classList.remove("dragging");
+      active = null;
+    }
+    if (wasDrag) suppressClick = true;
+    setTimeout(() => (suppressClick = false), 0);
+  }
+  addEventListener("pointermove", move, true);
+  addEventListener("pointerup", up, true);
+  addEventListener("keydown", key, true);
+}
+
+// ---------- copy or move? ----------
+function volumeOf(p) {
+  const m = /^([A-Za-z]):/.exec(p);
+  if (m) return m[1].toUpperCase();
+  const unc = /^\\\\([^\\]+)\\([^\\]+)/.exec(p);
+  if (unc) return (unc[1] + "\\" + unc[2]).toLowerCase();
+  return "/";
+}
+
+/** Explorer's rule: Ctrl = copy, Shift = move, otherwise move within a drive and copy across drives. */
+export function dropMode(sources, dest, m) {
+  if (m?.ctrl) return "copy";
+  if (m?.shift) return "move";
+  return sources.every((s) => volumeOf(s) === volumeOf(dest)) ? "move" : "copy";
+}
+
+export const modeLabel = (mode, dest) => `「${baseName(dest)}」へ${mode === "copy" ? "コピー" : "移動"}`;
+
+// ---------- drops from other apps ----------
+export function initExternalDrops({ onDrop }) {
+  const webview = window.__TAURI__?.webview?.getCurrentWebview?.();
+  if (!webview?.onDragDropEvent) return;
+  let hl = null;
+  const clear = () => { if (hl) { hl.el.classList.remove(...hl.cls.split(" ")); hl = null; } };
+  webview.onDragDropEvent((event) => {
+    const p = event.payload;
+    const r = devicePixelRatio || 1;
+    const pt = p.position ? { x: p.position.x / r, y: p.position.y / r } : null;
+    if (p.type === "leave") return clear();
+    const payload = { kind: "files", paths: p.paths ?? hlPaths, external: true };
+    if (p.paths) hlPaths = p.paths;
+    const target = pt ? findTarget(pt, payload, {}) : null;
+    if (p.type === "drop") {
+      clear();
+      if (target) target.drop({});
+      else onDrop?.(payload);
+      return;
+    }
+    if (hl?.el !== target?.el) { clear(); if (target) { target.el.classList.add(...target.cls.split(" ")); hl = target; } }
+  });
+}
+let hlPaths = [];

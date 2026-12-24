@@ -21,6 +21,7 @@ tauri-plugin-opener.workspace = true
 tauri-plugin-dialog.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+drag.workspace = true
 windows = { workspace = true, features = [
   "Win32_Foundation",
   "Win32_System_DataExchange",

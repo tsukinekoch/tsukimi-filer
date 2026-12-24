@@ -14,10 +14,11 @@ import {
   showMenu, settings, loadSettings, saveSettings,
 } from "./common.js";
 import { iconFor, extOf, IMAGE_EXTS } from "./icons.js";
-import { initSidebar, renderSidebar, pinMenu, MIME_PATHS } from "./sidebar.js";
+import { initSidebar, renderSidebar, pinMenu } from "./sidebar.js";
+import { beginDrag, registerDropZone, dropMode, modeLabel, initExternalDrops } from "./dnd.js";
 import { applyLook, openAppearance, setBackgroundImage } from "./appearance.js";
 import { openBatchRename } from "./rename-dialog.js";
-import { initTransfers, copyToClipboard, paste, cutPaths } from "./transfer-ui.js";
+import { initTransfers, copyToClipboard, paste, transfer, cutPaths } from "./transfer-ui.js";
 import { clampZoom, wheelFactor, metrics, textScale, anchoredScrollTop } from "./zoom.js";
 
 const GRID_PAD = 4;
@@ -200,7 +201,7 @@ function renderAll() {
 
 function renderTabs() {
   $("tabs").replaceChildren(...state.tabs.map((t) => {
-    const e = el("div", { class: "tab" + (t.id === state.active ? " active" : ""), title: t.path },
+    const e = el("div", { class: "tab" + (t.id === state.active ? " active" : ""), title: t.path, dataset: { tab: t.id } },
       el("span", { class: "title" }, (t.search ? "🔍 " : "") + baseName(t.path)),
       t.status === "loading" || t.search?.status === "loading" ? el("span", { class: "busy" }) : null,
       el("button", { class: "close", title: "閉じる (Ctrl+W)", onclick: () => closeTab(t.id) }, "✕"));
@@ -208,6 +209,7 @@ function renderTabs() {
       if (ev.button === 1) { ev.preventDefault(); closeTab(t.id); }
       else if (ev.button === 0 && !ev.target.closest(".close")) activate(t.id);
     };
+    e.onpointerdown = (ev) => { if (!ev.target.closest(".close")) beginDrag(ev, { kind: "tab", id: t.id, label: baseName(t.path) }); };
     return e;
   }));
 }
@@ -296,7 +298,7 @@ function renderRows() {
       const sz = sizeText(e);
       const row = el("div", {
         class: "row " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (cutPaths.has(e.path) ? " cut" : ""),
-        dataset: { index: i }, draggable: "true",
+        dataset: { index: i },
       },
       el("div", { class: "namecell" }, iconFor(e), nameCell(e, "name")),
       el("div", { class: "size" + (sz.pending ? " pending" : "") }, sz.text),
@@ -323,7 +325,7 @@ function renderRows() {
       }
       const tile = el("div", {
         class: "tile " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (cutPaths.has(e.path) ? " cut" : ""),
-        dataset: { index: i }, draggable: "true", title: e.path,
+        dataset: { index: i }, title: e.path,
       }, thumb, nameCell(e, "label"),
       mode() === "large" ? el("div", { class: "meta" }, sizeText(e).text) : null);
       tile.style.left = GRID_PAD + (i % perRow) * w + "px";
@@ -591,13 +593,75 @@ $("rows").addEventListener("auxclick", (ev) => {
     if (e.kind === "dir") newTab(e.path, false);
   }
 });
-$("rows").addEventListener("dragstart", (ev) => {
-  const t = tab();
-  const dirs = targets(t).filter((e) => e.kind === "dir").map((e) => e.path);
-  if (!dirs.length) return ev.preventDefault();
-  ev.dataTransfer.setData(MIME_PATHS, JSON.stringify(dirs));
-  ev.dataTransfer.effectAllowed = "link";
+// Dragging files: starts after a few pixels, so clicks stay clicks.
+$("rows").addEventListener("pointerdown", (ev) => {
+  if (ev.button !== 0 || !itemAt(ev.target) || ev.detail >= 2) return;
+  beginDrag(ev, () => {
+    const t = tab();
+    const items = targets(t);
+    if (!items.length) return null;
+    return {
+      kind: "files",
+      paths: items.map((e) => e.path),
+      dirs: items.filter((e) => e.kind === "dir").map((e) => e.path),
+      label: items.length === 1 ? items[0].name : `${items.length} 個`,
+    };
+  });
 });
+
+// Drop targets in the file list: a folder in the list, or the folder on
+// screen itself (when the files come from somewhere else).
+registerDropZone((pt, payload, mods) => {
+  if (payload.kind !== "files") return null;
+  const hit = document.elementFromPoint(pt.x, pt.y);
+  if (!hit?.closest("#list")) return null;
+  const t = tab();
+  const it = itemAt(hit);
+  const entry = it && t.view[+it.dataset.index];
+  if (entry && entry.kind === "dir" && !payload.paths.includes(entry.path)) {
+    const dest = entry.path;
+    return { el: it, cls: "drop-into", label: modeLabel(dropMode(payload.paths, dest, mods), dest),
+      drop: (m) => transfer(payload.paths, dest, dropMode(payload.paths, dest, m)) };
+  }
+  if (t.search) return null;
+  const dest = t.path;
+  if (payload.paths.every((p) => parentOf(p) === dest) && !(mods.ctrl)) return null;
+  return { el: $("list"), cls: "drop-into", label: modeLabel(dropMode(payload.paths, dest, mods), dest),
+    drop: (m) => transfer(payload.paths, dest, dropMode(payload.paths, dest, m)) };
+});
+
+// Tabs: drop files into a tab's folder (hovering switches to it), or drag
+// a tab to reorder.
+let tabHover = { id: null, timer: null };
+registerDropZone((pt, payload, mods) => {
+  const hit = document.elementFromPoint(pt.x, pt.y)?.closest(".tab");
+  if (!hit) { clearTimeout(tabHover.timer); tabHover.id = null; return null; }
+  const t = state.tabs.find((x) => x.id === +hit.dataset.tab);
+  if (!t) return null;
+  if (payload.kind === "tab") {
+    if (payload.id === t.id) return null;
+    const r = hit.getBoundingClientRect();
+    const after = pt.x > r.left + r.width / 2;
+    return { el: hit, cls: after ? "drop-after" : "drop-before", label: "ここへ", drop: () => {
+      const from = state.tabs.findIndex((x) => x.id === payload.id);
+      const [moving] = state.tabs.splice(from, 1);
+      const to = state.tabs.indexOf(t) + (after ? 1 : 0);
+      state.tabs.splice(to, 0, moving);
+      renderTabs();
+    } };
+  }
+  if (payload.kind !== "files") return null;
+  const dest = t.path;
+  return { el: hit, cls: "drop-into", label: modeLabel(dropMode(payload.paths, dest, mods), dest),
+    hover: () => {
+      if (tabHover.id === t.id || t.id === state.active) return;
+      clearTimeout(tabHover.timer);
+      tabHover.id = t.id;
+      tabHover.timer = setTimeout(() => activate(t.id), 700);
+    },
+    drop: (m) => { clearTimeout(tabHover.timer); tabHover.id = null; transfer(payload.paths, dest, dropMode(payload.paths, dest, m)); } };
+});
+
 $("list").addEventListener("contextmenu", (ev) => {
   ev.preventDefault();
   const it = itemAt(ev.target);
@@ -729,11 +793,13 @@ document.addEventListener("keydown", (ev) => {
   await loadSettings();
   applyLook();
   initTransfers({ onChange: (o) => (o?.refresh ? refreshAll() : scheduleRows()) });
+  initExternalDrops({});
   const places = await invoke("places");
   initSidebar(places, {
     navigate: (p) => navigate(tab(), p),
     openInNewTab: (p) => newTab(p, false),
     currentPath: () => tab()?.path ?? "",
+    transferInto: (paths, dest, mode) => transfer(paths, dest, mode),
   });
   newTab(places.find((p) => p.kind === "folder")?.path ?? places[0]?.path ?? "/");
   $("list").focus();
