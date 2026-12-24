@@ -105,6 +105,7 @@ export const settings = {
   rename: { presets: [], last: null },
   appearance: { preset: "system", custom: null, presets: [] },
   transfer: { duplicateTemplate: "{name} ({n}){ext}" },
+  delete: { target: "tsukimi" },
 };
 
 export async function loadSettings() {

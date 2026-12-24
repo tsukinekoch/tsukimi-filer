@@ -31,7 +31,23 @@ pub enum Op {
     /// A new file, shortcut, zip or extracted folder. Undo sends it to the
     /// trash (its contents may have been edited since).
     Create { path: PathBuf },
-    Undo { target: String },
+    /// Something taken back out of Tsukimi's trash from the trash screen.
+    Restore { path: PathBuf, trash_id: String },
+    /// Deleted for good (Shift+Delete, or emptied from the trash). Cannot
+    /// be undone; kept so the history shows it.
+    Delete { paths: Vec<PathBuf> },
+    /// Sent to the Windows Recycle Bin. Restore it from there.
+    Recycle { paths: Vec<PathBuf> },
+    Undo {
+        target: String,
+        /// Trash ids of what this undo put in the trash, in order, so a
+        /// redo can bring them back instead of redoing the work.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        trashed: Vec<String>,
+    },
+    /// The change undone by `undo`, made again. `op` is what was done this
+    /// time (with fresh trash ids).
+    Redo { undo: String, op: Box<Op> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

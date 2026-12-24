@@ -22,4 +22,5 @@ pub use journal::{Actor, JournalEntry, Op, RenamePair};
 pub use rename::validate_name;
 pub use search::SearchResult;
 pub use scope::Scope;
+pub use trash::TrashItem;
 pub use transfer::{unique_name, Conflict, Plan, Progress, TransferMode, TransferRecord, DEFAULT_DUPLICATE_TEMPLATE};

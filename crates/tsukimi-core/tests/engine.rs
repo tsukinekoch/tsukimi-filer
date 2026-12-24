@@ -387,3 +387,111 @@ mod archive {
         assert_eq!(hidden, [".env"]);
     }
 }
+
+mod redo_and_trash {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use tsukimi_core::{Conflict, TransferMode};
+
+    #[test]
+    fn trash_undo_redo_undo() {
+        let (tmp, engine) = setup(None);
+        let f = tmp.path().join("work").join("a.txt");
+        write(&f, "a");
+        engine.trash(&f, agent()).unwrap();
+        engine.undo_last(agent()).unwrap();
+        assert!(f.exists());
+        engine.redo_last(agent()).unwrap();
+        assert!(!f.exists());
+        // Nothing left to redo.
+        assert!(engine.redo_last(agent()).is_err());
+        // The redo itself can be undone, and that undo redone again.
+        engine.undo_last(agent()).unwrap();
+        assert!(f.exists());
+        engine.redo_last(agent()).unwrap();
+        assert!(!f.exists());
+    }
+
+    #[test]
+    fn redo_walks_back_through_several_undos() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        engine.mkdir(&w.join("one"), agent()).unwrap();
+        engine.mkdir(&w.join("two"), agent()).unwrap();
+        engine.undo_last(agent()).unwrap();
+        engine.undo_last(agent()).unwrap();
+        assert!(!w.join("one").exists() && !w.join("two").exists());
+        engine.redo_last(agent()).unwrap();
+        assert!(w.join("one").exists() && !w.join("two").exists());
+        engine.redo_last(agent()).unwrap();
+        assert!(w.join("two").exists());
+    }
+
+    #[test]
+    fn new_change_clears_redo() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        engine.mkdir(&w.join("one"), agent()).unwrap();
+        engine.undo_last(agent()).unwrap();
+        engine.mkdir(&w.join("other"), agent()).unwrap();
+        assert!(engine.redo_last(agent()).is_err());
+    }
+
+    #[test]
+    fn redo_copy_transfer_restores_copies() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        let d = tmp.path().join("work-secret");
+        write(&w.join("a.txt"), "a");
+        write(&w.join("b.txt"), "b");
+        write(&d.join("a.txt"), "old");
+        let no = AtomicBool::new(false);
+        engine
+            .transfer(&[w.join("a.txt"), w.join("b.txt")], &d, TransferMode::Copy, &Conflict::Replace, agent(), &no, &|_| {})
+            .unwrap();
+        engine.undo_last(agent()).unwrap();
+        assert_eq!(fs::read_to_string(d.join("a.txt")).unwrap(), "old");
+        assert!(!d.join("b.txt").exists());
+        engine.redo_last(agent()).unwrap();
+        assert_eq!(fs::read_to_string(d.join("a.txt")).unwrap(), "a");
+        assert_eq!(fs::read_to_string(d.join("b.txt")).unwrap(), "b");
+        engine.undo_last(agent()).unwrap();
+        assert_eq!(fs::read_to_string(d.join("a.txt")).unwrap(), "old");
+    }
+
+    #[test]
+    fn trash_screen_restore_and_purge() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        write(&w.join("a.txt"), "a");
+        write(&w.join("b.txt"), "b");
+        engine.trash(&w.join("a.txt"), agent()).unwrap();
+        engine.trash(&w.join("b.txt"), agent()).unwrap();
+        let items = engine.trash_list().unwrap();
+        assert_eq!(items.len(), 2);
+        let a = items.iter().find(|t| t.name == "a.txt").unwrap().id.clone();
+        engine.trash_restore(&[a], agent()).unwrap();
+        assert!(w.join("a.txt").exists());
+        // Restoring through the screen counts as undoing that delete.
+        let b_entry = engine.undo_last(agent()).unwrap();
+        assert!(w.join("b.txt").exists());
+        let _ = b_entry;
+        engine.trash(&w.join("b.txt"), agent()).unwrap();
+        engine.trash_purge(None, agent()).unwrap();
+        assert!(engine.trash_list().unwrap().is_empty());
+        assert!(!w.join("b.txt").exists());
+    }
+
+    #[test]
+    fn permanent_delete_is_not_undoable() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        engine.mkdir(&w.join("keep"), agent()).unwrap();
+        write(&w.join("gone.txt"), "x");
+        engine.delete_permanently(&[w.join("gone.txt")], agent()).unwrap();
+        assert!(!w.join("gone.txt").exists());
+        // Ctrl+Z skips the delete and undoes the change before it.
+        engine.undo_last(agent()).unwrap();
+        assert!(!w.join("keep").exists());
+    }
+}

@@ -19,6 +19,7 @@ import { beginDrag, registerDropZone, dropMode, modeLabel, initExternalDrops } f
 import { applyLook, openAppearance, setBackgroundImage } from "./appearance.js";
 import { openBatchRename } from "./rename-dialog.js";
 import { initTransfers, copyToClipboard, paste, transfer, cutPaths } from "./transfer-ui.js";
+import { openHistory, openTrash, undoLast, redoLast, deleteItems, setDeleteTarget } from "./history-ui.js";
 import { clampZoom, wheelFactor, metrics, textScale, anchoredScrollTop } from "./zoom.js";
 
 const GRID_PAD = 4;
@@ -377,15 +378,9 @@ function openEntry(t, e) {
   else invoke("open_path", { path: e.path }).catch((err) => toast("開けなかった: " + err));
 }
 
-async function trashSelected() {
-  const t = tab();
-  const items = targets(t);
-  if (!items.length) return;
-  try {
-    await invoke("trash", { paths: items.map((e) => e.path) });
-    toast(`${items.length} 個をゴミ箱へ移動（Ctrl+Z で戻せる）`);
-  } catch (e) { toast("移動できなかった: " + e); }
-  refreshAll();
+async function trashSelected(permanent = false) {
+  const items = targets(tab());
+  if (await deleteItems(items.map((e) => e.path), { permanent })) refreshAll();
 }
 
 async function renameItems() {
@@ -443,10 +438,20 @@ function toggleHidden() {
 
 const isZip = (e) => e.kind === "file" && extOf(e.name) === "zip";
 
-async function undo() {
-  try { await invoke("undo_last"); toast("元に戻した"); }
-  catch (err) { toast("戻せなかった: " + err); }
-  refreshAll();
+async function undo() { await undoLast(); refreshAll(); }
+async function redo() { await redoLast(); refreshAll(); }
+
+function historyMenu(ev) {
+  const r = ev.currentTarget.getBoundingClientRect();
+  const recycle = settings.delete?.target === "recycle";
+  showMenu(r.left, r.bottom + 4, [
+    { label: "履歴を見る…", action: () => openHistory({ onChange: refreshAll }) },
+    { label: "Tsukimi のゴミ箱の中身…", action: () => openTrash({ onChange: refreshAll }) },
+    IS_WINDOWS ? "-" : null,
+    IS_WINDOWS ? { header: "Delete キーで消したものの行き先" } : null,
+    IS_WINDOWS ? { label: (!recycle ? "● " : "　") + "Tsukimi のゴミ箱（Ctrl+Z で戻せる）", action: () => setDeleteTarget("tsukimi") } : null,
+    IS_WINDOWS ? { label: (recycle ? "● " : "　") + "Windows のごみ箱", action: () => setDeleteTarget("recycle") } : null,
+  ].filter(Boolean));
 }
 
 function refreshAll() {
@@ -583,7 +588,8 @@ function itemMenu(ev, e) {
     { label: "zip に圧縮", action: () => invoke("start_compress", { sources: items.map((x) => x.path) }) },
     items.every(isZip) ? { label: items.length > 1 ? `${items.length} 個の zip をそれぞれ展開` : "ここに展開", action: () => items.forEach((x) => invoke("start_extract", { archive: x.path })) } : null,
     !t.search ? { label: "ショートカットを作成", action: () => createShortcuts(items, t.path) } : null,
-    { label: "ゴミ箱へ", key: "Delete", action: trashSelected },
+    { label: settings.delete?.target === "recycle" && IS_WINDOWS ? "Windows のごみ箱へ" : "ゴミ箱へ", key: "Delete", action: () => trashSelected() },
+    { label: "完全に削除…", key: "Shift+Delete", action: () => trashSelected(true) },
     "-",
     e.kind === "dir" ? { label: "サイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, e.path) } : null,
     isImage ? { label: "背景画像にする", action: () => setBackgroundImage(e.path) } : null,
@@ -613,6 +619,8 @@ function backgroundMenu(ev) {
     "-",
     { label: "このフォルダをサイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, t.path) },
     { label: "見た目の設定…", action: openAppearance },
+    { label: "履歴…", action: () => openHistory({ onChange: refreshAll }) },
+    { label: "Tsukimi のゴミ箱の中身…", action: () => openTrash({ onChange: refreshAll }) },
     IS_WINDOWS && !t.search ? "-" : null,
     IS_WINDOWS && !t.search ? { label: "このフォルダのプロパティ", action: () => shellMenu([t.path], { verb: "properties" }) } : null,
   ].filter(Boolean));
@@ -775,7 +783,13 @@ $("back").onclick = () => { const t = tab(); if (t.back.length) { t.fwd.push(t.p
 $("forward").onclick = () => { const t = tab(); if (t.fwd.length) { t.back.push(t.path); navigate(t, t.fwd.pop(), { push: false }); } };
 $("up").onclick = () => navigate(tab(), parentOf(tab().path));
 $("reload").onclick = refreshAll;
+// Any bug that slips through shows up as a message instead of silence.
+addEventListener("error", (ev) => toast("内部エラー: " + (ev.message || ev.error)));
+addEventListener("unhandledrejection", (ev) => toast("内部エラー: " + (ev.reason?.message ?? ev.reason)));
+
 $("undo").onclick = undo;
+$("redo").onclick = redo;
+$("history-btn").onclick = historyMenu;
 $("theme").onclick = openAppearance;
 $("pin").onclick = (ev) => { const r = ev.currentTarget.getBoundingClientRect(); pinMenu(r.left, r.bottom + 4, tab().path); };
 for (const b of $("viewmodes").children) b.onclick = () => setMode(b.dataset.mode);
@@ -847,9 +861,10 @@ document.addEventListener("keydown", (ev) => {
     return setCursor(t, t.cursor + (key === "PageDown" ? page : -page), { extend: ev.shiftKey });
   }
   if (key === "Enter") { handled(); return openEntry(t, cursorEntry(t)); }
-  if (key === "Delete") { handled(); return trashSelected(); }
+  if (key === "Delete") { handled(); return trashSelected(ev.shiftKey); }
   if (key === "F2") { handled(); return renameItems(); }
-  if (ctrl && key.toLowerCase() === "z") { handled(); return undo(); }
+  if (ctrl && key.toLowerCase() === "z" && !ev.shiftKey) { handled(); return undo(); }
+  if (ctrl && (key.toLowerCase() === "y" || (ev.shiftKey && key.toLowerCase() === "z"))) { handled(); return redo(); }
   if (ctrl && key.toLowerCase() === "c") { handled(); return copyToClipboard(targets(t), false); }
   if (ctrl && key.toLowerCase() === "x") { handled(); return copyToClipboard(targets(t), true); }
   if (ctrl && key.toLowerCase() === "v") { handled(); return t.search ? toast("検索結果には貼り付けられない") : paste(t.path); }

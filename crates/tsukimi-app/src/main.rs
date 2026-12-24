@@ -11,6 +11,7 @@
 mod clipboard;
 mod jobs;
 mod shell_menu;
+mod recycle;
 mod shortcut;
 
 use std::path::{Path, PathBuf};
@@ -179,6 +180,70 @@ async fn save_settings(state: State<'_, AppState>, settings: serde_json::Value) 
 #[tauri::command]
 async fn mkdir(state: State<'_, AppState>, path: PathBuf) -> CmdResult<JournalEntry> {
     blocking(&state, move |e| e.mkdir(&path, Actor::Human)).await
+}
+
+#[tauri::command]
+async fn redo_last(state: State<'_, AppState>) -> CmdResult<JournalEntry> {
+    blocking(&state, |e| e.redo_last(Actor::Human)).await
+}
+
+#[tauri::command]
+async fn undo_entry(state: State<'_, AppState>, id: String) -> CmdResult<JournalEntry> {
+    blocking(&state, move |e| e.undo(&id, Actor::Human)).await
+}
+
+/// The newest `limit` history entries, newest first, each with whether it
+/// has been undone.
+#[tauri::command]
+async fn history(state: State<'_, AppState>, limit: usize) -> CmdResult<Vec<serde_json::Value>> {
+    blocking(&state, move |e| {
+        let all = e.history()?;
+        let undone: std::collections::HashSet<String> = all
+            .iter()
+            .filter_map(|x| match &x.op {
+                tsukimi_core::Op::Undo { target, .. } => Some(target.clone()),
+                _ => None,
+            })
+            .collect();
+        Ok(all
+            .into_iter()
+            .rev()
+            .take(limit)
+            .map(|x| {
+                let u = undone.contains(&x.id);
+                let mut v = serde_json::to_value(x).unwrap_or_default();
+                v["undone"] = u.into();
+                v
+            })
+            .collect())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_permanently(state: State<'_, AppState>, paths: Vec<PathBuf>) -> CmdResult<JournalEntry> {
+    blocking(&state, move |e| e.delete_permanently(&paths, Actor::Human)).await
+}
+
+#[tauri::command]
+async fn recycle(state: State<'_, AppState>, paths: Vec<PathBuf>) -> CmdResult<JournalEntry> {
+    blocking(&state, move |e| e.recycle_with(&paths, Actor::Human, recycle::send)).await
+}
+
+#[tauri::command]
+async fn trash_list(state: State<'_, AppState>) -> CmdResult<Vec<tsukimi_core::TrashItem>> {
+    blocking(&state, |e| e.trash_list()).await
+}
+
+#[tauri::command]
+async fn trash_restore(state: State<'_, AppState>, ids: Vec<String>) -> CmdResult<Vec<JournalEntry>> {
+    blocking(&state, move |e| e.trash_restore(&ids, Actor::Human)).await
+}
+
+/// Empty Tsukimi's trash (`ids` = None) or delete some items for good.
+#[tauri::command]
+async fn trash_purge(state: State<'_, AppState>, ids: Option<Vec<String>>) -> CmdResult<Option<JournalEntry>> {
+    blocking(&state, move |e| e.trash_purge(ids.as_deref(), Actor::Human)).await
 }
 
 #[tauri::command]
@@ -422,7 +487,15 @@ fn main() {
             create_file,
             create_shortcut,
             start_compress,
-            start_extract
+            start_extract,
+            redo_last,
+            undo_entry,
+            history,
+            delete_permanently,
+            recycle,
+            trash_list,
+            trash_restore,
+            trash_purge
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Tsukimi");

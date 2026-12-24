@@ -313,3 +313,30 @@ body.dragging, body.dragging * { cursor: grabbing !important; user-select: none;
 .tab.drop-after { box-shadow: inset -3px 0 0 var(--accent); }
 #view, #view *, #tabbar, #tabbar *, #sidebar, #sidebar * { -webkit-user-select: none; user-select: none; }
 .hidden-item { opacity: .55; }
+/* ---- history / trash dialogs ---- */
+dialog.list-dialog { width: min(860px, 92vw); height: min(560px, 84vh); padding: 0; display: none; flex-direction: column; }
+dialog.list-dialog[open] { display: flex; }
+.ld-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.ld-head h2 { margin: 0 auto 0 0; font-size: 15px; }
+.ld-tools { display: flex; align-items: center; gap: 6px; }
+.ld-tools button, .ld-body button { height: 28px; padding: 0 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; cursor: pointer; }
+.ld-tools button:disabled { opacity: .45; cursor: default; }
+button.danger { color: #e5484d; }
+.ld-close { width: 28px; height: 28px; border: 0; background: none; color: var(--muted); font-size: 18px; cursor: pointer; }
+.ld-note { color: var(--muted); margin-right: 6px; }
+.ld-body { overflow: auto; flex: 1; padding: 4px 0; }
+.ld-body table { width: 100%; border-collapse: collapse; }
+.ld-body td { padding: 6px 14px; border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent); white-space: nowrap; }
+.ld-body td.ld-what { white-space: normal; width: 100%; }
+.ld-body td.ld-where { color: var(--muted); max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+.ld-time, .ld-who, .ld-size { color: var(--muted); font-variant-numeric: tabular-nums; }
+.ld-size { text-align: right; }
+.ld-body tr.undone td.ld-what { color: var(--muted); text-decoration: line-through; }
+.ld-tag { margin-left: 8px; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--border); text-decoration: none; display: inline-block; }
+.ld-body tr.picked td { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.ld-body tr { cursor: default; }
+.ld-empty { color: var(--muted); text-align: center; margin-top: 60px; }
+dialog.confirm { max-width: 420px; }
+dialog.confirm h2 { font-size: 15px; margin: 0 0 8px; }
+dialog.confirm p { color: var(--muted); margin: 0; }
+#history-btn { font-size: 12px; padding: 0 8px; width: auto; }

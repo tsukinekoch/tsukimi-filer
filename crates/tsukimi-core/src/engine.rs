@@ -13,7 +13,7 @@ use crate::journal::{Actor, Journal, JournalEntry, Op, RenamePair};
 use crate::rename::{apply_batch, check_batch, validate_name};
 use crate::search::{self, SearchResult};
 use crate::scope::Scope;
-use crate::trash::Trash;
+use crate::trash::{Trash, TrashItem};
 use crate::transfer::{
     copy_tree, free_name, is_cross_device, is_inside, measure, remove_tree, Conflict, Plan, Progress,
     Reporter, TransferMode, TransferRecord,
@@ -437,11 +437,18 @@ impl Engine {
             .ok_or_else(|| Error::EntryNotFound(id.to_owned()))?;
         if entries
             .iter()
-            .any(|e| matches!(&e.op, Op::Undo { target } if target == id))
+            .any(|e| matches!(&e.op, Op::Undo { target, .. } if target == id))
         {
             return Err(Error::NotUndoable(id.to_owned()));
         }
-        match &target.op {
+        let mut trashed = Vec::new();
+        self.undo_op(id, &target.op, &mut trashed)?;
+        self.journal.record(actor, Op::Undo { target: id.to_owned(), trashed })
+    }
+
+    /// Reverse `op`. Whatever goes to the trash is pushed onto `trashed`.
+    fn undo_op(&self, id: &str, op: &Op, trashed: &mut Vec<String>) -> Result<()> {
+        match op {
             Op::Mkdir { path } => fs::remove_dir(path).at(path)?,
             Op::Move { from, to } => {
                 ensure_free(from)?;
@@ -449,8 +456,8 @@ impl Engine {
             }
             // Undoing a copy sends the copy to the trash, so even the undo
             // can be taken back by hand.
-            Op::Copy { to, .. } => {
-                self.trash.put(to)?;
+            Op::Copy { to: path, .. } | Op::Create { path } | Op::Restore { path, .. } => {
+                trashed.push(self.trash.put(path)?);
             }
             Op::Trash { trash_id, .. } => {
                 self.trash.restore(trash_id)?;
@@ -463,9 +470,7 @@ impl Engine {
             Op::Transfer { mode, items } => {
                 for it in items.iter().rev() {
                     match mode {
-                        TransferMode::Copy => {
-                            self.trash.put(&it.to)?;
-                        }
+                        TransferMode::Copy => trashed.push(self.trash.put(&it.to)?),
                         TransferMode::Move => {
                             ensure_free(&it.from)?;
                             move_any(&it.to, &it.from)?;
@@ -476,17 +481,180 @@ impl Engine {
                     }
                 }
             }
-            Op::Create { path } => {
-                self.trash.put(path)?;
+            Op::Redo { op, .. } => self.undo_op(id, op, trashed)?,
+            Op::Undo { .. } | Op::Delete { .. } | Op::Recycle { .. } => {
+                return Err(Error::NotUndoable(id.to_owned()))
             }
-            Op::Undo { .. } => return Err(Error::NotUndoable(id.to_owned())),
         }
-        self.journal.record(
-            actor,
-            Op::Undo {
-                target: id.to_owned(),
-            },
-        )
+        Ok(())
+    }
+
+    /// Make `op` again after an undo whose trash ids are `trashed`.
+    /// Returns what was done this time.
+    fn redo_op(&self, id: &str, op: &Op, trashed: &[String]) -> Result<Op> {
+        let take = |i: usize| trashed.get(i).cloned().ok_or_else(|| Error::NotUndoable(id.to_owned()));
+        Ok(match op {
+            Op::Mkdir { path } => {
+                fs::create_dir(path).at(path)?;
+                op.clone()
+            }
+            Op::Move { from, to } => {
+                ensure_free(to)?;
+                move_any(from, to)?;
+                op.clone()
+            }
+            Op::Copy { .. } | Op::Create { .. } => {
+                self.trash.restore(&take(0)?)?;
+                op.clone()
+            }
+            Op::Restore { path, .. } => {
+                let t = take(0)?;
+                self.trash.restore(&t)?;
+                Op::Restore { path: path.clone(), trash_id: t }
+            }
+            Op::Trash { path, .. } => Op::Trash { path: path.clone(), trash_id: self.trash.put(path)? },
+            Op::RenameBatch { pairs } => {
+                let fwd: Vec<_> = pairs.iter().map(|p| (p.from.clone(), p.to.clone())).collect();
+                check_batch(&fwd)?;
+                apply_batch(&fwd)?;
+                op.clone()
+            }
+            Op::Transfer { mode, items } => {
+                let mut redone = Vec::new();
+                let n = items.len();
+                for (i, it) in items.iter().enumerate() {
+                    let replaced = match &it.replaced_trash_id {
+                        Some(_) => Some(self.trash.put(&it.to)?),
+                        None => None,
+                    };
+                    match mode {
+                        // The undo trashed the copies last-first.
+                        TransferMode::Copy => {
+                            self.trash.restore(&take(n - 1 - i)?)?;
+                        }
+                        TransferMode::Move => {
+                            ensure_free(&it.to)?;
+                            move_any(&it.from, &it.to)?;
+                        }
+                    }
+                    redone.push(TransferRecord { from: it.from.clone(), to: it.to.clone(), replaced_trash_id: replaced });
+                }
+                Op::Transfer { mode: *mode, items: redone }
+            }
+            Op::Redo { op, .. } => self.redo_op(id, op, trashed)?,
+            Op::Undo { .. } | Op::Delete { .. } | Op::Recycle { .. } => {
+                return Err(Error::NotUndoable(id.to_owned()))
+            }
+        })
+    }
+
+    /// Make again the most recently undone change, as long as nothing new
+    /// was done since (like Ctrl+Y in an editor).
+    pub fn redo_last(&self, actor: Actor) -> Result<JournalEntry> {
+        let _lock = self.lock()?;
+        let entries = self.journal.entries()?;
+        let mut redone: Vec<&str> = Vec::new();
+        let mut pick = None;
+        for e in entries.iter().rev() {
+            match &e.op {
+                Op::Redo { undo, .. } => redone.push(undo),
+                Op::Undo { .. } if redone.contains(&e.id.as_str()) => {}
+                Op::Undo { target, trashed } => {
+                    pick = Some((e.id.clone(), target.clone(), trashed.clone()));
+                    break;
+                }
+                _ => break,
+            }
+        }
+        let (undo_id, target, trashed) = pick.ok_or_else(|| Error::EntryNotFound("nothing to redo".into()))?;
+        let original = entries
+            .iter()
+            .find(|e| e.id == target)
+            .ok_or_else(|| Error::EntryNotFound(target.clone()))?;
+        let op = self.redo_op(&target, &original.op, &trashed)?;
+        self.journal.record(actor, Op::Redo { undo: undo_id, op: Box::new(op) })
+    }
+
+    /// Delete for good. Cannot be undone.
+    pub fn delete_permanently(&self, paths: &[PathBuf], actor: Actor) -> Result<JournalEntry> {
+        let _lock = self.lock()?;
+        let mut done = Vec::new();
+        for p in paths {
+            let p = self.writable_existing(p)?;
+            remove_tree(&p)?;
+            done.push(display(&p));
+        }
+        self.journal.record(actor, Op::Delete { paths: done })
+    }
+
+    /// Send to the Windows Recycle Bin with `recycle` (the front end owns
+    /// the OS call). Restoring is done from the Recycle Bin itself.
+    pub fn recycle_with(
+        &self,
+        paths: &[PathBuf],
+        actor: Actor,
+        recycle: impl FnOnce(&[PathBuf]) -> std::io::Result<()>,
+    ) -> Result<JournalEntry> {
+        let _lock = self.lock()?;
+        let mut checked = Vec::new();
+        for p in paths {
+            checked.push(self.writable_existing(p)?);
+        }
+        let shown: Vec<PathBuf> = checked.iter().map(|p| display(p)).collect();
+        recycle(&shown).at(shown.first().cloned().unwrap_or_default())?;
+        self.journal.record(actor, Op::Recycle { paths: shown })
+    }
+
+    /// What is in Tsukimi's trash, newest first.
+    pub fn trash_list(&self) -> Result<Vec<TrashItem>> {
+        self.trash.list()
+    }
+
+    /// Put trash items back where they were. An item whose delete is still
+    /// in the history is restored by undoing that delete, so the history
+    /// stays true.
+    pub fn trash_restore(&self, ids: &[String], actor: Actor) -> Result<Vec<JournalEntry>> {
+        let _lock = self.lock()?;
+        let entries = self.journal.entries()?;
+        let undone: Vec<&str> = entries
+            .iter()
+            .filter_map(|e| match &e.op {
+                Op::Undo { target, .. } => Some(target.as_str()),
+                _ => None,
+            })
+            .collect();
+        let mut out = Vec::new();
+        for id in ids {
+            let source = entries.iter().rev().find(|e| {
+                !undone.contains(&e.id.as_str())
+                    && matches!(&e.op, Op::Trash { trash_id, .. } if trash_id == id)
+            });
+            match source {
+                Some(e) => out.push(self.undo_locked(&e.id.clone(), actor.clone())?),
+                None => {
+                    let path = self.trash.restore(id)?;
+                    out.push(self.journal.record(actor.clone(), Op::Restore { path, trash_id: id.clone() })?);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Delete trash items for good (all of them with `None`).
+    pub fn trash_purge(&self, ids: Option<&[String]>, actor: Actor) -> Result<Option<JournalEntry>> {
+        let _lock = self.lock()?;
+        let ids: Vec<String> = match ids {
+            Some(ids) => ids.to_vec(),
+            None => self.trash.list()?.into_iter().map(|t| t.id).collect(),
+        };
+        if ids.is_empty() {
+            return Ok(None);
+        }
+        let mut paths = Vec::new();
+        for id in &ids {
+            paths.push(self.trash.purge(id)?);
+        }
+        Ok(Some(self.journal.record(actor, Op::Delete { paths })?))
     }
 
     /// Undo the most recent change that has not been undone yet, whoever
@@ -514,7 +682,7 @@ impl Engine {
         let undone: Vec<&str> = entries
             .iter()
             .filter_map(|e| match &e.op {
-                Op::Undo { target } => Some(target.as_str()),
+                Op::Undo { target, .. } => Some(target.as_str()),
                 _ => None,
             })
             .collect();
@@ -522,7 +690,9 @@ impl Engine {
             .iter()
             .rev()
             .find(|e| {
-                !matches!(e.op, Op::Undo { .. }) && !undone.contains(&e.id.as_str()) && pick(e)
+                !matches!(e.op, Op::Undo { .. } | Op::Delete { .. } | Op::Recycle { .. })
+                    && !undone.contains(&e.id.as_str())
+                    && pick(e)
             })
             .ok_or_else(|| Error::EntryNotFound("nothing to undo".into()))?;
         self.undo_locked(&last.id.clone(), actor)
