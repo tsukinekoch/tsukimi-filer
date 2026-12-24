@@ -525,3 +525,20 @@ dialog#settings { width: min(880px, 94vw); height: min(640px, 88vh); }
 dialog.confirm p + p { margin-top: 6px; }
 dialog .check { display: flex; align-items: center; gap: 6px; margin: 14px 0 0; color: var(--muted); }
 dialog .check input { width: auto; height: auto; margin: 0; }
+/* ---- scrolling inside dialogs ----
+   Long dialogs keep the heading and buttons in place and scroll only the
+   list inside; short ones may still scroll as a whole on a tiny window, so
+   their scrollbar stays clear of the rounded corners. */
+dialog { max-height: calc(100vh - 32px); }
+dialog.list-dialog { overflow: hidden; }
+#rename, #conflict { overflow: hidden; }
+#rename > form, #conflict > form { max-height: calc(100vh - 32px - 2em); display: flex; flex-direction: column; min-height: 0; }
+#rename > form > *, #conflict > form > * { flex: none; }
+#rename > form > #rn-preview { flex: 1 1 300px; min-height: 80px; height: auto; }
+#conflict > form > #cf-list { flex: 0 1 auto; min-height: 60px; }
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, transparent); border: 3px solid transparent; border-radius: 6px; background-clip: padding-box; min-height: 32px; }
+::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--muted) 75%, transparent); }
+::-webkit-scrollbar-button { display: none; height: 0; width: 0; }
+dialog::-webkit-scrollbar-track { margin: var(--r-l) 0; }
