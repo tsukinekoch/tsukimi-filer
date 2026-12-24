@@ -134,7 +134,8 @@ function rebuildView(t) {
     const terms = t.filter.toLowerCase().split(/\s+/).filter((x) => x && !FILTER_TOKEN.test(x));
     items = items.filter((e) => terms.every((x) => e.name.toLowerCase().includes(x)));
   }
-  const { key, desc } = settings.sort;
+  const { desc } = settings.sort;
+  const key = sortKey(t);
   const size = (e) => (e.kind === "dir" ? sizeCache.get(e.path)?.bytes ?? -1 : e.size ?? -1);
   const byName = (a, b) => a.name.localeCompare(b.name, "ja", { numeric: true, sensitivity: "base" });
   const cmp = {
@@ -227,6 +228,13 @@ function columns(t) {
   if (show.created) cols.push(["created", "作成日時", c.created ?? 150]);
   if (t.search || t.path === VIRTUAL.recent) cols.push(["location", "場所", c.location]);
   return cols;
+}
+
+/** The column the list is sorted by. A saved key whose column is not shown
+ * here (such as 場所 outside a search) sorts by name, and the arrow says so. */
+function sortKey(t) {
+  const k = settings.sort?.key;
+  return columns(t).some(([c]) => c === k) ? k : "name";
 }
 
 const NAME_MIN = 120;
@@ -368,7 +376,7 @@ function renderList() {
   if (!grid) {
     applyColumns(t);
     $("header").replaceChildren(...columns(t).map(([key, label]) => {
-      const h = el("div", { dataset: { sort: key, col: key }, class: settings.sort.key === key ? "sorted" + (settings.sort.desc ? " desc" : "") : "" },
+      const h = el("div", { dataset: { sort: key, col: key }, class: sortKey(t) === key ? "sorted" + (settings.sort.desc ? " desc" : "") : "" },
         label, el("span", { class: "grip", dataset: { col: key } }));
       return h;
     }));
@@ -1028,7 +1036,7 @@ $("header").addEventListener("click", (ev) => {
   if (ev.target.classList.contains("grip")) return;
   const key = ev.target.closest("[data-sort]")?.dataset.sort;
   if (!key) return;
-  settings.sort = { key, desc: settings.sort.key === key ? !settings.sort.desc : false };
+  settings.sort = { key, desc: sortKey(tab()) === key ? !settings.sort.desc : false };
   tab().sorted = true;
   saveSettings();
   for (const t of state.tabs) rebuildView(t);
