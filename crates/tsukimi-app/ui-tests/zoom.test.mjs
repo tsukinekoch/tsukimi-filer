@@ -19,8 +19,17 @@ test("zoom stays inside each mode's limits and survives bad values", () => {
 
 test("sizes follow the zoom; 100% is the original layout", () => {
   assert.deepEqual(metrics("details", 1), { row: 26 });
-  assert.deepEqual(metrics("tiles", 1), { w: 112, h: 120 });
-  assert.deepEqual(metrics("large", 2), { w: 400, h: 428 });
+  assert.deepEqual(metrics("tiles", 1), { w: 112, h: 120, tw: 106, th: 114 });
+  assert.deepEqual(metrics("large", 2), { w: 400, h: 428, tw: 394, th: 422 });
+});
+
+test("spacing adds room between items, never shrinks the items", () => {
+  assert.ok(metrics("details", 1, 1).row > metrics("details", 1).row);
+  assert.ok(metrics("details", 1, 0).row >= 18);
+  const loose = metrics("tiles", 1, 1), tight = metrics("tiles", 1, 0);
+  assert.equal(loose.tw, 106);
+  assert.equal(tight.tw, 106);
+  assert.ok(loose.w > 112 && tight.w < 112);
 });
 
 test("box labels never get unreadably small or huge", () => {

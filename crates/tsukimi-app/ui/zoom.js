@@ -34,11 +34,24 @@ export function wheelFactor(deltaY, deltaMode = 0) {
   return Math.exp(-px * PER_PIXEL);
 }
 
-/** Row height of the details view and tile size of the box views. */
-export function metrics(mode, z) {
-  if (mode === "details") return { row: Math.round(BASE.details.row * z) };
+/** Spacing slider (0..1) where the views look as they always did. */
+export const DEFAULT_SPACING = 0.3;
+
+/**
+ * Row height of the details view, and the cell (`w`, `h`) and the box drawn
+ * inside it (`tw`, `th`) of the box views. `spacing` (0..1) only adds room
+ * between items; text and icons keep their size.
+ */
+export function metrics(mode, z, spacing = DEFAULT_SPACING) {
+  const s = Number.isFinite(spacing) ? Math.min(1, Math.max(0, spacing)) : DEFAULT_SPACING;
+  if (mode === "details") {
+    const row = Math.round(BASE.details.row * z + (s - DEFAULT_SPACING) * 30);
+    return { row: Math.max(Math.round(18 * z), row) };
+  }
   const b = BASE[mode];
-  return { w: Math.round(b.w * z), h: Math.round(b.h * z) };
+  const gap = Math.max(-4, Math.round((s - DEFAULT_SPACING) * 60));
+  const tw = Math.round(b.w * z) - 6, th = Math.round(b.h * z) - 6;
+  return { w: tw + 6 + gap, h: th + 6 + gap, tw, th };
 }
 
 /**

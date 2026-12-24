@@ -2,17 +2,20 @@
 // Everything can be renamed, removed and reordered by drag and drop.
 // Folders can also be dragged in from the file list.
 
-import { $, el, settings, saveSettings, showMenu, ask, uid, baseName, toast } from "./common.js";
-import { folderIcon, iconFor } from "./icons.js";
+import { $, el, settings, saveSettings, showMenu, ask, uid, baseName, toast, invoke, fmtSize } from "./common.js";
+import { folderIcon, iconFor, placeIcon, uiIcon } from "./icons.js";
 import { beginDrag, registerDropZone, dropMode, modeLabel } from "./dnd.js";
 
 
-let hooks = { navigate: () => {}, openInNewTab: () => {}, currentPath: () => "", transferInto: () => {} };
+let hooks = { navigate: () => {}, openInNewTab: () => {}, currentPath: () => "", transferInto: () => {}, shellVerb: () => {}, openFile: () => {} };
+const parentOfPath = (p) => p.replace(/[\\/][^\\/]+[\\/]?$/, "") || p;
 let drives = [];
+let specials = [];
+const spaces = new Map(); // drive path -> { free, total }
 
 export function initSidebar(places, h) {
   hooks = h;
-  drives = places.filter((p) => p.kind === "drive");
+  setPlaces(places);
   if (!Array.isArray(settings.sidebar)) {
     settings.sidebar = [{
       id: uid(), name: "お気に入り", collapsed: false,
@@ -21,11 +24,45 @@ export function initSidebar(places, h) {
     saveSettings();
   }
   $("add-category").onclick = addCategory;
+  initResize();
   renderSidebar();
 }
 
+// The edge between the sidebar and the list can be dragged; double-click resets.
+function initResize() {
+  const main = $("main");
+  const set = (w) => { settings.view.sidebarW = w; main.style.setProperty("--sw", w + "px"); };
+  set(settings.view.sidebarW ?? 220);
+  const grip = el("div", { class: "sb-grip" });
+  main.append(grip);
+  grip.addEventListener("pointerdown", (ev) => {
+    ev.preventDefault();
+    const startX = ev.clientX, startW = settings.view.sidebarW ?? 220;
+    grip.classList.add("on");
+    const move = (e) => set(Math.max(140, Math.min(Math.round(innerWidth * 0.5), Math.round(startW + e.clientX - startX))));
+    const up = () => {
+      grip.classList.remove("on");
+      removeEventListener("pointermove", move); removeEventListener("pointerup", up);
+      saveSettings(); dispatchEvent(new Event("resize"));
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+  });
+  grip.addEventListener("dblclick", () => { set(220); saveSettings(); dispatchEvent(new Event("resize")); });
+}
+
+// Entries without a category ("keep" when a category is deleted). Shown
+// above the categories with no heading; hidden while empty.
+const LOOSE = "loose";
+function loose() {
+  settings.sidebarLoose ??= { id: LOOSE, name: "カテゴリなし", collapsed: false, items: [] };
+  return settings.sidebarLoose;
+}
+const allCats = () => (settings.sidebarLoose?.items.length ? [loose(), ...settings.sidebar] : settings.sidebar);
+const catById = (id) => (id === LOOSE ? loose() : settings.sidebar.find((c) => c.id === id));
+
 function findItem(id) {
-  for (const c of settings.sidebar) {
+  for (const c of allCats()) {
     const i = c.items.findIndex((x) => x.id === id);
     if (i >= 0) return { cat: c, index: i, item: c.items[i] };
   }
@@ -33,68 +70,139 @@ function findItem(id) {
 }
 
 async function addCategory() {
-  const name = await ask("新しいカテゴリの名前", "新しいカテゴリ");
+  const name = await ask("新しいカテゴリの名前", "新しいカテゴリ", "作成");
   if (!name) return;
   settings.sidebar.push({ id: uid(), name, collapsed: false, items: [] });
   saveSettings(); renderSidebar();
 }
 
-export function addShortcut(path, catId) {
+export function addShortcut(path, catId, kind = "dir") {
   const cat = settings.sidebar.find((c) => c.id === catId) ?? settings.sidebar[0];
   if (!cat) return;
   if (cat.items.some((x) => x.path === path)) return toast(`「${cat.name}」にはもう入ってる`);
-  cat.items.push({ id: uid(), name: baseName(path), path });
+  cat.items.push({ id: uid(), name: baseName(path), path, ...(kind === "file" ? { kind } : {}) });
   cat.collapsed = false;
   saveSettings(); renderSidebar();
   toast(`「${cat.name}」に追加した`);
 }
 
 /** Menu listing categories to add `path` into. */
-export function pinMenu(x, y, path) {
+export function pinMenu(x, y, path, kind = "dir") {
   showMenu(x, y, [
     { header: "サイドバーのどこに追加する？" },
-    ...settings.sidebar.map((c) => ({ label: c.name, action: () => addShortcut(path, c.id) })),
+    ...settings.sidebar.map((c) => ({ label: c.name, action: () => addShortcut(path, c.id, kind) })),
     "-",
     { label: "新しいカテゴリを作って追加", action: async () => {
-      const name = await ask("新しいカテゴリの名前", "新しいカテゴリ");
+      const name = await ask("新しいカテゴリの名前", "新しいカテゴリ", "作成");
       if (!name) return;
       const c = { id: uid(), name, collapsed: false, items: [] };
       settings.sidebar.push(c);
-      addShortcut(path, c.id);
+      addShortcut(path, c.id, kind);
     } },
+  ]);
+}
+
+/** An item as an entry, for its icon. */
+const itemEntry = (it) => ({ kind: it.kind === "file" ? "file" : "dir", name: it.name });
+const openItem = (it) => (it.kind === "file" ? hooks.openFile(it.path) : hooks.navigate(it.path));
+
+/** New list of drives (a USB stick plugged in or taken out). */
+export function setPlaces(places) {
+  const key = (xs) => xs.map((d) => d.path + d.name).join("|");
+  const next = places.filter((p) => p.kind === "drive");
+  const changed = key(next) !== key(drives);
+  drives = next;
+  specials = places.filter((p) => p.kind === "recent" || p.kind === "network");
+  if (changed) { refreshSpaces(); if (settings.sidebar) renderSidebar(); }
+}
+
+async function refreshSpaces() {
+  await Promise.all(drives.filter((d) => d.drive_type !== "cdrom").map(async (d) => {
+    const s = await invoke("drive_space", { path: d.path }).catch(() => null);
+    if (s) spaces.set(d.path, s); else spaces.delete(d.path);
+  }));
+  renderSidebar();
+}
+setInterval(() => { if (!document.hidden) refreshSpaces(); }, 30000);
+
+const glyph = (kind) => placeIcon(kind);
+
+function driveMenu(ev, d) {
+  const items = [
+    { label: "新しいタブで開く", action: () => hooks.openInNewTab(d.path) },
+    { label: "サイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, d.path) },
+  ];
+  if (d.drive_type === "removable" || d.drive_type === "cdrom") items.push("-", { label: "取り出す", action: () => hooks.shellVerb(d.path, "eject") });
+  if (d.drive_type === "network") items.push("-", { label: "切断", action: async () => {
+    try { await invoke("disconnect_drive", { path: d.path }); toast(`${d.name} を切断した`); setPlaces(await invoke("places")); }
+    catch (e) { toast("切断できなかった: " + e); }
+  } });
+  items.push("-", { label: "プロパティ", action: () => hooks.shellVerb(d.path, "properties") });
+  showMenu(ev.clientX, ev.clientY, items);
+}
+
+export async function mapNetworkDrive() {
+  if (await invoke("map_drive")) setPlaces(await invoke("places"));
+}
+
+function networkMenu(ev, p) {
+  showMenu(ev.clientX, ev.clientY, [
+    { label: "新しいタブで開く", action: () => hooks.openInNewTab(p.path) },
+    "-",
+    { label: "ネットワークドライブの割り当て…", action: mapNetworkDrive },
   ]);
 }
 
 export function renderSidebar() {
   const current = hooks.currentPath();
-  $("categories").replaceChildren(...settings.sidebar.map((cat) => {
-    const head = el("div", { class: "category-head", dataset: { cat: cat.id } },
-      el("span", { class: "twisty" }, cat.collapsed ? "▶" : "▼"), el("span", {}, cat.name));
-    head.onclick = () => { cat.collapsed = !cat.collapsed; saveSettings(); renderSidebar(); };
-    head.oncontextmenu = (ev) => { ev.preventDefault(); categoryMenu(ev, cat); };
-    head.onpointerdown = (ev) => beginDrag(ev, { kind: "category", id: cat.id, label: cat.name });
+  $("categories").replaceChildren(...allCats().map((cat) => {
+    const isLoose = cat.id === LOOSE;
+    const head = isLoose ? null : el("div", { class: "category-head", dataset: { cat: cat.id } },
+      el("span", { class: "twisty" }, uiIcon(cat.collapsed ? "right" : "down", "ti tw")), el("span", {}, cat.name));
+    if (head) {
+      head.onclick = () => { cat.collapsed = !cat.collapsed; saveSettings(); renderSidebar(); };
+      head.oncontextmenu = (ev) => { ev.preventDefault(); categoryMenu(ev, cat); };
+      head.onpointerdown = (ev) => beginDrag(ev, { kind: "category", id: cat.id, label: cat.name });
+    }
 
-    const items = el("div", { class: "items" }, ...cat.items.map((it) => {
+    const items = el("div", { class: "items", dataset: isLoose ? { cat: cat.id } : {} }, ...cat.items.map((it) => {
       const b = el("button", { class: "place" + (it.path === current ? " active" : ""), title: it.path, dataset: { item: it.id } },
-        it.name);
-      b.onclick = () => hooks.navigate(it.path);
-      b.onauxclick = (ev) => { if (ev.button === 1) hooks.openInNewTab(it.path); };
+        iconFor(itemEntry(it)), " ", el("span", { class: "place-name" }, it.name));
+      b.onclick = () => openItem(it);
+      b.onauxclick = (ev) => { if (ev.button === 1) hooks.openInNewTab(it.kind === "file" ? parentOfPath(it.path) : it.path); };
       b.oncontextmenu = (ev) => { ev.preventDefault(); itemMenu(ev, cat, it); };
-      b.onpointerdown = (ev) => beginDrag(ev, { kind: "shortcut", id: it.id, label: it.name, icons: [iconFor({ kind: "dir", name: it.name })] });
+      b.onpointerdown = (ev) => beginDrag(ev, { kind: "shortcut", id: it.id, label: it.name, icons: [iconFor(itemEntry(it))] });
       return b;
     }));
     if (!cat.items.length) items.append(el("div", { class: "empty" }, "フォルダをここにドラッグ"));
 
-    return el("div", { class: "category" + (cat.collapsed ? " collapsed" : ""), dataset: { cat: cat.id } }, head, items);
+    return el("div", { class: "category" + (isLoose ? " loose" : "") + (cat.collapsed && !isLoose ? " collapsed" : ""), dataset: { cat: cat.id } }, head, items);
   }));
 
-  $("drives").replaceChildren(...drives.map((d) => {
-    const b = el("button", { class: "place" + (d.path === current ? " active" : ""), title: d.path, dataset: { drive: d.path } }, folderIcon(), " ", d.name);
-    b.onclick = () => hooks.navigate(d.path);
-    b.onauxclick = (ev) => { if (ev.button === 1) hooks.openInNewTab(d.path); };
-    b.oncontextmenu = (ev) => { ev.preventDefault(); pinMenu(ev.clientX, ev.clientY, d.path); };
+  const special = (p) => {
+    const b = el("button", { class: "place" + (p.path === current ? " active" : "") }, glyph(p.kind), " ", p.name);
+    b.onclick = () => hooks.navigate(p.path);
+    b.onauxclick = (ev) => { if (ev.button === 1) hooks.openInNewTab(p.path); };
+    b.oncontextmenu = (ev) => { ev.preventDefault(); if (p.kind === "network") networkMenu(ev, p); else showMenu(ev.clientX, ev.clientY, [{ label: "新しいタブで開く", action: () => hooks.openInNewTab(p.path) }]); };
     return b;
-  }));
+  };
+  $("drives").replaceChildren(
+    ...specials.filter((p) => p.kind === "recent").map(special),
+    ...drives.map((d) => {
+      const sp = spaces.get(d.path);
+      const used = sp && sp.total ? 1 - sp.free / sp.total : null;
+      const b = el("button", { class: "place drive" + (d.path === current ? " active" : ""),
+        title: sp ? `${d.path}\n空き ${fmtSize(sp.free)} / ${fmtSize(sp.total)}` : d.path, dataset: { drive: d.path } },
+        el("span", { class: "drive-line" }, d.drive_type ? glyph(d.drive_type) : folderIcon(), " ", el("span", { class: "drive-name" }, d.name)),
+        used == null ? null : el("span", { class: "space" + (used > 0.9 ? " full" : "") },
+          el("i", { style: `width:${Math.round(used * 100)}%` })),
+        used == null ? null : el("span", { class: "space-text" }, `空き ${fmtSize(sp.free)}`));
+      b.onclick = () => hooks.navigate(d.path);
+      b.onauxclick = (ev) => { if (ev.button === 1) hooks.openInNewTab(d.path); };
+      b.oncontextmenu = (ev) => { ev.preventDefault(); driveMenu(ev, d); };
+      return b;
+    }),
+    ...specials.filter((p) => p.kind === "network").map(special));
 }
 
 // ---------- drag and drop ----------
@@ -104,9 +212,9 @@ function moveItem(src, cat, index) {
   cat.items.splice(index, 0, src.item);
 }
 
-function addPaths(cat, paths, index = cat.items.length) {
+function addPaths(cat, paths, index = cat.items.length, dirs = paths) {
   const fresh = paths.filter((p) => !cat.items.some((x) => x.path === p));
-  cat.items.splice(index, 0, ...fresh.map((p) => ({ id: uid(), name: baseName(p), path: p })));
+  cat.items.splice(index, 0, ...fresh.map((p) => ({ id: uid(), name: baseName(p), path: p, ...(dirs.includes(p) ? {} : { kind: "file" }) })));
   cat.collapsed = false;
 }
 
@@ -126,12 +234,12 @@ registerDropZone((pt, payload, mods) => {
 
   const itemEl = hit.closest("[data-item]");
   const catEl = hit.closest("[data-cat]");
-  const cat = catEl && settings.sidebar.find((c) => c.id === catEl.dataset.cat);
+  const cat = catEl && catById(catEl.dataset.cat);
   if (!cat) return null;
 
   if (payload.kind === "category") {
     const box = catEl.closest(".category");
-    if (payload.id === cat.id) return null;
+    if (payload.id === cat.id || cat.id === LOOSE) return null;
     return { el: box, cls: "drop-before", label: "ここへ並べ替え", drop: () => {
       const from = settings.sidebar.findIndex((c) => c.id === payload.id);
       const [c] = settings.sidebar.splice(from, 1);
@@ -165,8 +273,8 @@ registerDropZone((pt, payload, mods) => {
   if (payload.kind === "shortcut") {
     return { el: box, cls: "drop-into", label: `「${cat.name}」へ`, drop: () => { moveItem(findItem(payload.id), cat, cat.items.length); done(); } };
   }
-  if (payload.kind === "files" && payload.dirs?.length) {
-    return { el: box, cls: "drop-into", label: `「${cat.name}」に登録`, drop: () => { addPaths(cat, payload.dirs); done(); } };
+  if (payload.kind === "files" && payload.paths?.length) {
+    return { el: box, cls: "drop-into", label: `「${cat.name}」に登録`, drop: () => { addPaths(cat, payload.paths, cat.items.length, payload.dirs ?? []); done(); } };
   }
   return null;
 });
@@ -176,18 +284,35 @@ function categoryMenu(ev, cat) {
   showMenu(ev.clientX, ev.clientY, [
     { label: "今のフォルダをここに追加", action: () => addShortcut(hooks.currentPath(), cat.id) },
     { label: "名前を変更", action: async () => {
-      const name = await ask("カテゴリの名前", cat.name);
+      const name = await ask("カテゴリの名前", cat.name, "変更");
       if (name) { cat.name = name; saveSettings(); renderSidebar(); }
     } },
     { label: "上へ", disabled: i === 0, action: () => moveCat(i, -1) },
     { label: "下へ", disabled: i === settings.sidebar.length - 1, action: () => moveCat(i, 1) },
     "-",
     { label: "新しいカテゴリ", action: addCategory },
-    { label: `カテゴリを削除（中の ${cat.items.length} 件も）`, action: () => {
-      settings.sidebar.splice(i, 1); saveSettings(); renderSidebar();
-      toast(`「${cat.name}」を削除した`);
-    } },
+    ...deleteCategoryItems(cat),
   ]);
+}
+
+// Deleting a category only removes the sidebar entries, never files.
+// "Keep" moves its entries into the category next to it.
+function deleteCategoryItems(cat) {
+  const n = cat.items.length;
+  const remove = (keep) => {
+    if (keep) {
+      const to = loose();
+      to.items.push(...cat.items.filter((x) => !to.items.some((y) => y.path === x.path)));
+    }
+    settings.sidebar.splice(settings.sidebar.indexOf(cat), 1);
+    saveSettings(); renderSidebar();
+    toast(`「${cat.name}」を解除した`);
+  };
+  if (!n) return [{ label: "カテゴリを解除", action: () => remove(false) }];
+  return [
+    { label: `カテゴリを解除（${n} 件の登録も解除）`, action: () => remove(false) },
+    { label: `カテゴリを解除（${n} 件の登録は維持）`, action: () => remove(true) },
+  ];
 }
 
 function moveCat(i, d) {
@@ -199,20 +324,22 @@ function moveCat(i, d) {
 function itemMenu(ev, cat, it) {
   const i = cat.items.indexOf(it);
   showMenu(ev.clientX, ev.clientY, [
-    { label: "開く", action: () => hooks.navigate(it.path) },
-    { label: "新しいタブで開く", action: () => hooks.openInNewTab(it.path) },
+    { label: "開く", action: () => openItem(it) },
+    it.kind === "file"
+      ? { label: "場所を開く", action: () => hooks.openInNewTab(parentOfPath(it.path)) }
+      : { label: "新しいタブで開く", action: () => hooks.openInNewTab(it.path) },
     "-",
     { label: "表示名を変更", action: async () => {
-      const name = await ask("サイドバーでの表示名", it.name);
+      const name = await ask("サイドバーでの表示名", it.name, "変更");
       if (name) { it.name = name; saveSettings(); renderSidebar(); }
     } },
     { label: "上へ", disabled: i === 0, action: () => { cat.items.splice(i, 1); cat.items.splice(i - 1, 0, it); saveSettings(); renderSidebar(); } },
     { label: "下へ", disabled: i === cat.items.length - 1, action: () => { cat.items.splice(i, 1); cat.items.splice(i + 1, 0, it); saveSettings(); renderSidebar(); } },
     { header: "別のカテゴリへ移す" },
-    ...settings.sidebar.filter((c) => c !== cat).map((c) => ({ label: "→ " + c.name, action: () => {
+    ...allCats().concat(cat.id !== LOOSE && !settings.sidebarLoose?.items.length ? [loose()] : []).filter((c) => c !== cat).map((c) => ({ label: "→ " + c.name, action: () => {
       cat.items.splice(i, 1); c.items.push(it); saveSettings(); renderSidebar();
     } })),
     "-",
-    { label: "サイドバーから外す", action: () => { cat.items.splice(i, 1); saveSettings(); renderSidebar(); } },
+    { label: "登録を解除", action: () => { cat.items.splice(i, 1); saveSettings(); renderSidebar(); } },
   ]);
 }

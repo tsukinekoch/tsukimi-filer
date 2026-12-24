@@ -366,6 +366,53 @@ mod archive {
     }
 
     #[test]
+    fn seven_zip_round_trips() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        fs::create_dir_all(w.join("写真").join("旅行")).unwrap();
+        write(&w.join("写真").join("旅行").join("a.txt"), "hello 7z");
+        write(&w.join("写真").join("b.txt"), "second");
+        let no = AtomicBool::new(false);
+        let z = engine.compress_as(&[w.join("写真")], None, "7z", agent(), &no, &|_| {}).unwrap();
+        assert_eq!(z.output.file_name().unwrap(), "写真.7z");
+        let x = engine.extract(&z.output, None, agent(), &no, &|_| {}).unwrap();
+        assert_eq!(x.output.file_name().unwrap(), "写真 (1)");
+        assert_eq!(fs::read_to_string(x.output.join("写真").join("旅行").join("a.txt")).unwrap(), "hello 7z");
+        assert_eq!(fs::read_to_string(x.output.join("写真").join("b.txt")).unwrap(), "second");
+    }
+
+    #[test]
+    fn tar_gz_extracts_and_skips_escaping_entries() {
+        let (tmp, engine) = setup(None);
+        let w = tmp.path().join("work");
+        fs::create_dir_all(&w).unwrap();
+        let path = w.join("pack.tar.gz");
+        {
+            let gz = flate2::write::GzEncoder::new(fs::File::create(&path).unwrap(), flate2::Compression::default());
+            let mut b = tar::Builder::new(gz);
+            let mut add = |name: &[u8], body: &[u8]| {
+                let mut h = tar::Header::new_gnu();
+                h.set_size(body.len() as u64);
+                h.set_mode(0o644);
+                h.set_entry_type(tar::EntryType::Regular);
+                // Raw name, so "../" can be written as a hostile archive would.
+                h.as_old_mut().name[..name.len()].copy_from_slice(name);
+                h.set_cksum();
+                b.append(&h, body).unwrap();
+            };
+            add(b"dir/ok.txt", b"fine");
+            add(b"../escape.txt", b"bad");
+            b.into_inner().unwrap().finish().unwrap();
+        }
+        let no = AtomicBool::new(false);
+        let x = engine.extract(&path, None, agent(), &no, &|_| {}).unwrap();
+        assert_eq!(x.output.file_name().unwrap(), "pack");
+        assert_eq!(fs::read_to_string(x.output.join("dir").join("ok.txt")).unwrap(), "fine");
+        assert_eq!(x.skipped, ["../escape.txt"]);
+        assert!(!w.join("escape.txt").exists());
+    }
+
+    #[test]
     fn cancelled_compress_leaves_nothing() {
         let (tmp, engine) = setup(None);
         let w = tmp.path().join("work");

@@ -20,7 +20,14 @@ export const uid = () => Math.random().toString(36).slice(2, 10);
 
 // ---------- paths ----------
 export const sepOf = (p) => (p.includes("\\") ? "\\" : "/");
+/** Lists that are not folders: network computers, recent files. */
+export const VIRTUAL = { network: "network:", recent: "recent:" };
+export const isVirtual = (p) => p === VIRTUAL.network || p === VIRTUAL.recent;
+const isServer = (p) => /^\\\\[^\\]+\\?$/.test(p);
+
 export function parentOf(p) {
+  if (isVirtual(p)) return null;
+  if (isServer(p)) return VIRTUAL.network;
   const sep = sepOf(p);
   const s = p.length > 1 && p.endsWith(sep) && !/^[A-Za-z]:\\$/.test(p) ? p.slice(0, -1) : p;
   if (/^[A-Za-z]:\\?$/.test(s) || s === "/") return null;
@@ -42,10 +49,17 @@ export function baseName(p) {
 
 /** [{ label, path }] from the drive, share or root down to `p`. */
 export function crumbsOf(p) {
+  if (p === VIRTUAL.network) return [{ label: "ネットワーク", path: p }];
+  if (p === VIRTUAL.recent) return [{ label: "最近使ったファイル", path: p }];
+  const server = /^\\\\([^\\]+)/.exec(p);
+  if (server && isServer(p)) return [{ label: "ネットワーク", path: VIRTUAL.network }, { label: server[1], path: server[0] }];
   const unc = /^\\\\[^\\]+\\[^\\]+/.exec(p); // \\server\share
   const out = [];
   for (let cur = p; cur; cur = parentOf(cur)) {
-    if (unc && cur.length <= unc[0].length) { out.unshift({ label: unc[0], path: unc[0] }); break; }
+    if (unc && cur.length <= unc[0].length) {
+      out.unshift({ label: "ネットワーク", path: VIRTUAL.network }, { label: server[1], path: server[0] }, { label: baseName(unc[0]), path: unc[0] });
+      break;
+    }
     const label = /^[A-Za-z]:\\?$/.test(cur) ? cur.slice(0, 2) : cur === "/" ? "/" : baseName(cur);
     out.unshift({ label, path: cur });
     if (out.length > 64) break;
@@ -73,10 +87,12 @@ export function toast(text) {
   toastTimer = setTimeout(() => (t.hidden = true), 3000);
 }
 
-export function ask(label, value = "") {
+/** One-line text input. `yes` names what the main button does. */
+export function ask(label, value = "", yes = "保存") {
   return new Promise((resolve) => {
     const d = $("ask");
     $("ask-label").textContent = label;
+    $("ask-ok").textContent = yes;
     const input = $("ask-input");
     input.value = value;
     input.onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); d.close("ok"); } };
@@ -100,11 +116,23 @@ export function showMenu(x, y, items) {
       el("span", {}, it.label), it.key ? el("span", { class: "key" }, it.key) : null);
   }));
   m.hidden = false;
+  // A tooltip of the button that opened the menu would sit on top of it.
+  muteTooltip([...document.querySelectorAll("[title]:hover")].pop() ?? document.activeElement?.closest?.("[title]"));
   const r = m.getBoundingClientRect();
   m.style.left = Math.min(x, innerWidth - r.width - 4) + "px";
   m.style.top = Math.min(y, innerHeight - r.height - 4) + "px";
 }
-export function hideMenu() { $("menu").hidden = true; }
+let muted = null;
+function muteTooltip(e) {
+  if (muted) { muted.e.title = muted.title; muted = null; }
+  if (!e || e.closest("#menu")) return;
+  muted = { e, title: e.title };
+  e.removeAttribute("title");
+}
+export function hideMenu() {
+  $("menu").hidden = true;
+  if (muted) { muted.e.title = muted.title; muted = null; }
+}
 addEventListener("mousedown", (ev) => { if (!ev.target.closest("#menu")) hideMenu(); });
 addEventListener("blur", hideMenu);
 addEventListener("keydown", (ev) => { if (ev.key === "Escape") hideMenu(); }, true);
@@ -113,7 +141,8 @@ addEventListener("keydown", (ev) => { if (ev.key === "Escape") hideMenu(); }, tr
 export const settings = {
   version: 1,
   sidebar: null, // filled with defaults on first start
-  view: { showHidden: false, group: "none", show: { type: false, created: false }, preview: false, previewW: 340, mode: "details", cols: { name: 420, size: 100, type: 130, modified: 150, created: 150, location: 320 }, zoom: { details: 1, tiles: 1, large: 1 } },
+  sidebarLoose: null, // entries kept when their category was deleted
+  view: { showHidden: false, group: "none", show: { type: false, created: false }, preview: false, previewW: 340, sidebarW: 220, mode: "details", cols: { name: 420, size: 100, type: 130, modified: 150, created: 150, location: 320 }, zoom: { details: 1, tiles: 1, large: 1 } },
   sort: { key: "name", desc: false },
   rename: { presets: [], last: null },
   appearance: { preset: "system", custom: null, presets: [], ambient: null },

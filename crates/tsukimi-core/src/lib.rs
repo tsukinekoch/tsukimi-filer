@@ -16,7 +16,7 @@ mod trash;
 
 pub use data_dir::default_data_dir;
 pub use dirsize::{dir_size, DirSize};
-pub use engine::{ArchiveOutcome, Engine, EntryInfo, EntryKind, TextPeek, TransferOutcome};
+pub use engine::{entry_info, ArchiveOutcome, Engine, EntryInfo, EntryKind, TextPeek, TransferOutcome};
 pub use error::{Error, Result};
 pub use journal::{Actor, JournalEntry, Op, RenamePair};
 pub use rename::validate_name;

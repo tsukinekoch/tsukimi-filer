@@ -1,4 +1,6 @@
-//! Zip compress and extract, with progress and cancel.
+//! Archives: zip and 7z compress; zip, 7z, tar (.tar, .tar.gz, .tgz)
+//! extract, and on Windows anything else its tar.exe reads (rar…).
+//! All with progress and cancel, and no entry may land outside the target.
 
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
@@ -43,6 +45,9 @@ fn pump(r: &mut dyn Read, w: &mut dyn Write, at: &Path, rep: &mut Reporter, canc
 /// Write `sources` (files or folders, all in one folder) into a new zip at
 /// `out`. Entry names are relative to the sources' folder.
 pub(crate) fn compress(sources: &[PathBuf], out: &Path, rep: &mut Reporter, cancel: &AtomicBool) -> Result<()> {
+    if lower_name(out).ends_with(".7z") {
+        return compress_7z(sources, out, rep, cancel);
+    }
     let (total_bytes, total_files) = measure(sources, cancel);
     rep.progress.total_bytes = total_bytes;
     rep.progress.total_files = total_files;
@@ -130,6 +135,254 @@ fn safe_relative(name: &str) -> Option<PathBuf> {
 /// Extract `archive` into the folder `dest`, which must not exist yet.
 /// Entries that would land outside `dest` are skipped and returned.
 pub(crate) fn extract(archive: &Path, dest: &Path, rep: &mut Reporter, cancel: &AtomicBool) -> Result<Vec<String>> {
+    let result = match Kind::of(archive) {
+        Kind::Zip => extract_zip(archive, dest, rep, cancel),
+        Kind::SevenZ => extract_7z(archive, dest, rep, cancel),
+        Kind::Tar { gz } => extract_tar(archive, dest, gz, rep, cancel),
+        Kind::Other => extract_with_system_tar(archive, dest, cancel),
+    };
+    if result.is_err() {
+        let _ = fs::remove_dir_all(dest);
+    }
+    result
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Kind {
+    Zip,
+    SevenZ,
+    Tar { gz: bool },
+    Other,
+}
+
+impl Kind {
+    pub(crate) fn of(path: &Path) -> Kind {
+        let n = lower_name(path);
+        if n.ends_with(".zip") {
+            Kind::Zip
+        } else if n.ends_with(".7z") {
+            Kind::SevenZ
+        } else if n.ends_with(".tar") {
+            Kind::Tar { gz: false }
+        } else if n.ends_with(".tar.gz") || n.ends_with(".tgz") {
+            Kind::Tar { gz: true }
+        } else {
+            Kind::Other
+        }
+    }
+}
+
+/// The name of an extracted folder: "a.tar.gz" -> "a".
+pub(crate) fn archive_stem(file: &str) -> &str {
+    let l = file.to_lowercase();
+    for ext in [".tar.gz", ".tgz", ".tar", ".zip", ".7z", ".rar"] {
+        if l.ends_with(ext) && l.len() > ext.len() {
+            return &file[..file.len() - ext.len()];
+        }
+    }
+    crate::transfer::split_name(file, false).0
+}
+
+fn lower_name(p: &Path) -> String {
+    p.file_name().unwrap_or_default().to_string_lossy().to_lowercase()
+}
+
+fn invalid(at: &Path, msg: impl ToString) -> Error {
+    Error::Io { path: at.to_owned(), source: std::io::Error::new(std::io::ErrorKind::InvalidData, msg.to_string()) }
+}
+
+/// Reads a file while counting progress; fails once cancelled.
+struct Counted<'a, 'b> {
+    inner: File,
+    rep: &'a mut Reporter<'b>,
+    cancel: &'a AtomicBool,
+}
+
+impl Read for Counted<'_, '_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"));
+        }
+        let n = self.inner.read(buf)?;
+        self.rep.progress.done_bytes += n as u64;
+        self.rep.tick(false);
+        Ok(n)
+    }
+}
+
+fn compress_7z(sources: &[PathBuf], out: &Path, rep: &mut Reporter, cancel: &AtomicBool) -> Result<()> {
+    use sevenz_rust2::{ArchiveEntry, ArchiveWriter};
+    let (total_bytes, total_files) = measure(sources, cancel);
+    rep.progress.total_bytes = total_bytes;
+    rep.progress.total_files = total_files;
+    rep.tick(true);
+    File::create_new(out).at(out)?;
+    let result = (|| {
+        let mut w = ArchiveWriter::create(out).map_err(|e| invalid(out, e))?;
+        let mut stack: Vec<(PathBuf, String)> =
+            sources.iter().rev().map(|s| (s.clone(), s.file_name().unwrap_or_default().to_string_lossy().into_owned())).collect();
+        while let Some((path, name)) = stack.pop() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Error::Cancelled);
+            }
+            let meta = fs::symlink_metadata(&path).at(&path)?;
+            if meta.is_dir() {
+                w.push_archive_entry::<File>(ArchiveEntry::new_directory(&name), None).map_err(|e| invalid(out, e))?;
+                let mut children: Vec<_> = fs::read_dir(&path).at(&path)?.flatten().map(|e| e.path()).collect();
+                children.sort();
+                for c in children.into_iter().rev() {
+                    let child = format!("{name}/{}", c.file_name().unwrap_or_default().to_string_lossy());
+                    stack.push((c, child));
+                }
+            } else if meta.is_file() {
+                rep.progress.current = Some(path.clone());
+                let reader = Counted { inner: File::open(&path).at(&path)?, rep, cancel };
+                let r = w.push_archive_entry(ArchiveEntry::from_path(&path, name), Some(reader));
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(Error::Cancelled);
+                }
+                r.map_err(|e| invalid(&path, e))?;
+                rep.progress.done_files += 1;
+            }
+        }
+        w.finish().at(out)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(out);
+    }
+    result
+}
+
+fn extract_7z(archive: &Path, dest: &Path, rep: &mut Reporter, cancel: &AtomicBool) -> Result<Vec<String>> {
+    let reader = sevenz_rust2::ArchiveReader::open(archive, sevenz_rust2::Password::empty());
+    let total: u64 = match &reader {
+        Ok(r) => r.archive().files.iter().map(|f| f.size()).sum(),
+        Err(_) => 0,
+    };
+    drop(reader);
+    rep.progress.total_bytes = total;
+    rep.tick(true);
+    fs::create_dir(dest).at(dest)?;
+    let mut skipped = Vec::new();
+    let mut failure: Option<Error> = None;
+    let r = sevenz_rust2::decompress_file_with_extract_fn(archive, dest, |entry, data, _| {
+        if cancel.load(Ordering::Relaxed) {
+            failure = Some(Error::Cancelled);
+            return Ok(false);
+        }
+        let Some(rel) = safe_relative(entry.name()) else {
+            skipped.push(entry.name().to_owned());
+            return Ok(true);
+        };
+        let target = dest.join(rel);
+        let step = (|| -> Result<()> {
+            if entry.is_directory() {
+                fs::create_dir_all(&target).at(&target)
+            } else {
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent).at(parent)?;
+                }
+                rep.progress.current = Some(target.clone());
+                let mut out = BufWriter::new(File::create(&target).at(&target)?);
+                pump(data, &mut out, &target, rep, cancel)?;
+                out.flush().at(&target)?;
+                rep.progress.done_files += 1;
+                Ok(())
+            }
+        })();
+        match step {
+            Ok(()) => Ok(true),
+            Err(e) => {
+                failure = Some(e);
+                Ok(false)
+            }
+        }
+    });
+    if let Some(e) = failure {
+        return Err(e);
+    }
+    r.map_err(|e| invalid(archive, e))?;
+    Ok(skipped)
+}
+
+fn extract_tar(archive: &Path, dest: &Path, gz: bool, rep: &mut Reporter, cancel: &AtomicBool) -> Result<Vec<String>> {
+    let file = File::open(archive).at(archive)?;
+    rep.progress.total_bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
+    rep.tick(true);
+    let reader: Box<dyn Read> = if gz { Box::new(flate2::read::GzDecoder::new(file)) } else { Box::new(file) };
+    let mut tar = tar::Archive::new(reader);
+    fs::create_dir(dest).at(dest)?;
+    let mut skipped = Vec::new();
+    for entry in tar.entries().at(archive)? {
+        let mut entry = entry.at(archive)?;
+        let name = entry_name(&entry.path_bytes());
+        let kind = entry.header().entry_type();
+        // Links could point outside the folder: not extracted.
+        let Some(rel) = safe_relative(&name).filter(|_| kind.is_file() || kind.is_dir()) else {
+            skipped.push(name);
+            continue;
+        };
+        let target = dest.join(rel);
+        if kind.is_dir() {
+            fs::create_dir_all(&target).at(&target)?;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).at(parent)?;
+        }
+        rep.progress.current = Some(target.clone());
+        let mut out = BufWriter::new(File::create(&target).at(&target)?);
+        pump(&mut entry, &mut out, &target, rep, cancel)?;
+        out.flush().at(&target)?;
+        rep.progress.done_files += 1;
+    }
+    Ok(skipped)
+}
+
+/// rar and other formats: Windows' own tar.exe (libarchive) reads them.
+/// It refuses paths that leave the folder by itself.
+#[cfg(windows)]
+fn extract_with_system_tar(archive: &Path, dest: &Path, cancel: &AtomicBool) -> Result<Vec<String>> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let tar = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join(r"System32\tar.exe")).unwrap_or_else(|| "tar.exe".into());
+    fs::create_dir(dest).at(dest)?;
+    let mut child = std::process::Command::new(tar)
+        .arg("-xf")
+        .arg(archive)
+        .arg("-C")
+        .arg(dest)
+        .stderr(std::process::Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .at(archive)?;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::Cancelled);
+        }
+        if let Some(status) = child.try_wait().at(archive)? {
+            if status.success() {
+                return Ok(Vec::new());
+            }
+            let mut msg = String::new();
+            if let Some(mut e) = child.stderr.take() {
+                let _ = e.read_to_string(&mut msg);
+            }
+            return Err(invalid(archive, format!("展開できなかった: {}", msg.trim())));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+#[cfg(not(windows))]
+fn extract_with_system_tar(archive: &Path, _dest: &Path, _cancel: &AtomicBool) -> Result<Vec<String>> {
+    Err(invalid(archive, "この形式は展開できない"))
+}
+
+fn extract_zip(archive: &Path, dest: &Path, rep: &mut Reporter, cancel: &AtomicBool) -> Result<Vec<String>> {
     let file = File::open(archive).at(archive)?;
     let mut zip = ZipArchive::new(file).map_err(|e| zip_err(archive, e))?;
     let mut total = 0u64;

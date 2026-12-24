@@ -2,6 +2,8 @@
 // trash, each in a dialog of its own.
 
 import { $, el, invoke, toast, fmtSize, settings, saveSettings } from "./common.js";
+import { isDenied, retryElevated } from "./elevate.js";
+import { uiIcon } from "./icons.js";
 
 const base = (p) => String(p).split(/[\\/]/).filter(Boolean).pop() ?? String(p);
 const dirOf = (p) => { const s = String(p); const i = Math.max(s.lastIndexOf("\\"), s.lastIndexOf("/")); return i > 0 ? s.slice(0, i) : s; };
@@ -39,7 +41,7 @@ function dialog(id, title) {
   const tools = el("div", { class: "ld-tools" });
   d.replaceChildren(
     el("div", { class: "ld-head" }, el("h2", {}, title), tools,
-      el("button", { class: "ld-close", title: "閉じる (Esc)", onclick: () => d.close() }, "×")),
+      el("button", { class: "ld-close", title: "閉じる (Esc)", onclick: () => d.close() }, uiIcon("close"))),
     body);
   return { d, body, tools };
 }
@@ -66,8 +68,8 @@ export async function openHistory({ onChange }) {
     })) : el("p", { class: "ld-empty" }, "まだ何もしていない"));
   };
   tools.replaceChildren(
-    el("button", { onclick: async () => { await undoLast(); onChange(); refresh(); } }, "↶ 元に戻す"),
-    el("button", { onclick: async () => { await redoLast(); onChange(); refresh(); } }, "↷ やり直す"));
+    el("button", { onclick: async () => { await undoLast(); onChange(); refresh(); } }, "元に戻す"),
+    el("button", { onclick: async () => { await redoLast(); onChange(); refresh(); } }, "やり直す"));
   d.showModal();
   await refresh();
 }
@@ -132,12 +134,12 @@ export async function openTrash({ onChange }) {
 }
 
 /** Yes/no question. Resolves true for yes. */
-export function confirmDialog(title, detail, yes = "削除する") {
+export function confirmDialog(title, detail, yes = "削除", danger = yes === "削除") {
   return new Promise((resolve) => {
     const d = el("dialog", { class: "confirm" },
       el("form", { method: "dialog" },
         el("h2", {}, title), detail ? el("p", {}, detail) : null,
-        el("menu", {}, el("button", { value: "no" }, "やめる"), el("button", { value: "yes", class: "danger" }, yes))));
+        el("menu", {}, el("button", { value: "no" }, "キャンセル"), el("button", { value: "yes", class: danger ? "primary danger" : "primary" }, yes))));
     document.body.append(d);
     d.onclose = () => { resolve(d.returnValue === "yes"); d.remove(); };
     d.showModal();
@@ -153,18 +155,18 @@ export async function deleteItems(paths, { permanent = false } = {}) {
   if (permanent) {
     if (!(await confirmDialog(`${label}を完全に削除する？`, "ゴミ箱に入らず、元に戻せません。"))) return false;
     try { await invoke("delete_permanently", { paths }); toast(`${label}を完全に削除した`); }
-    catch (e) { toast("削除できなかった: " + e); }
+    catch (e) { if (!(isDenied(e) && (await retryElevated({ op: "delete", paths }, "削除")))) toast("削除できなかった: " + e); }
     return true;
   }
   if (settings.delete?.target === "recycle" && navigator.userAgent.includes("Windows")) {
     try { await invoke("recycle", { paths }); toast(`${label}を Windows のごみ箱へ移した`); }
-    catch (e) { toast("ごみ箱に送れなかった: " + e); }
+    catch (e) { if (!(isDenied(e) && (await retryElevated({ op: "delete", paths }, "削除")))) toast("Windows のごみ箱へ移せなかった: " + e); }
     return true;
   }
   try {
     await invoke("trash", { paths });
     toast(`${label}をゴミ箱へ移した`);
-  } catch (e) { toast("移動できなかった: " + e); }
+  } catch (e) { if (!(isDenied(e) && (await retryElevated({ op: "delete", paths }, "削除")))) toast("ゴミ箱へ移せなかった: " + e); }
   return true;
 }
 

@@ -14,7 +14,7 @@ let timer = null;
 export function initPreview(h) {
   hooks = { ...hooks, ...h };
   const pane = el("aside", { id: "preview" },
-    el("div", { class: "pv-grip", title: "ドラッグで幅を変える" }),
+    el("div", { class: "pv-grip" }),
     el("div", { class: "pv-body" }));
   $("main").append(pane);
   pane.querySelector(".pv-grip").addEventListener("pointerdown", startResize);

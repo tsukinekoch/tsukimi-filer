@@ -39,6 +39,10 @@ pub struct EntryInfo {
     pub created_unix_ms: Option<u64>,
     /// Dotfiles, and files with the Windows hidden or system attribute.
     pub hidden: bool,
+    /// Cloud files (OneDrive and others): "online" when only in the cloud,
+    /// "pinned" when set to always stay on this PC.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cloud: Option<&'static str>,
 }
 
 /// The start of a file as text, for the preview pane.
@@ -231,6 +235,21 @@ impl Engine {
         cancel: &AtomicBool,
         sink: &(dyn Fn(&Progress) + Sync),
     ) -> Result<ArchiveOutcome> {
+        self.compress_as(sources, dest_zip, "zip", actor, cancel, sink)
+    }
+
+    /// Like [`Engine::compress`]; `format` ("zip" or "7z") names the
+    /// default output. A given `dest` decides by its own extension.
+    pub fn compress_as(
+        &self,
+        sources: &[PathBuf],
+        dest_zip: Option<&Path>,
+        format: &str,
+        actor: Actor,
+        cancel: &AtomicBool,
+        sink: &(dyn Fn(&Progress) + Sync),
+    ) -> Result<ArchiveOutcome> {
+        let ext = if format == "7z" { "7z" } else { "zip" };
         let mut srcs = Vec::new();
         for s in sources {
             srcs.push(self.scope.existing(s)?);
@@ -244,7 +263,7 @@ impl Engine {
                     true => first.file_name().unwrap_or_default().to_string_lossy().into_owned(),
                     false => crate::transfer::split_name(&first.file_name().unwrap_or_default().to_string_lossy(), false).0.to_owned(),
                 };
-                let name = crate::transfer::name_or_free(dir, &format!("{stem}.zip"), false);
+                let name = crate::transfer::name_or_free(dir, &format!("{stem}.{ext}"), false);
                 self.writable_target(&dir.join(name))?
             }
         };
@@ -276,7 +295,7 @@ impl Engine {
             None => {
                 let dir = archive.parent().ok_or_else(|| Error::InvalidPath(display(&archive)))?;
                 let file = archive.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                let stem = crate::transfer::split_name(&file, false).0.to_owned();
+                let stem = crate::archive::archive_stem(&file).to_owned();
                 let name = crate::transfer::name_or_free(dir, &stem, true);
                 self.writable_target(&dir.join(name))?
             }
@@ -787,6 +806,11 @@ fn ensure_free(path: &Path) -> Result<()> {
     }
 }
 
+/// Details of one path, as a folder listing shows them.
+pub fn entry_info(path: &Path) -> EntryInfo {
+    info(path.to_owned(), fs::symlink_metadata(path).ok())
+}
+
 pub(crate) fn info(path: PathBuf, meta: Option<fs::Metadata>) -> EntryInfo {
     let name = path
         .file_name()
@@ -807,6 +831,7 @@ pub(crate) fn info(path: PathBuf, meta: Option<fs::Metadata>) -> EntryInfo {
         modified_unix_ms: meta.as_ref().and_then(|m| ms(m.modified())),
         created_unix_ms: meta.as_ref().and_then(|m| ms(m.created())),
         hidden: name.starts_with('.') || meta.as_ref().is_some_and(win_hidden),
+        cloud: meta.as_ref().and_then(cloud_state),
         name,
         kind,
     }
@@ -848,6 +873,29 @@ fn win_hidden(m: &fs::Metadata) -> bool {
 #[cfg(not(windows))]
 fn win_hidden(_: &fs::Metadata) -> bool {
     false
+}
+
+#[cfg(windows)]
+pub(crate) fn cloud_state(m: &fs::Metadata) -> Option<&'static str> {
+    use std::os::windows::fs::MetadataExt;
+    const OFFLINE: u32 = 0x1000;
+    const RECALL_ON_OPEN: u32 = 0x40000;
+    const PINNED: u32 = 0x80000;
+    const UNPINNED: u32 = 0x100000;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x400000;
+    let a = m.file_attributes();
+    if a & PINNED != 0 {
+        Some("pinned")
+    } else if a & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS | UNPINNED) != 0 {
+        Some("online")
+    } else {
+        None
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn cloud_state(_: &fs::Metadata) -> Option<&'static str> {
+    None
 }
 
 /// Rename, falling back to copy + delete when the target is on another drive.

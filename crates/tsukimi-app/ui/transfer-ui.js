@@ -2,7 +2,9 @@
 // and cancel. All disk work happens in background jobs; this file only
 // starts them and draws their progress.
 
-import { $, el, invoke, settings, saveSettings, toast, fmtSize, baseName, parentOf } from "./common.js";
+import { $, el, invoke, settings, saveSettings, toast, fmtSize, baseName, parentOf, isVirtual } from "./common.js";
+import { isDenied, retryElevated } from "./elevate.js";
+import { uiIcon } from "./icons.js";
 
 const listen = window.__TAURI__.event.listen;
 export const DEFAULT_DUP = "{name} ({n}){ext}";
@@ -38,6 +40,7 @@ export async function copyToClipboard(entries, cut) {
 }
 
 export async function paste(dest) {
+  if (isVirtual(dest)) return toast("ここには貼り付けられない");
   let clip;
   try { clip = await invoke("clipboard_get"); } catch (e) { return toast("クリップボードを読めなかった: " + e); }
   if (!clip.paths.length) return toast("貼り付けるファイルがない");
@@ -54,6 +57,7 @@ export async function paste(dest) {
 // ---------- transfer ----------
 /** Returns true if a job was started. */
 export async function transfer(sources, dest, mode) {
+  if (isVirtual(dest)) { toast("ここには置けない"); return false; }
   sources = sources.filter((p) => !(mode === "move" && parentOf(p) === dest));
   if (!sources.length) return false;
   let plan;
@@ -64,7 +68,8 @@ export async function transfer(sources, dest, mode) {
     conflict = await askConflict(plan.conflicts, dest);
     if (!conflict) return false;
   }
-  await invoke("start_transfer", { sources, dest, mode, conflict });
+  const id = await invoke("start_transfer", { sources, dest, mode, conflict });
+  started.set(id, { dest, mode });
   return true;
 }
 
@@ -79,7 +84,7 @@ function askConflict(names, dest) {
           el("input", { id: "cf-template", spellcheck: "false", autocomplete: "off" })),
         el("div", { class: "cf-help" }, "{name} 元の名前、{n} 番号、{ext} 拡張子。例：{name} ({n}){ext} → 写真 (1).jpg ／ {name}_{n}{ext} → 写真_1.jpg"),
         el("menu", {},
-          el("button", { value: "cancel" }, "やめる"),
+          el("button", { value: "cancel" }, "キャンセル"),
           el("button", { value: "skip" }, "スキップ"),
           el("button", { value: "replace" }, "置き換える"),
           el("button", { value: "keep", class: "primary" }, "両方残す"))));
@@ -108,8 +113,17 @@ function askConflict(names, dest) {
 }
 
 // ---------- job panel ----------
+const started = new Map(); // job id -> { dest, mode }
+
 function finished(j) {
   const o = j.outcome ?? {};
+  const info = started.get(j.id);
+  started.delete(j.id);
+  const denied = (o.errors ?? []).filter(([, msg]) => isDenied(msg)).map(([p]) => p);
+  if (info && denied.length) {
+    retryElevated({ op: info.mode, paths: denied, dest: info.dest }, info.mode === "move" ? "移動" : "コピー")
+      .then((ran) => ran && onChange({ refresh: true }));
+  }
   if (j.state === "failed") toast(`${j.title}：失敗した（${j.error}）`);
   else if (j.state === "cancelled" && (j.kind === "zip" || j.kind === "unzip")) toast(`${j.title}：途中でやめた（作りかけは消した）`);
   else if (j.state === "cancelled") toast(`${j.title}：途中でやめた`);
@@ -143,7 +157,7 @@ function renderJobs() {
     return el("div", { class: "job " + j.state },
       el("div", { class: "job-head" },
         el("span", { class: "job-title" }, j.title),
-        j.state === "running" ? el("button", { title: "中止", onclick: () => invoke("cancel_job", { id: j.id }) }, "✕") : el("span", { class: "job-state" }, status)),
+        j.state === "running" ? el("button", { title: "中止", onclick: () => invoke("cancel_job", { id: j.id }) }, uiIcon("close")) : el("span", { class: "job-state" }, status)),
       el("div", { class: "bar" }, el("div", { style: `width:${pct}%` })),
       el("div", { class: "job-meta" },
         `${fmtSize(p.done_bytes)} / ${fmtSize(p.total_bytes)} ・ ${p.done_files} / ${p.total_files} 個${speed}`),

@@ -273,7 +273,9 @@ impl Query {
             }
         }
         // Content filters need a readable file of reasonable size.
-        self.content.is_empty() || (!is_dir && meta.is_some_and(|m| m.len() <= CONTENT_MAX))
+        // Cloud-only files are skipped: reading them would download them.
+        self.content.is_empty()
+            || (!is_dir && meta.is_some_and(|m| m.len() <= CONTENT_MAX && crate::engine::cloud_state(m) != Some("online")))
     }
 
     fn matches_content(&self, path: &Path, cancel: &AtomicBool) -> bool {

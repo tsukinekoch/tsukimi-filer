@@ -4,15 +4,18 @@
 // One canvas over the window, ignoring the mouse. Kept cheap: sprites are
 // drawn once and stamped, at most 30 frames a second (15 when the window
 // is not focused or on battery), and nothing runs while the window is
-// hidden. The amount is off / small / mid / large.
+// hidden. The amount is a number from 0 (off) to 1 (a lot).
 
 import { $ } from "./common.js";
 
-export const AMOUNTS = [["off", "オフ"], ["small", "小"], ["mid", "中"], ["large", "大"]];
-const SCALE = { off: 0, small: 0.45, mid: 1, large: 2 };
+// Settings from before the slider: off / small / mid / large.
+const LEGACY = { off: 0, small: 0.2, mid: 0.42, large: 0.83 };
+/** 0..1 from a saved setting (number or old word). */
+export const amountValue = (a) => Math.max(0, Math.min(1, typeof a === "number" ? a : LEGACY[a] ?? 0.42));
+const scale = () => amount * 2.4;
 
 let kind = null;      // which effect
-let amount = "mid";
+let amount = 0.42;
 let canvas, ctx, w = 0, h = 0, dpr = 1;
 let parts = [];
 let extras = {};      // per-effect state (stars, clouds, beams)
@@ -104,7 +107,7 @@ const EFFECTS = {
       extras.star = glow("rgba(255,246,218,1)", 10);
       extras.big = glow("rgba(245,214,120,1)", 16);
       extras.cloud = cloud();
-      const n = Math.round(60 * area() * SCALE[amount]);
+      const n = Math.round(60 * area() * scale());
       extras.stars = Array.from({ length: n }, () => ({ x: rand(0, w), y: rand(0, h), s: rand(0.4, 1.1), ph: rand(0, 6.28), sp: rand(0.6, 1.8), big: Math.random() < 0.12 }));
       extras.shoot = null; extras.nextShoot = rand(6, 14);
     },
@@ -123,7 +126,7 @@ const EFFECTS = {
       extras.nextShoot -= dt;
       if (!extras.shoot && extras.nextShoot <= 0) {
         extras.shoot = { x: rand(w * 0.2, w), y: rand(0, h * 0.4), t: 0 };
-        extras.nextShoot = rand(10, 25) / Math.max(SCALE[amount], 0.3);
+        extras.nextShoot = rand(10, 25) / Math.max(scale(), 0.3);
       }
       const sh = extras.shoot;
       if (sh) {
@@ -143,7 +146,7 @@ const EFFECTS = {
     per: 7,
     setup() {
       extras.sprites = ["#9fd77f", "#7fbf5f", "#c9b26a", "#d9a441"].map(leaf);
-      const n = Math.max(1, Math.round(3 * Math.sqrt(SCALE[amount])));
+      const n = Math.max(1, Math.round(3 * Math.sqrt(scale())));
       extras.beams = Array.from({ length: n }, (_, i) => ({ x: (i + 0.5) / n * w * 0.9, wd: rand(60, 140), ph: rand(0, 6.28), sp: rand(0.15, 0.35) }));
     },
     spawn(p, initial) {
@@ -242,7 +245,7 @@ function rebuild() {
   for (let i = 0; i < n; i++) { const p = {}; fx.spawn(p, true); parts.push(p); }
 }
 
-const target = () => Math.round(EFFECTS[kind].per * area() * SCALE[amount]);
+const target = () => Math.round(EFFECTS[kind].per * area() * scale());
 
 function frame(now) {
   raf = 0;
@@ -275,12 +278,13 @@ function draw(dt) {
   ctx.globalAlpha = 1;
 }
 
-const running = () => !!kind && amount !== "off" && !document.hidden;
+const on = () => !!kind && amount > 0.01;
+const running = () => on() && !document.hidden;
 
 function kick() {
-  canvas.hidden = !running() && !(kind && amount !== "off");
+  canvas.hidden = !on();
   if (running() && !raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
-  if (!kind || amount === "off") ctx?.clearRect(0, 0, w, h);
+  if (!on()) ctx?.clearRect(0, 0, w, h);
 }
 
 /** Which effect a theme gets. */
@@ -296,17 +300,23 @@ export function setAmbient(themeId, base, amt) {
   ctx ??= canvas.getContext("2d");
   const next = effectFor(themeId, base);
   accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || accent;
-  if (next === kind && amt === amount) return kick();
-  kind = next; amount = amt;
-  if (amount !== "off") rebuild(); else parts = [];
+  const value = amountValue(amt);
+  if (next === kind && value === amount) return kick();
+  const sameKind = next === kind && parts.length > 0;
+  kind = next; amount = value;
+  if (!on()) parts = [];
+  // Same effect, new amount (the slider moving): keep what is on screen,
+  // the loop adds or drops pieces; only the fixed parts are redone.
+  else if (sameKind) EFFECTS[kind].setup();
+  else rebuild();
   kick();
 }
 
 /** Default amount: mid, or off when the system asks for less motion. */
-export const defaultAmount = () => (reducedMotion.matches ? "off" : "mid");
+export const defaultAmount = () => (reducedMotion.matches ? 0 : 0.42);
 
 document.addEventListener("visibilitychange", kick);
-addEventListener("resize", () => { if (kind && amount !== "off") rebuild(); });
+addEventListener("resize", () => { if (on()) rebuild(); });
 navigator.getBattery?.().then((b) => {
   const upd = () => { onBattery = !b.charging; };
   upd(); b.addEventListener("chargingchange", upd);

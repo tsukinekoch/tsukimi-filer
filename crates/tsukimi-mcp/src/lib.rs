@@ -61,13 +61,15 @@ pub struct ReadTextArgs {
 pub struct CompressArgs {
     /// Absolute paths, all in the same folder.
     pub paths: Vec<String>,
-    /// Absolute path of the zip to write (optional).
+    /// Absolute path of the archive to write (optional). Ending in .7z makes a 7z.
     pub dest: Option<String>,
+    /// "zip" (default) or "7z", for the name chosen when `dest` is not given.
+    pub format: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ExtractArgs {
-    /// Absolute path of the zip.
+    /// Absolute path of the archive (zip, 7z, tar, tar.gz; on Windows also rar and others).
     pub archive: String,
     /// Absolute path of the folder to create (optional).
     pub dest: Option<String>,
@@ -329,20 +331,21 @@ impl TsukimiServer {
     }
 
     #[tool(
-        description = "Zip files and folders that are in one folder. Without `dest`, the zip goes next to them, named after the first one (numbered if taken). Undo sends the zip to the trash.",
+        description = "Compress files and folders that are in one folder into a zip or 7z. Without `dest`, the archive goes next to them, named after the first one (numbered if taken). Undo sends it to the trash.",
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false)
     )]
     async fn compress(&self, Parameters(a): Parameters<CompressArgs>) -> CallToolResult {
         self.run(move |e, who| {
             let srcs: Vec<PathBuf> = a.paths.iter().map(PathBuf::from).collect();
             let dest = a.dest.map(PathBuf::from);
-            e.compress(&srcs, dest.as_deref(), who.clone(), &AtomicBool::new(false), &|_| {})
+            let format = a.format.as_deref().unwrap_or("zip");
+            e.compress_as(&srcs, dest.as_deref(), format, who.clone(), &AtomicBool::new(false), &|_| {})
         })
         .await
     }
 
     #[tool(
-        description = "Extract a zip into a new folder. Without `dest`, the folder goes next to the zip, named after it (numbered if taken). Entries whose names would escape the folder are skipped and listed. Undo sends the folder to the trash.",
+        description = "Extract an archive (zip, 7z, tar, tar.gz; on Windows also rar and others) into a new folder. Without `dest`, the folder goes next to the archive, named after it (numbered if taken). Entries whose names would escape the folder are skipped and listed. Undo sends the folder to the trash.",
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false)
     )]
     async fn extract(&self, Parameters(a): Parameters<ExtractArgs>) -> CallToolResult {

@@ -10,17 +10,18 @@
 // 4. Large folders are rendered virtually: only visible rows exist in the DOM.
 
 import {
-  $, el, invoke, convertFileSrc, parentOf, join, baseName, crumbsOf, fmtSize, fmtDate, toast, ask,
+  $, el, invoke, convertFileSrc, parentOf, join, baseName, crumbsOf, isVirtual, VIRTUAL, fmtSize, fmtDate, toast, ask,
   showMenu, settings, loadSettings, saveSettings,
 } from "./common.js";
-import { iconFor, extOf, IMAGE_EXTS } from "./icons.js";
-import { initSidebar, renderSidebar, pinMenu } from "./sidebar.js";
+import { iconFor, extOf, IMAGE_EXTS, uiIcon } from "./icons.js";
+import { initSidebar, renderSidebar, pinMenu, setPlaces, mapNetworkDrive } from "./sidebar.js";
 import { beginDrag, registerDropZone, dropMode, modeLabel, initExternalDrops } from "./dnd.js";
 import { applyLook, openAppearance, setBackgroundImage } from "./appearance.js";
 import { openBatchRename } from "./rename-dialog.js";
 import { initTransfers, copyToClipboard, paste, transfer, cutPaths } from "./transfer-ui.js";
 import { openHistory, openTrash, undoLast, redoLast, deleteItems, setDeleteTarget } from "./history-ui.js";
 import { typeName, groupOf, GROUPS } from "./types.js";
+import { isDenied, retryElevated } from "./elevate.js";
 import { initPreview, updatePreview, togglePreview } from "./preview.js";
 import { newWindow, openSystemDialog, syncSystemSettings } from "./system-ui.js";
 import { clampZoom, wheelFactor, metrics, textScale, anchoredScrollTop } from "./zoom.js";
@@ -36,7 +37,8 @@ let sizeRunning = 0;
 const tab = () => state.tabs.find((t) => t.id === state.active);
 const mode = () => settings.view.mode;
 const zoomOf = (m = mode()) => clampZoom(m, settings.view.zoom?.[m] ?? 1);
-const rowH = () => metrics("details", zoomOf("details")).row;
+const spacingOf = (m = mode()) => settings.view.spacing?.[m === "details" ? "details" : "boxes"];
+const rowH = () => metrics("details", zoomOf("details"), spacingOf("details")).row;
 
 // ---------- tabs ----------
 function newTab(path, activate = true) {
@@ -85,11 +87,13 @@ function navigate(t, path, { push = true } = {}) {
   if (t.id === state.active) { $("list").scrollTop = 0; renderAll(); }
 }
 
-async function load(t, { keepSelection = false } = {}) {
+async function load(t, { keepSelection = false, quiet = false } = {}) {
   const seq = ++t.seq;
   const path = t.path;
-  t.status = "loading"; t.error = null;
-  if (t.id === state.active) renderTabs();
+  if (!quiet) {
+    t.status = "loading"; t.error = null;
+    if (t.id === state.active) renderTabs();
+  }
   try {
     const entries = await invoke("list_dir", { path });
     if (seq !== t.seq || !state.tabs.includes(t)) return; // stale (rule 2)
@@ -100,7 +104,9 @@ async function load(t, { keepSelection = false } = {}) {
     if (seq !== t.seq || !state.tabs.includes(t)) return;
     t.entries = []; t.status = "error"; t.error = String(e);
   }
+  const atCursor = keepSelection ? t.view?.[t.cursor]?.path : null;
   rebuildView(t);
+  if (atCursor) { const i = t.view.findIndex((x) => x.path === atCursor); if (i >= 0) t.cursor = i; }
   if (t.id === state.active) { renderAll(); queueSizes(t); }
   else renderTabs();
 }
@@ -135,6 +141,8 @@ function rebuildView(t) {
   const gkey = settings.view.group ?? "none";
   const gOf = new Map();
   if (gkey !== "none") for (const e of items) gOf.set(e, groupOf(gkey, e, size));
+  // Recent files keep their order (newest first) unless sorted by a column.
+  if (t.path === VIRTUAL.recent && !t.sorted) { t.view = items; t.groups = [{ start: 0, end: items.length, label: null }]; t.cursor = Math.min(t.cursor, Math.max(0, items.length - 1)); return; }
   t.view = [...items].sort((a, b) => {
     if (gkey !== "none") {
       const [ra, la] = gOf.get(a), [rb, lb] = gOf.get(b);
@@ -210,18 +218,27 @@ function columns(t) {
   if (show.type) cols.push(["type", "種類", c.type ?? 130]);
   cols.push(["modified", "更新日時", c.modified]);
   if (show.created) cols.push(["created", "作成日時", c.created ?? 150]);
-  if (t.search) cols.push(["location", "場所", c.location]);
+  if (t.search || t.path === VIRTUAL.recent) cols.push(["location", "場所", c.location]);
   return cols;
 }
 
+const NAME_MIN = 120;
 function applyColumns(t) {
   const cols = columns(t);
   // Widths are stored at 100%. The short columns grow with the details
   // zoom so sizes and dates are not cut off; the name column keeps its
   // width (long names already end in "…") so the row still fits.
   const z = zoomOf("details");
-  const px = ([key, , w]) => Math.round(key === "name" ? w : w * z);
+  const scaled = ([key, , w]) => Math.round(key === "name" ? w : w * z);
+  // When the pane is narrow, the name column gives up width first so the
+  // other columns stay in view; it scrolls sideways only below NAME_MIN.
+  const others = cols.reduce((n, c) => n + (c[0] === "name" ? 0 : scaled(c)), 0);
+  // clientWidth is rounded; keep 2px spare so a fractional width does not scroll.
+  const room = $("list").clientWidth - others - 2;
+  const px = (c) => (c[0] === "name" && room > 0 ? Math.max(Math.min(scaled(c), room), Math.min(NAME_MIN, scaled(c))) : scaled(c));
   $("view").style.setProperty("--cols", cols.map((c) => px(c) + "px").join(" ") + " 1fr");
+  // Rows end with the last column: the space to the right is background.
+  $("view").style.setProperty("--roww", cols.reduce((n, c) => n + px(c), 0) + "px");
 }
 
 // Where each item goes, with a heading above every group. Without
@@ -271,9 +288,9 @@ function layout(t) {
 
 function gridMetrics() {
   const list = $("list");
-  const { w, h } = metrics(mode(), zoomOf());
+  const { w, h, tw, th } = metrics(mode(), zoomOf(), spacingOf());
   const perRow = Math.max(1, Math.floor((list.clientWidth - 2 * GRID_PAD) / w));
-  return { w, h, perRow };
+  return { w, h, tw, th, perRow };
 }
 
 // ---------- rendering ----------
@@ -282,12 +299,32 @@ function renderAll() {
   updatePreview(cursorEntry(tab()));
 }
 
+// ---------- live folders ----------
+// The backend watches the folders the tabs show and says when one changed.
+let watchedKey = "";
+function syncWatches() {
+  const paths = [...new Set(state.tabs.map((t) => t.path).filter(Boolean))];
+  const key = paths.join("\n");
+  if (key === watchedKey) return;
+  watchedKey = key;
+  invoke("watch_dirs", { paths }).catch(() => {});
+}
+
+function onDirChanged(dir) {
+  for (let p = dir; p; p = parentOf(p)) sizeCache.delete(p);
+  for (const t of state.tabs) {
+    if (t.path !== dir || t.search) continue;
+    load(t, { keepSelection: true, quiet: true });
+  }
+}
+
 function renderTabs() {
+  syncWatches();
   $("tabs").replaceChildren(...state.tabs.map((t) => {
     const e = el("div", { class: "tab" + (t.id === state.active ? " active" : ""), title: t.path, dataset: { tab: t.id } },
       el("span", { class: "title" }, (t.search ? "🔍 " : "") + baseName(t.path)),
       t.status === "loading" || t.search?.status === "loading" ? el("span", { class: "busy" }) : null,
-      el("button", { class: "close", title: "閉じる (Ctrl+W)", onclick: () => closeTab(t.id) }, "✕"));
+      el("button", { class: "close", title: "閉じる (Ctrl+W)", onclick: () => closeTab(t.id) }, uiIcon("close")));
     e.onmousedown = (ev) => {
       if (ev.button === 1) { ev.preventDefault(); closeTab(t.id); }
       else if (ev.button === 0 && !ev.target.closest(".close")) activate(t.id);
@@ -320,7 +357,7 @@ function renderList() {
     applyColumns(t);
     $("header").replaceChildren(...columns(t).map(([key, label]) => {
       const h = el("div", { dataset: { sort: key, col: key }, class: settings.sort.key === key ? "sorted" + (settings.sort.desc ? " desc" : "") : "" },
-        label, el("span", { class: "grip", dataset: { col: key }, title: "ドラッグで幅を変える" }));
+        label, el("span", { class: "grip", dataset: { col: key } }));
       return h;
     }));
   }
@@ -368,9 +405,15 @@ function sizeText(e) {
   return { text: s ? fmtSize(s.bytes) : "—" };
 }
 
+// OneDrive and other cloud files: only online, or kept on this PC.
+function cloudMark(e) {
+  if (!e.cloud) return null;
+  return el("span", { class: "cloud " + e.cloud, title: e.cloud === "online" ? "オンラインのみ" : "常にこの PC に保存" }, e.cloud === "online" ? "☁" : "●");
+}
+
 function cellFor(key, e, t) {
   switch (key) {
-    case "name": return el("div", { class: "namecell" }, iconFor(e), nameCell(e, "name"));
+    case "name": return el("div", { class: "namecell" }, iconFor(e), nameCell(e, "name"), cloudMark(e));
     case "size": { const sz = sizeText(e); return el("div", { class: "size" + (sz.pending ? " pending" : "") }, sz.text); }
     case "type": return el("div", { class: "type" }, typeName(e));
     case "modified": return el("div", { class: "modified" }, fmtDate(e.modified_unix_ms));
@@ -426,10 +469,10 @@ function renderRows() {
       const tile = el("div", { class: "tile " + cls, dataset: { index: i }, title: e.path },
         thumbFor(e), nameCell(e, "label"),
         mode() === "large" ? el("div", { class: "meta" }, sizeText(e).text) : null);
-      tile.style.left = p.x + "px";
-      tile.style.top = p.y + "px";
-      tile.style.width = L.w - 6 + "px";
-      tile.style.height = L.h - 6 + "px";
+      tile.style.left = p.x + Math.round((L.w - L.tw) / 2) + "px";
+      tile.style.top = p.y + Math.round((L.h - L.th) / 2) + "px";
+      tile.style.width = L.tw + "px";
+      tile.style.height = L.th + "px";
       frag.append(tile);
     }
   }
@@ -441,15 +484,15 @@ function renderStatus() {
   const parts = [];
   if (t.search) {
     const s = t.search;
-    parts.push(s.status === "loading" ? `「${s.query}」を検索中…` : `「${s.query}」${t.view.length} 件${s.truncated ? "（多すぎるので途中まで）" : ""}`);
+    parts.push(s.status === "loading" ? `「${s.query}」を検索中…` : `「${s.query}」${t.view.length} 個${s.truncated ? "（多すぎるので途中まで）" : ""}`);
   } else {
-    parts.push(t.filter ? `${t.view.length} / ${t.entries.length} 項目` : `${t.view.length} 項目`);
+    parts.push(t.filter ? `${t.view.length} / ${t.entries.length} 個` : `${t.view.length} 個`);
   }
   if (t.hiddenCount) parts.push(`隠し ${t.hiddenCount} 個`);
   if (t.selected.size) {
     let bytes = 0;
     for (const e of t.view) if (t.selected.has(e.path)) bytes += e.kind === "dir" ? sizeCache.get(e.path)?.bytes ?? 0 : e.size ?? 0;
-    parts.push(`${t.selected.size} 個選択 (${fmtSize(bytes)})`);
+    parts.push(`${t.selected.size} 個選択（${fmtSize(bytes)}）`);
   }
   if (sizeQueue.length || sizeRunning) parts.push(`容量を計算中… 残り ${sizeQueue.length + sizeRunning}`);
   $("status").textContent = parts.join("　");
@@ -484,25 +527,33 @@ async function renameItems() {
     return openBatchRename(items, t.search ? items : t.entries, [...parents][0], refreshAll);
   }
   const e = items[0];
-  const name = await ask("新しい名前", e.name);
+  const name = await ask("新しい名前", e.name, "変更");
   if (!name || name === e.name) return;
   try { await invoke("rename", { path: e.path, newName: name }); }
-  catch (err) { toast("名前を変えられなかった: " + err); }
+  catch (err) {
+    if (isDenied(err)) await retryElevated({ op: "rename", path: e.path, name }, "名前の変更");
+    else toast("名前を変えられなかった: " + err);
+  }
   refreshAll();
 }
 
 async function newFolder() {
   const t = tab();
-  const name = await ask("新しいフォルダの名前", "新しいフォルダ");
+  if (isVirtual(t.path)) return;
+  const name = await ask("新しいフォルダの名前", "新しいフォルダ", "作成");
   if (!name) return;
   try { await invoke("mkdir", { path: join(t.path, name) }); }
-  catch (err) { toast("作れなかった: " + err); }
+  catch (err) {
+    if (isDenied(err)) await retryElevated({ op: "mkdir", dest: t.path, name }, "フォルダの作成");
+    else toast("作れなかった: " + err);
+  }
   refreshAll();
 }
 
 async function newFile() {
   const t = tab();
-  const name = await ask("新しいファイルの名前", "新しいテキスト ドキュメント.txt");
+  if (isVirtual(t.path)) return;
+  const name = await ask("新しいファイルの名前", "新しいテキスト ドキュメント.txt", "作成");
   if (!name) return;
   try { await invoke("create_file", { path: join(t.path, name) }); }
   catch (err) { toast("作れなかった: " + err); }
@@ -527,7 +578,8 @@ function toggleHidden() {
   toast(settings.view.showHidden ? "隠しファイルを表示中" : "隠しファイルを隠した");
 }
 
-const isZip = (e) => e.kind === "file" && extOf(e.name) === "zip";
+const ARCHIVE = /\.(zip|7z|rar|tar|tgz|tar\.gz|tar\.xz|tar\.bz2|cab|lzh|iso)$/i;
+const isZip = (e) => e.kind === "file" && ARCHIVE.test(e.name) && (IS_WINDOWS || /\.(zip|7z|tar|tgz|tar\.gz)$/i.test(e.name));
 
 async function undo() { await undoLast(); refreshAll(); }
 async function redo() { await redoLast(); refreshAll(); }
@@ -536,7 +588,7 @@ function historyMenu(ev) {
   const r = ev.currentTarget.getBoundingClientRect();
   const recycle = settings.delete?.target === "recycle";
   showMenu(r.left, r.bottom + 4, [
-    { label: "履歴を見る…", action: () => openHistory({ onChange: refreshAll }) },
+    { label: "履歴…", action: () => openHistory({ onChange: refreshAll }) },
     { label: "Tsukimi のゴミ箱の中身…", action: () => openTrash({ onChange: refreshAll }) },
     IS_WINDOWS ? "-" : null,
     IS_WINDOWS ? { header: "Delete キーで消したものの行き先" } : null,
@@ -680,12 +732,13 @@ function itemMenu(ev, e) {
     "-",
     { label: many ? `${items.length} 件の名前を一括変更` : "名前の変更", key: "F2", action: renameItems },
     { label: "zip に圧縮", action: () => invoke("start_compress", { sources: items.map((x) => x.path) }) },
-    items.every(isZip) ? { label: items.length > 1 ? `${items.length} 個の zip をそれぞれ展開` : "ここに展開", action: () => items.forEach((x) => invoke("start_extract", { archive: x.path })) } : null,
+    { label: "7z に圧縮", action: () => invoke("start_compress", { sources: items.map((x) => x.path), format: "7z" }) },
+    items.every(isZip) ? { label: items.length > 1 ? `${items.length} 個をそれぞれ展開` : "ここに展開", action: () => items.forEach((x) => invoke("start_extract", { archive: x.path })) } : null,
     !t.search ? { label: "ショートカットを作成", action: () => createShortcuts(items, t.path) } : null,
     { label: settings.delete?.target === "recycle" && IS_WINDOWS ? "Windows のごみ箱へ" : "ゴミ箱へ", key: "Delete", action: () => trashSelected() },
     { label: "完全に削除…", key: "Shift+Delete", action: () => trashSelected(true) },
     "-",
-    e.kind === "dir" ? { label: "サイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, e.path) } : null,
+    items.length === 1 ? { label: "サイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, e.path, e.kind === "dir" ? "dir" : "file") } : null,
     isImage ? { label: "背景画像にする", action: () => setBackgroundImage(e.path) } : null,
     { label: "パスをコピー", action: () => navigator.clipboard.writeText(items.map((x) => x.path).join("\r\n")).then(() => toast("パスをコピーした")) },
     IS_WINDOWS ? "-" : null,
@@ -696,6 +749,13 @@ function itemMenu(ev, e) {
 
 function backgroundMenu(ev) {
   const t = tab();
+  if (t.path === VIRTUAL.network) {
+    return showMenu(ev.clientX, ev.clientY, [
+      { label: "ネットワークドライブの割り当て…", action: mapNetworkDrive },
+      { label: "再読み込み", key: "F5", action: refreshAll },
+    ]);
+  }
+  if (isVirtual(t.path)) return showMenu(ev.clientX, ev.clientY, [{ label: "再読み込み", key: "F5", action: refreshAll }]);
   showMenu(ev.clientX, ev.clientY, [
     { label: "貼り付け", key: "Ctrl+V", action: () => paste(t.path) },
     "-",
@@ -727,7 +787,7 @@ function backgroundMenu(ev) {
 
 // ---------- events ----------
 $("list").addEventListener("scroll", () => { $("header").scrollLeft = $("list").scrollLeft; scheduleRows(); }, { passive: true });
-new ResizeObserver(() => { if (mode() !== "details") renderList(); else scheduleRows(); }).observe($("list"));
+new ResizeObserver(() => { if (mode() !== "details") renderList(); else { applyColumns(tab()); scheduleRows(); } }).observe($("list"));
 
 const itemAt = (target) => target.closest(".row, .tile");
 
@@ -767,9 +827,13 @@ function dragIcon(e) {
   return iconFor(e);
 }
 
+// Where a press drags the item instead of drawing a selection box: a box,
+// or the icon and name of a row (like Explorer, the rest of a row draws).
+const onItemBody = (target) => !!(target.closest(".tile") || target.closest(".row .namecell .name, .row .namecell .icon"));
+
 // Dragging files: starts after a few pixels, so clicks stay clicks.
 $("rows").addEventListener("pointerdown", (ev) => {
-  if (ev.button !== 0 || !itemAt(ev.target) || ev.detail >= 2) return;
+  if (ev.button !== 0 || !itemAt(ev.target) || !onItemBody(ev.target) || ev.detail >= 2) return;
   beginDrag(ev, () => {
     const t = tab();
     const items = targets(t);
@@ -853,6 +917,73 @@ $("list").addEventListener("contextmenu", (ev) => {
 $("list").addEventListener("mousedown", (ev) => {
   if (ev.button === 0 && !itemAt(ev.target) && !ev.ctrlKey && !ev.shiftKey) { tab().selected.clear(); scheduleRows(); }
 });
+
+// ---------- selection box (drag on empty space) ----------
+// Works on the layout, not on the rows on screen, so items scrolled out
+// of view are selected too. Ctrl/Shift add to the selection; Ctrl turns
+// items already selected off, like Explorer. Near the top or bottom edge
+// the list scrolls.
+let boxJustEnded = false;
+$("list").addEventListener("click", (ev) => { if (boxJustEnded) { ev.stopPropagation(); ev.preventDefault(); } }, true);
+$("list").addEventListener("pointerdown", (ev) => {
+  if (ev.button !== 0 || ev.detail >= 2 || onItemBody(ev.target) || ev.target.closest(".group-head, .grip")) return;
+  const list = $("list"), t = tab();
+  if (ev.offsetX > list.clientWidth) return; // the scrollbar
+  const at = (x, y) => { const r = list.getBoundingClientRect(); return [x - r.left + list.scrollLeft, y - r.top + list.scrollTop]; };
+  const [sx, sy] = at(ev.clientX, ev.clientY);
+  const base = new Set(ev.ctrlKey || ev.shiftKey ? t.selected : []);
+  const toggle = ev.ctrlKey;
+  let box = null, px = ev.clientX, py = ev.clientY, raf = 0;
+  const update = () => {
+    const [cx, cy] = at(px, py);
+    const x0 = Math.max(0, Math.min(sx, cx)), x1 = Math.min(list.scrollWidth, Math.max(sx, cx));
+    const y0 = Math.max(0, Math.min(sy, cy)), y1 = Math.min(list.scrollHeight, Math.max(sy, cy));
+    Object.assign(box.style, { left: x0 + "px", top: y0 + "px", width: x1 - x0 + "px", height: y1 - y0 + "px" });
+    const L = layout(t), grid = mode() !== "details";
+    const [a, b] = L.range(y0, y1);
+    const sel = new Set(base);
+    for (let i = a; i < b; i++) {
+      const p = L.pos(i);
+      const top = grid ? p.y + (L.h - L.th) / 2 : p.y, bottom = top + (grid ? L.th : L.h);
+      if (bottom < y0 || top > y1) continue;
+      if (grid) { const left = p.x + (L.w - L.tw) / 2; if (left + L.tw < x0 || left > x1) continue; }
+      const path = t.view[i].path;
+      if (toggle && base.has(path)) sel.delete(path); else sel.add(path);
+    }
+    t.selected = sel;
+    scheduleRows();
+  };
+  const tick = () => {
+    const r = list.getBoundingClientRect();
+    const edge = 24;
+    const d = py < r.top + edge ? py - (r.top + edge) : py > r.bottom - edge ? py - (r.bottom - edge) : 0;
+    if (d) { list.scrollTop += Math.max(-40, Math.min(40, d * 0.4)); update(); }
+    raf = requestAnimationFrame(tick);
+  };
+  const move = (e) => {
+    px = e.clientX; py = e.clientY;
+    if (!box) {
+      if (Math.hypot(px - ev.clientX, py - ev.clientY) < 5) return;
+      box = el("div", { class: "select-box" });
+      list.append(box);
+      raf = requestAnimationFrame(tick);
+    }
+    update();
+  };
+  const up = () => {
+    removeEventListener("pointermove", move);
+    removeEventListener("pointerup", up);
+    cancelAnimationFrame(raf);
+    if (box) {
+      box.remove();
+      boxJustEnded = true;
+      setTimeout(() => { boxJustEnded = false; }, 0);
+      updatePreview(cursorEntry(t));
+    }
+  };
+  addEventListener("pointermove", move);
+  addEventListener("pointerup", up);
+});
 document.addEventListener("contextmenu", (ev) => { if (!ev.target.closest("input")) ev.preventDefault(); });
 
 // Column sort and resize.
@@ -891,6 +1022,7 @@ $("header").addEventListener("click", (ev) => {
   const key = ev.target.closest("[data-sort]")?.dataset.sort;
   if (!key) return;
   settings.sort = { key, desc: settings.sort.key === key ? !settings.sort.desc : false };
+  tab().sorted = true;
   saveSettings();
   for (const t of state.tabs) rebuildView(t);
   renderList();
@@ -901,7 +1033,8 @@ $("header").addEventListener("pointerdown", (ev) => {
   ev.preventDefault();
   const col = grip.dataset.col;
   const startX = ev.clientX;
-  const startW = settings.view.cols[col];
+  // The name column may be shown narrower than saved; drag from what is on screen.
+  const startW = col === "name" ? Math.min(settings.view.cols.name, grip.parentElement.offsetWidth) : settings.view.cols[col];
   document.body.classList.add("resizing");
   grip.setPointerCapture(ev.pointerId);
   const move = (e) => {
@@ -1060,7 +1193,26 @@ document.addEventListener("keydown", (ev) => {
   if (ctrl && !ev.shiftKey && !ev.altKey && key.toLowerCase() === "n") { handled(); return newWindow(t.path); }
   if (ctrl && ev.altKey && key.toLowerCase() === "n") { handled(); return newFile(); }
   if (ctrl && !ev.shiftKey && !ev.altKey && key.toLowerCase() === "h") { handled(); return toggleHidden(); }
+  if (!ctrl && !ev.altKey && !ev.isComposing && key.length === 1 && key !== " ") { handled(); return typeAhead(t, key); }
 });
+
+// Typing a name jumps to it. The same letter again goes to the next match.
+let typed = "", typedAt = 0;
+function typeAhead(t, ch) {
+  const now = performance.now();
+  typed = now - typedAt > 900 ? ch : typed + ch;
+  typedAt = now;
+  const q = typed.toLowerCase();
+  const n = t.view.length;
+  if (!n) return;
+  const same = [...q].every((c) => c === q[0]);
+  const needle = same && q.length > 1 ? q[0] : q;
+  const start = same ? t.cursor + 1 : t.cursor;
+  for (let k = 0; k < n; k++) {
+    const i = (start + k) % n;
+    if (t.view[i].name.toLowerCase().startsWith(needle)) return setCursor(t, i);
+  }
+}
 
 // ---------- start ----------
 (async () => {
@@ -1075,7 +1227,13 @@ document.addEventListener("keydown", (ev) => {
     openInNewTab: (p) => newTab(p, false),
     currentPath: () => tab()?.path ?? "",
     transferInto: (paths, dest, mode) => transfer(paths, dest, mode),
+    shellVerb: (path, verb) => shellMenu([path], { verb }),
+    openFile: (path) => invoke("open_path", { path }).catch((err) => toast("開けなかった: " + err)),
   });
+  // Drives come and go (USB sticks, network drives).
+  const refreshPlaces = async () => { try { setPlaces(await invoke("places")); } catch {} };
+  addEventListener("focus", refreshPlaces);
+  setInterval(() => { if (!document.hidden) refreshPlaces(); }, 5000);
   syncSystemSettings();
   const start = new URLSearchParams(location.search).get("path");
   newTab(start || (places.find((p) => p.kind === "folder")?.path ?? places[0]?.path ?? "/"));
@@ -1085,4 +1243,6 @@ document.addEventListener("keydown", (ev) => {
   const me = window.__TAURI__.webviewWindow.getCurrentWebviewWindow();
   me.listen("open-path", (ev) => newTab(ev.payload));
   me.listen("notice", (ev) => toast(String(ev.payload)));
+  me.listen("dir-changed", (ev) => onDirChanged(String(ev.payload)));
+  addEventListener("tsukimi-layout", () => { applyZoomStyle(); renderAll(); });
 })();

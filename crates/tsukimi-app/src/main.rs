@@ -16,6 +16,9 @@ mod shortcut;
 mod thumbs;
 mod defaults;
 mod windows_mgr;
+mod watch;
+mod winplaces;
+mod elevated;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -61,8 +64,12 @@ where
 struct Place {
     name: String,
     path: PathBuf,
-    /// "folder" for the person's own folders, "drive" for drives/roots.
+    /// "folder" for the person's own folders, "drive" for drives/roots,
+    /// "network" and "recent" for those lists.
     kind: &'static str,
+    /// For drives: "fixed", "removable", "network", "cdrom", "other".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    drive_type: Option<&'static str>,
 }
 
 #[tauri::command]
@@ -83,11 +90,23 @@ async fn places() -> Vec<Place> {
                         name: name.into(),
                         path: p,
                         kind: "folder",
+                        drive_type: None,
                     });
                 }
             }
         }
-        out.extend(drives());
+        if cfg!(windows) {
+            out.push(Place { name: "最近使ったファイル".into(), path: winplaces::RECENT.into(), kind: "recent", drive_type: None });
+        }
+        out.extend(winplaces::drives().into_iter().map(|d| Place {
+            name: d.name,
+            path: d.path,
+            kind: "drive",
+            drive_type: Some(d.drive_type),
+        }));
+        if cfg!(windows) {
+            out.push(Place { name: "ネットワーク".into(), path: winplaces::NETWORK.into(), kind: "network", drive_type: None });
+        }
         out
     })
     .await
@@ -96,7 +115,87 @@ async fn places() -> Vec<Place> {
 
 #[tauri::command]
 async fn list_dir(state: State<'_, AppState>, path: PathBuf) -> CmdResult<Vec<EntryInfo>> {
+    // Lists that are not folders on disk.
+    let s = path.to_string_lossy().into_owned();
+    let virtual_dir = |paths: Vec<PathBuf>| -> Vec<EntryInfo> {
+        paths
+            .into_iter()
+            .map(|p| EntryInfo {
+                name: p.to_string_lossy().trim_start_matches('\\').rsplit('\\').next().unwrap_or_default().to_string(),
+                path: p,
+                kind: tsukimi_core::EntryKind::Dir,
+                size: None,
+                modified_unix_ms: None,
+                created_unix_ms: None,
+                hidden: false,
+                cloud: None,
+            })
+            .collect()
+    };
+    if s == winplaces::NETWORK {
+        return tauri::async_runtime::spawn_blocking(move || virtual_dir(winplaces::servers().into_iter().map(PathBuf::from).collect()))
+            .await
+            .map_err(|e| e.to_string());
+    }
+    if s == winplaces::RECENT {
+        return tauri::async_runtime::spawn_blocking(|| {
+            winplaces::recent(150)
+                .iter()
+                .map(|p| tsukimi_core::entry_info(p))
+                .filter(|e| e.kind == tsukimi_core::EntryKind::File)
+                .collect()
+        })
+        .await
+        .map_err(|e| e.to_string());
+    }
+    if winplaces::is_server(&s) {
+        return tauri::async_runtime::spawn_blocking(move || winplaces::shares(s.trim_end_matches('\\')))
+            .await
+            .map_err(|e| e.to_string())?
+            .map(|v| virtual_dir(v.into_iter().map(PathBuf::from).collect()))
+            .map_err(|e| format!("共有フォルダを読めなかった: {e}"));
+    }
     blocking(&state, move |e| e.list(&path)).await
+}
+
+#[tauri::command]
+async fn drive_space(path: PathBuf) -> Option<winplaces::Space> {
+    tauri::async_runtime::spawn_blocking(move || winplaces::space(&path)).await.ok().flatten()
+}
+
+/// Retry an operation that was refused for lack of rights, through
+/// Windows (it asks for administrator permission).
+#[tauri::command]
+async fn elevated_op(window: tauri::WebviewWindow, op: elevated::Op) -> CmdResult<bool> {
+    #[cfg(windows)]
+    let hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let hwnd = {
+        let _ = window;
+        0
+    };
+    tauri::async_runtime::spawn_blocking(move || elevated::run(op, hwnd)).await.map_err(|e| e.to_string())?
+}
+
+/// Windows' "Map network drive" dialog.
+#[tauri::command]
+async fn map_drive(window: tauri::WebviewWindow) -> bool {
+    #[cfg(windows)]
+    let hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let hwnd = {
+        let _ = window;
+        0
+    };
+    tauri::async_runtime::spawn_blocking(move || winplaces::map_drive(hwnd)).await.unwrap_or(false)
+}
+
+#[tauri::command]
+async fn disconnect_drive(path: String) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || winplaces::disconnect(&path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -342,14 +441,15 @@ fn file_label(p: &std::path::Path) -> String {
 
 /// Zip `sources` next to the first one, as a background job.
 #[tauri::command]
-fn start_compress(app: AppHandle, state: State<'_, AppState>, sources: Vec<PathBuf>) -> u64 {
+fn start_compress(app: AppHandle, state: State<'_, AppState>, sources: Vec<PathBuf>, format: Option<String>) -> u64 {
     let engine = state.engine.clone();
+    let format = if format.as_deref() == Some("7z") { "7z" } else { "zip" };
     let title = match sources.as_slice() {
-        [one] => format!("「{}」を zip に圧縮", file_label(one)),
-        many => format!("{} 個を zip に圧縮", many.len()),
+        [one] => format!("「{}」を {format} に圧縮", file_label(one)),
+        many => format!("{} 個を {format} に圧縮", many.len()),
     };
     state.jobs.spawn(app, "zip", title, move |cancel, sink| {
-        let out = engine.compress(&sources, None, Actor::Human, cancel, sink).map_err(|e| e.to_string())?;
+        let out = engine.compress_as(&sources, None, format, Actor::Human, cancel, sink).map_err(|e| e.to_string())?;
         let cancelled = out.cancelled;
         Ok((serde_json::to_value(out).map_err(|e| e.to_string())?, cancelled))
     })
@@ -496,27 +596,6 @@ fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-#[cfg(windows)]
-fn drives() -> Vec<Place> {
-    (b'A'..=b'Z')
-        .map(|c| format!("{}:\\", c as char))
-        .filter(|d| Path::new(d).exists())
-        .map(|d| Place {
-            name: d.clone(),
-            path: d.into(),
-            kind: "drive",
-        })
-        .collect()
-}
-
-#[cfg(not(windows))]
-fn drives() -> Vec<Place> {
-    vec![Place {
-        name: "/".into(),
-        path: "/".into(),
-        kind: "drive",
-    }]
-}
 
 struct SystemSettings {
     resident: bool,
@@ -535,6 +614,12 @@ fn read_system_settings(path: &std::path::Path) -> SystemSettings {
 fn open_in_tab(app: &AppHandle) -> bool {
     let state = app.state::<AppState>();
     read_system_settings(&state.settings_path).open_in_tab
+}
+
+/// The folders this window's tabs show; they reload when changed outside.
+#[tauri::command]
+fn watch_dirs(window: tauri::Window, watch: State<'_, watch::Watch>, paths: Vec<String>) {
+    watch.set(window.label(), paths);
 }
 
 fn main() {
@@ -556,6 +641,8 @@ fn main() {
         .setup(|app| {
             let dir = default_data_dir();
             let engine = Engine::open(&dir, Scope::unrestricted())?;
+            app.manage(watch::Watch::default());
+            app.state::<watch::Watch>().start(app.handle().clone());
             app.manage(AppState {
                 engine: Arc::new(engine),
                 search_cancel: Mutex::new(Default::default()),
@@ -583,6 +670,13 @@ fn main() {
                 windows_mgr::open_window(app.handle(), None)?;
             }
             Ok(())
+        })
+        .on_window_event(|w, e| {
+            if let tauri::WindowEvent::Destroyed = e {
+                if let Some(watch) = w.try_state::<watch::Watch>() {
+                    watch.set(w.label(), Vec::new());
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             places,
@@ -624,7 +718,12 @@ fn main() {
             system_status,
             set_resident,
             set_autostart,
-            set_default_app
+            set_default_app,
+            watch_dirs,
+            drive_space,
+            map_drive,
+            disconnect_drive,
+            elevated_op
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Tsukimi")

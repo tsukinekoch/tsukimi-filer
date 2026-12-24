@@ -3,6 +3,7 @@
 
 import { el, invoke, toast, settings, saveSettings } from "./common.js";
 import { confirmDialog } from "./history-ui.js";
+import { uiIcon } from "./icons.js";
 
 const IS_WINDOWS = navigator.userAgent.includes("Windows");
 
@@ -44,7 +45,7 @@ export async function openSystemDialog() {
     IS_WINDOWS ? defaultAppRow(st.default_app) : null);
   d.append(
     el("div", { class: "ld-head" }, el("h2", {}, "Windows との連携"), el("div", { class: "ld-tools" }),
-      el("button", { class: "ld-close", title: "閉じる (Esc)", onclick: () => d.close() }, "×")),
+      el("button", { class: "ld-close", title: "閉じる (Esc)", onclick: () => d.close() }, uiIcon("close"))),
     body);
   d.onclose = () => d.remove();
   document.body.append(d);

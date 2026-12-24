@@ -53,3 +53,38 @@ export function iconFor(entry) {
   if (entry.kind === "dir") return folderIcon();
   return fileIcon(entry.kind === "symlink" ? "" : extOf(entry.name), { link: entry.kind === "symlink" });
 }
+
+// Line icons for buttons: the same 24px grid and 2.4 stroke as the toolbar.
+const UI = {
+  close: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  down: '<path d="M6 9.5l6 6 6-6"/>',
+  right: '<path d="M9.5 6l6 6-6 6"/>',
+  history: '<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/><path d="M12 8v4.5l3 2"/>',
+};
+export function uiIcon(name, cls = "ti") {
+  const s = document.createElementNS(NS, "svg");
+  s.setAttribute("viewBox", "0 0 24 24");
+  s.setAttribute("class", cls);
+  s.setAttribute("aria-hidden", "true");
+  s.setAttribute("fill", "none");
+  s.setAttribute("stroke", "currentColor");
+  s.setAttribute("stroke-width", "2.4");
+  s.setAttribute("stroke-linecap", "round");
+  s.setAttribute("stroke-linejoin", "round");
+  s.innerHTML = UI[name];
+  return s;
+}
+
+// Drives and places in the file-icon style: a light body with the muted
+// outline, and one coloured detail.
+const PLACE = {
+  fixed: '<rect class="page" x="4" y="10" width="24" height="12" rx="2.5"/><circle class="accent-dot" cx="22.5" cy="16" r="1.6"/><path class="fold" d="M8 16h8"/>',
+  removable: '<path class="page" d="M11 4h10v7h2a1 1 0 0 1 1 1v13a3 3 0 0 1-3 3H11a3 3 0 0 1-3-3V12a1 1 0 0 1 1-1h2z"/><path class="fold" d="M14 7v2M18 7v2"/><circle class="accent-dot" cx="16" cy="20" r="1.6"/>',
+  cdrom: '<circle class="page" cx="16" cy="16" r="11"/><circle class="fold" cx="16" cy="16" r="3"/><path class="accent-line" d="M16 8a8 8 0 0 1 8 8"/>',
+  network: '<rect class="page" x="5" y="5" width="22" height="14" rx="2"/><path class="fold" d="M16 19v4M9 26h14"/><circle class="accent-dot" cx="16" cy="12" r="1.8"/>',
+  recent: '<circle class="page" cx="16" cy="16" r="11"/><path class="accent-line" d="M16 10v6l4 2.5"/>',
+};
+export function placeIcon(kind) {
+  return svg(PLACE[kind] ?? PLACE.fixed);
+}

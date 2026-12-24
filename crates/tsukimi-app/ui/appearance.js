@@ -10,7 +10,9 @@
 // window, and the image strength is one slider between two little images.
 
 import { $, el, settings, saveSettings, convertFileSrc, toast, ask, uid, invoke } from "./common.js";
-import { setAmbient, defaultAmount, AMOUNTS } from "./ambient.js";
+import { setAmbient, defaultAmount, amountValue } from "./ambient.js";
+import { DEFAULT_SPACING } from "./zoom.js";
+import { uiIcon } from "./icons.js";
 
 export const VARS = [
   ["--chrome", "一番奥の背景"],
@@ -158,7 +160,8 @@ function windowPicture() {
 }
 
 // ---------- editor dialog ----------
-let draft = null; // look being edited; shown live, kept only on 決定
+let draft = null; // look being edited; shown live, kept only on 保存
+let savedSpacing = null; // spacing when the dialog opened, for キャンセル
 let themeId = null; // theme the draft is based on
 
 function buildDialog() {
@@ -169,15 +172,29 @@ function buildDialog() {
       el("fieldset", {}, el("legend", {}, "背景"),
         el("div", { class: "ap-bg" },
           el("button", { type: "button", id: "ap-thumb", title: "画像を選ぶ" },
-            el("span", { class: "plus" }, "＋"),
-            el("span", { id: "ap-thumb-clear", class: "corner-x", title: "外す" }, "✕")),
+            uiIcon("plus", "ti plus"),
+            el("span", { id: "ap-thumb-clear", class: "corner-x", title: "外す" }, uiIcon("close"))),
           el("div", { id: "ap-strength", class: "ap-strength" },
             el("i", { class: "weak" }),
             el("input", { type: "range", id: "ap-strength-range", min: "0", max: "1", step: "0.01", "aria-label": "画像の強さ" }),
             el("i", { class: "strong" })))),
       el("fieldset", {}, el("legend", {}, "動き"),
-        el("div", { id: "ap-ambient", class: "ap-seg" },
-          ...AMOUNTS.map(([v, label]) => el("button", { type: "button", dataset: { v } }, label)))),
+        el("div", { class: "ap-strength ap-motion" },
+          el("span", { class: "dots few" }, el("b")),
+          el("input", { type: "range", id: "ap-ambient", class: "slider", min: "0", max: "1", step: "0.01", "aria-label": "動きの量" }),
+          el("span", { class: "dots many" }, el("b"), el("b"), el("b")))),
+      el("fieldset", {}, el("legend", {}, "間隔"),
+        el("div", { class: "ap-spacing" },
+          el("span", { class: "sp-label" }, "詳細"),
+          el("div", { class: "ap-strength" },
+            el("span", { class: "lines tight" }, el("b"), el("b"), el("b")),
+            el("input", { type: "range", id: "ap-sp-details", min: "0", max: "1", step: "0.01", "aria-label": "詳細の行の間隔" }),
+            el("span", { class: "lines loose" }, el("b"), el("b"), el("b"))),
+          el("span", { class: "sp-label" }, "ボックス"),
+          el("div", { class: "ap-strength" },
+            el("span", { class: "boxes tight" }, el("b"), el("b"), el("b"), el("b")),
+            el("input", { type: "range", id: "ap-sp-boxes", min: "0", max: "1", step: "0.01", "aria-label": "ボックスの間隔" }),
+            el("span", { class: "boxes loose" }, el("b"), el("b"), el("b"), el("b"))))),
       el("details", { id: "ap-colors" },
         el("summary", {}, "色を細かく変える",
           el("button", { type: "button", id: "ap-colors-reset", class: "reset", title: "テーマの色に戻す" }, "↺")),
@@ -187,7 +204,7 @@ function buildDialog() {
             el("div", { class: "ap-pop-swatches" })))),
       el("menu", {},
         el("button", { value: "cancel" }, "キャンセル"),
-        el("button", { value: "ok", class: "primary" }, "決定"))));
+        el("button", { value: "ok", class: "primary" }, "保存"))));
   document.body.append(d);
 
   // Themes
@@ -205,12 +222,16 @@ function buildDialog() {
     const path = await invoke("pick_image").catch((e) => { toast("画像を選べなかった: " + e); return null; });
     if (path) { draft.image = path; refresh(); }
   };
-  $("ap-strength-range").oninput = (ev) => { draft.imageStrength = +ev.target.value; applyLook(draft); };
+  $("ap-strength-range").oninput = (ev) => { draft.imageStrength = +ev.target.value; paintSlider(ev.target); applyLook(draft); };
 
-  $("ap-ambient").onclick = (ev) => {
-    const v = ev.target.closest("button")?.dataset.v;
-    if (v) { draft.ambient = v; refresh(); }
-  };
+  for (const k of ["details", "boxes"]) {
+    $("ap-sp-" + k).oninput = (ev) => {
+      settings.view.spacing = { ...(settings.view.spacing ?? {}), [k]: +ev.target.value };
+      paintSlider(ev.target);
+      dispatchEvent(new Event("tsukimi-layout"));
+    };
+  }
+  $("ap-ambient").oninput = (ev) => { draft.ambient = +ev.target.value; paintSlider(ev.target); applyLook(draft); };
 
   // Colors: click a part of the window picture.
   const pop = $("ap-pop");
@@ -241,9 +262,12 @@ function buildDialog() {
       const same = draft.base === theme.base && JSON.stringify(draft.vars) === JSON.stringify(theme.vars) && !draft.image;
       const { themeId: _t, ambient, ...look } = draft;
       settings.appearance.ambient = ambient;
+      savedSpacing = null;
       settings.appearance.custom = same ? null : { ...look, ...strengthToLook(draft.imageStrength) };
       saveSettings();
     }
+    if (savedSpacing) { settings.view.spacing = savedSpacing; dispatchEvent(new Event("tsukimi-layout")); }
+    savedSpacing = null;
     closeSwatches();
     applyLook();
   });
@@ -296,12 +320,12 @@ function renderThemes() {
     class: "theme" + (t.id === themeId ? " on" + (colorsChanged() ? " changed" : "") : ""),
     dataset: { id: t.id }, title: t.name, role: "button", tabindex: "0",
   }, themePicture(t.base, t.vars), el("span", { class: "name" }, t.name),
-  own ? el("span", { class: "corner-x", title: "消す" }, "✕") : null);
+  own ? el("span", { class: "corner-x", title: "削除" }, uiIcon("close")) : null);
   $("ap-themes").replaceChildren(
     ...BUILTIN.map((t) => card(t, false)),
     ...a.presets.map((t) => card(t, true)),
     el("div", { class: "theme add", dataset: { add: "" }, title: "今の色をテーマにする", role: "button", tabindex: "0" },
-      el("div", { class: "tp-add" }, "＋"), el("span", { class: "name" }, "")));
+      el("div", { class: "tp-add" }, uiIcon("plus")), el("span", { class: "name" }, "")));
 }
 
 function renderBackground() {
@@ -317,11 +341,24 @@ function renderBackground() {
   $("ap-strength-range").value = draft.imageStrength;
 }
 
+/** The filled part of a slider's track follows its value. */
+function paintSlider(input) {
+  const v = (input.value - input.min) / (input.max - input.min || 1);
+  input.style.setProperty("--fill", Math.round(v * 1000) / 10 + "%");
+}
+
 function refresh() {
   applyLook(draft);
   renderThemes();
   renderBackground();
-  for (const b of $("ap-ambient").children) b.classList.toggle("on", b.dataset.v === draft.ambient);
+  for (const k of ["details", "boxes"]) {
+    const input = $("ap-sp-" + k);
+    input.value = settings.view.spacing?.[k] ?? DEFAULT_SPACING;
+    paintSlider(input);
+  }
+  $("ap-ambient").value = draft.ambient;
+  paintSlider($("ap-ambient"));
+  paintSlider($("ap-strength-range"));
   $("ap-colors-reset").hidden = !colorsChanged();
 }
 
@@ -414,7 +451,8 @@ export function openAppearance() {
   draft = structuredClone(currentLook());
   themeId = themeById(settings.appearance.preset).id;
   draft.themeId = themeId;
-  draft.ambient = settings.appearance.ambient ?? defaultAmount();
+  draft.ambient = amountValue(settings.appearance.ambient ?? defaultAmount());
+  savedSpacing = { ...(settings.view.spacing ?? {}) };
   d.returnValue = "";
   $("ap-colors").open = false;
   refresh();
