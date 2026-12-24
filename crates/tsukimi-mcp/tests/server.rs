@@ -85,13 +85,19 @@ async fn lists_every_tool_with_read_only_hints() {
     assert_eq!(
         names,
         [
+            "compress",
             "copy_path",
+            "create_file",
+            "extract",
             "folder_size",
             "history",
             "list_dir",
+            "list_trash",
             "make_dir",
             "move_path",
+            "read_text",
             "rename",
+            "restore_from_trash",
             "search",
             "stat",
             "trash",
@@ -212,4 +218,23 @@ async fn the_trash_and_journal_cannot_be_touched() {
         .err("trash", json!({ "path": f.path("data/journal.jsonl") }))
         .await;
     assert!(msg.contains("outside the allowed roots"), "{msg}");
+}
+
+#[tokio::test]
+async fn zip_round_trip_and_trash_restore() {
+    let f = Fixture::new(None).await;
+    fs::create_dir_all(f.path("work/docs")).unwrap();
+    fs::write(f.path("work/docs/a.txt"), "月見").unwrap();
+    let z = f.ok("compress", json!({ "paths": [f.path("work/docs")] })).await;
+    let zip = z["output"].as_str().unwrap().to_owned();
+    assert!(zip.ends_with("docs.zip"), "{zip}");
+    let x = f.ok("extract", json!({ "archive": zip })).await;
+    let out = x["output"].as_str().unwrap().to_owned();
+    let text = f.ok("read_text", json!({ "path": format!("{out}/docs/a.txt") })).await;
+    assert_eq!(text["text"], "月見");
+    f.ok("trash", json!({ "path": f.path("work/docs/a.txt") })).await;
+    let items = f.ok("list_trash", json!({})).await;
+    let id = items["items"][0]["id"].as_str().unwrap().to_owned();
+    f.ok("restore_from_trash", json!({ "ids": [id] })).await;
+    assert!(exists(&f.path("work/docs/a.txt")));
 }

@@ -50,6 +50,36 @@ pub struct FromToArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct ReadTextArgs {
+    /// Absolute path of the file.
+    pub path: String,
+    /// How much to read (default 256 KB, at most 1 MB).
+    pub max_bytes: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct CompressArgs {
+    /// Absolute paths, all in the same folder.
+    pub paths: Vec<String>,
+    /// Absolute path of the zip to write (optional).
+    pub dest: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ExtractArgs {
+    /// Absolute path of the zip.
+    pub archive: String,
+    /// Absolute path of the folder to create (optional).
+    pub dest: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct TrashIdsArgs {
+    /// Ids from list_trash.
+    pub ids: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct SearchArgs {
     /// Folder to search below.
     pub root: String,
@@ -279,6 +309,64 @@ impl TsukimiServer {
             None => e.undo_last_by(who, who.clone()),
         })
         .await
+    }
+
+    #[tool(
+        description = "Read the start of a text file (UTF-8, UTF-16 with BOM or Shift_JIS). `max_bytes` defaults to 256 KB, at most 1 MB. Tells you when the file looks binary or is longer than what was read.",
+        annotations(read_only_hint = true)
+    )]
+    async fn read_text(&self, Parameters(a): Parameters<ReadTextArgs>) -> CallToolResult {
+        let max = a.max_bytes.unwrap_or(256 * 1024).clamp(1, 1 << 20);
+        self.run(move |e, _| e.peek_text(&PathBuf::from(a.path), max)).await
+    }
+
+    #[tool(
+        description = "Create a new empty file. Fails if something already has that name. Undo sends it to the trash.",
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false)
+    )]
+    async fn create_file(&self, Parameters(a): Parameters<PathArgs>) -> CallToolResult {
+        self.run(move |e, who| e.create_file(&PathBuf::from(a.path), who.clone())).await
+    }
+
+    #[tool(
+        description = "Zip files and folders that are in one folder. Without `dest`, the zip goes next to them, named after the first one (numbered if taken). Undo sends the zip to the trash.",
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false)
+    )]
+    async fn compress(&self, Parameters(a): Parameters<CompressArgs>) -> CallToolResult {
+        self.run(move |e, who| {
+            let srcs: Vec<PathBuf> = a.paths.iter().map(PathBuf::from).collect();
+            let dest = a.dest.map(PathBuf::from);
+            e.compress(&srcs, dest.as_deref(), who.clone(), &AtomicBool::new(false), &|_| {})
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Extract a zip into a new folder. Without `dest`, the folder goes next to the zip, named after it (numbered if taken). Entries whose names would escape the folder are skipped and listed. Undo sends the folder to the trash.",
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false)
+    )]
+    async fn extract(&self, Parameters(a): Parameters<ExtractArgs>) -> CallToolResult {
+        self.run(move |e, who| {
+            let dest = a.dest.map(PathBuf::from);
+            e.extract(&PathBuf::from(a.archive), dest.as_deref(), who.clone(), &AtomicBool::new(false), &|_| {})
+        })
+        .await
+    }
+
+    #[tool(
+        description = "List what is in Tsukimi's trash (newest first): id, original path, when it was trashed.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_trash(&self) -> CallToolResult {
+        self.run(move |e, _| Ok(wrap("items", &e.trash_list()?))).await
+    }
+
+    #[tool(
+        description = "Put trash items (by id from list_trash) back where they were. Fails for an item whose original place is taken.",
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false)
+    )]
+    async fn restore_from_trash(&self, Parameters(a): Parameters<TrashIdsArgs>) -> CallToolResult {
+        self.run(move |e, who| Ok(wrap("entries", &e.trash_restore(&a.ids, who.clone())?))).await
     }
 }
 
