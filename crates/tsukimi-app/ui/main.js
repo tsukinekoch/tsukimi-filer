@@ -376,6 +376,7 @@ function renderToolbar() {
   renderCrumbs(t);
   if (document.activeElement !== $("search")) $("search").value = t.search?.query ?? t.filter;
   $("search-clear").hidden = !(t.filter || t.search);
+  $("searchbox").classList.toggle("used", !!(t.filter || t.search));
   $("back").disabled = !t.back.length;
   $("forward").disabled = !t.fwd.length;
   $("up").disabled = !parentOf(t.path);
@@ -817,7 +818,19 @@ function backgroundMenu(ev) {
 
 // ---------- events ----------
 $("list").addEventListener("scroll", () => { $("header").scrollLeft = $("list").scrollLeft; scheduleRows(); }, { passive: true });
-new ResizeObserver(() => { if (mode() !== "details") renderList(); else { applyColumns(tab()); scheduleRows(); } }).observe($("list"));
+// Redraw on the next frame, and only when the size really changed: redrawing can
+// show or hide a scrollbar, which resizes the list again.
+let listSize = "", resizeRaf = 0;
+new ResizeObserver(() => {
+  if (resizeRaf) return;
+  resizeRaf = requestAnimationFrame(() => {
+    resizeRaf = 0;
+    const l = $("list"), size = `${l.clientWidth}x${l.clientHeight}`;
+    if (size === listSize) return;
+    listSize = size;
+    if (mode() !== "details") renderList(); else { applyColumns(tab()); scheduleRows(); }
+  });
+}).observe($("list"));
 
 const itemAt = (target) => target.closest(".row, .tile");
 
@@ -1093,7 +1106,11 @@ $("forward").onclick = () => { const t = tab(); if (t.fwd.length) { t.back.push(
 $("up").onclick = () => navigate(tab(), parentOf(tab().path));
 $("reload").onclick = refreshAll;
 // Any bug that slips through shows up as a message instead of silence.
-addEventListener("error", (ev) => toast("内部エラー: " + (ev.message || ev.error)));
+addEventListener("error", (ev) => {
+  // A browser warning about layout, not a fault in Tsukimi.
+  if (/ResizeObserver loop/.test(ev.message ?? "")) return;
+  toast("内部エラー: " + (ev.message || ev.error));
+});
 addEventListener("unhandledrejection", (ev) => toast("内部エラー: " + (ev.reason?.message ?? ev.reason)));
 
 $("undo").onclick = undo;
@@ -1130,8 +1147,14 @@ function renderCrumbs(t) {
   });
   box.replaceChildren(inner);
   // Long paths keep the end (where you are) visible.
-  requestAnimationFrame(() => box.classList.toggle("fits", inner.scrollWidth <= box.clientWidth));
+  requestAnimationFrame(fitCrumbs);
 }
+function fitCrumbs() {
+  const box = $("crumbs"), inner = box.firstElementChild;
+  if (inner) box.classList.toggle("fits", inner.scrollWidth <= box.clientWidth);
+}
+// The window or the search box can change the room for the path at any time.
+new ResizeObserver(() => requestAnimationFrame(fitCrumbs)).observe($("crumbs"));
 
 async function childMenu(ev, dir) {
   const r = ev.currentTarget.getBoundingClientRect();

@@ -69,8 +69,10 @@ button:disabled { opacity: .35; cursor: default; background: transparent; }
 /* Path as clickable pieces over the input; the input shows when editing. */
 #crumbs { position: absolute; inset: 1px; display: flex; align-items: center; overflow: hidden; border-radius: 5px; background: var(--bg); padding: 0 4px; cursor: text; white-space: nowrap; }
 #addrbox:focus-within #crumbs { display: none; }
-#crumbs .crumbs-inner { display: flex; align-items: center; margin-left: auto; min-width: 0; }
-#crumbs.fits .crumbs-inner { margin-left: 0; }
+/* A long path is cut on the left, so the folder you are in stays visible. */
+#crumbs { justify-content: flex-end; }
+#crumbs.fits { justify-content: flex-start; }
+#crumbs .crumbs-inner { display: flex; align-items: center; flex: none; }
 #crumbs button { height: 22px; padding: 0 6px; border-radius: var(--r-s); color: var(--text); flex: none; }
 #crumbs button:hover { background: var(--hover); border-color: var(--border); }
 #crumbs button.sep { padding: 0 3px; color: var(--muted); font-size: var(--fs-cap); }
@@ -99,7 +101,16 @@ button:disabled { opacity: .35; cursor: default; background: transparent; }
 #viewmodes { display: flex; border: 1px solid var(--border); border-radius: var(--r-m); overflow: hidden; }
 #viewmodes button { border-radius: 0; }
 #viewmodes button.on { background: var(--sel); color: var(--sel-text); }
-#searchbox { position: relative; width: 260px; }
+#searchbox { position: relative; flex: 0 1 260px; min-width: 120px; transition: flex-basis .15s, min-width .15s; }
+#addrbox { flex-grow: 2; }
+/* Search is a magnifier until used, so the path keeps the room. */
+#search-icon { display: none; position: absolute; left: 6px; top: 6px; width: 16px; height: 16px; color: var(--text); pointer-events: none; }
+#searchbox.compact { flex: 0 0 30px; min-width: 30px; }
+#searchbox.compact #search-icon { display: block; }
+#searchbox.compact #search { padding: 0 0 0 28px; cursor: pointer; }
+#searchbox.compact:not(:focus-within) #search::placeholder { color: transparent; }
+#searchbox.compact:focus-within, #searchbox.compact.used { flex-basis: 180px; min-width: 140px; }
+#searchbox.compact:focus-within #search, #searchbox.compact.used #search { padding: 0 28px 0 28px; cursor: text; }
 #search { width: 100%; height: 28px; padding: 0 28px 0 10px; border-radius: var(--r-m); border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; user-select: text; }
 #search:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 #search-clear { position: absolute; right: 1px; top: 0; min-width: 26px; }
