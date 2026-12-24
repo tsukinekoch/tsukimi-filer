@@ -272,10 +272,8 @@ impl Query {
                 _ => return false,
             }
         }
-        if !self.content.is_empty() && (is_dir || meta.is_none_or(|m| m.len() > CONTENT_MAX)) {
-            return false;
-        }
-        true
+        // Content filters need a readable file of reasonable size.
+        self.content.is_empty() || (!is_dir && meta.is_some_and(|m| m.len() <= CONTENT_MAX))
     }
 
     fn matches_content(&self, path: &Path, cancel: &AtomicBool) -> bool {
