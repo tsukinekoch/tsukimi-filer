@@ -202,13 +202,15 @@ try {
       return { x: (l + rt) / 2, y: (t + b) / 2 };
     }), 5000, "the other panel on screen");
     const x0 = from.x + 30, y0 = from.y + from.height / 2;
+    await page.mouse.click(x0, y0);
+    await sleep(300);
     await page.mouse.move(x0, y0);
     await page.mouse.down();
     for (let i = 1; i <= 12; i++) await page.mouse.move(x0 + ((spot.x - x0) * i) / 12, y0 + ((spot.y - y0) * i) / 12);
     await sleep(200);
     const seen = await page.evaluate(({ x, y }) => {
       const e = document.elementFromPoint(x, y);
-      return `${innerWidth}x${innerHeight} at ${Math.round(x)},${Math.round(y)}: ${e?.tagName}.${e?.className} in ${e?.closest(".panel")?.className}`;
+      return `dragging=${document.body.classList.contains("dragging")} ghost=${document.getElementById("drag-ghost")?.textContent ?? "-"} ${innerWidth}x${innerHeight} at ${Math.round(x)},${Math.round(y)}: ${e?.tagName}.${e?.className} in ${e?.closest(".panel")?.className}`;
     }, spot);
     await page.mouse.up();
     results.push(`info board drop: ${seen}`);
