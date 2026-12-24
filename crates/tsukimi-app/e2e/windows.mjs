@@ -192,7 +192,8 @@ try {
     const other = page.locator("#board .panel:not(.active) .panel-body");
     await other.scrollIntoViewIfNeeded();
     await row("gamma").scrollIntoViewIfNeeded();
-    const from = await until(() => row("gamma").boundingBox(), 5000, "gamma.md on screen");
+    // Like Explorer, only the icon and name start a drag; the rest of a row draws a box.
+    const from = await until(() => row("gamma").locator(".namecell .name").boundingBox(), 5000, "gamma.md on screen");
     const spot = await until(() => other.evaluate((el) => {
       const r = el.getBoundingClientRect();
       const sc = el.closest(".board-scroll")?.getBoundingClientRect() ?? { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
@@ -201,9 +202,7 @@ try {
       if (rt - l < 20 || b - t < 20) return null;
       return { x: (l + rt) / 2, y: (t + b) / 2 };
     }), 5000, "the other panel on screen");
-    const x0 = from.x + 30, y0 = from.y + from.height / 2;
-    await page.mouse.click(x0, y0);
-    await sleep(300);
+    const x0 = from.x + Math.min(10, from.width / 2), y0 = from.y + from.height / 2;
     await page.mouse.move(x0, y0);
     await page.mouse.down();
     for (let i = 1; i <= 12; i++) await page.mouse.move(x0 + ((spot.x - x0) * i) / 12, y0 + ((spot.y - y0) * i) / 12);
