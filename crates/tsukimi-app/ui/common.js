@@ -155,6 +155,7 @@ export const settings = {
   delete: { target: "tsukimi" },
   system: { resident: true, openInTab: true },
   keys: {}, // command id -> keys, only where changed (see keys.js)
+  savedGroups: [], // group tabs kept to open again (see groups.js)
 };
 
 const DEFAULTS = JSON.parse(JSON.stringify(settings));

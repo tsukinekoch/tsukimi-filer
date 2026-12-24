@@ -18,7 +18,7 @@ import { initSidebar, renderSidebar, pinMenu, setPlaces, mapNetworkDrive } from 
 import { beginDrag, registerDropZone, dropMode, modeLabel, initExternalDrops } from "./dnd.js";
 import { applyLook, setBackgroundImage } from "./appearance.js";
 import { openSettings, initSettings } from "./settings-ui.js";
-import { initGroups, tabStrip, syncBoard, chipDrop, boardDrop, afterReorder } from "./groups.js";
+import { initGroups, tabStrip, subStrip, renderSaved, syncBoard, chipDrop, boardDrop, afterReorder } from "./groups.js";
 import { openBatchRename } from "./rename-dialog.js";
 import { initTransfers, copyToClipboard, paste, transfer, cutPaths } from "./transfer-ui.js";
 import { openHistory, openTrash, undoLast, redoLast, deleteItems } from "./history-ui.js";
@@ -349,7 +349,7 @@ function onDirChanged(dir) {
 
 function renderTabs() {
   syncWatches();
-  $("tabs").replaceChildren(...tabStrip((t) => {
+  const tabEl = (t) => {
     const e = el("div", { class: "tab" + (t.id === state.active ? " active" : ""), title: t.path, dataset: { tab: t.id } },
       el("span", { class: "title" }, (t.search ? "🔍 " : "") + baseName(t.path)),
       t.status === "loading" || t.search?.status === "loading" ? el("span", { class: "busy" }) : null,
@@ -361,7 +361,10 @@ function renderTabs() {
     };
     e.onpointerdown = (ev) => { if (!ev.target.closest(".close")) beginDrag(ev, { kind: "tab", id: t.id, label: baseName(t.path), icons: [iconFor({ kind: "dir", name: baseName(t.path) })] }); };
     return e;
-  }));
+  };
+  $("tabs").replaceChildren(...tabStrip(tabEl));
+  subStrip(tabEl);
+  renderSaved();
   syncBoard();
 }
 

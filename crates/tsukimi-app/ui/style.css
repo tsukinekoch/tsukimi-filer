@@ -30,7 +30,7 @@ html, body { margin: 0; height: 100%; }
 #ambient { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 8; pointer-events: none; }
 
 body {
-  display: grid; grid-template-rows: auto auto 1fr auto; grid-template-columns: minmax(0, 1fr); background: var(--chrome); color: var(--text);
+  display: grid; grid-template-rows: auto auto auto 1fr auto; grid-template-columns: minmax(0, 1fr); background: var(--chrome); color: var(--text);
   font: 13px/1.4 "Segoe UI Variable", "Segoe UI", "Yu Gothic UI", system-ui, sans-serif;
   user-select: none; overflow: hidden;
 }
@@ -543,13 +543,23 @@ dialog.list-dialog { overflow: hidden; }
 ::-webkit-scrollbar-button { display: none; height: 0; width: 0; }
 dialog::-webkit-scrollbar-track { margin: var(--r-l) 0; }
 /* ---- group tabs and the board ---- */
-.group-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; margin: auto 2px auto 6px; padding: 0 4px 0 10px; border-radius: 13px; background: color-mix(in srgb, var(--g) 22%, transparent); color: var(--text); font-weight: 600; cursor: pointer; flex: none; border: 1px solid color-mix(in srgb, var(--g) 55%, transparent); }
-.group-chip .gcount { font-size: var(--fs-cap); color: var(--muted); font-weight: 400; }
-.group-chip .gmode { width: 22px; height: 22px; border: 0; border-radius: 11px; background: transparent; color: var(--text); display: grid; place-items: center; padding: 0; cursor: pointer; }
-.group-chip .gmode:hover { background: color-mix(in srgb, var(--g) 30%, transparent); }
-.group-chip .gmode .ti { width: 15px; height: 15px; }
-.group-chip.board { background: color-mix(in srgb, var(--g) 38%, transparent); }
-.tab.in-group { box-shadow: inset 0 -3px 0 var(--g); }
+.group-tab .ti { width: 15px; height: 15px; color: var(--g); flex: none; }
+.group-tab { box-shadow: inset 0 3px 0 var(--g); }
+.group-tab .title { font-weight: 600; }
+.gcount { font-size: var(--fs-cap); color: var(--muted); padding: 0 6px; border-radius: 8px; background: color-mix(in srgb, var(--g, var(--muted)) 22%, transparent); }
+#subtabs { display: flex; align-items: center; gap: 8px; padding: 4px 8px; background: var(--panel-bg); border-bottom: 1px solid color-mix(in srgb, var(--g) 45%, var(--border)); box-shadow: inset 3px 0 0 var(--g); }
+#subtabs[hidden] { display: block; height: 0; padding: 0; border: 0; overflow: hidden; }
+.sub-tabs { display: flex; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.sub-tabs .tab { height: 28px; border-radius: var(--r-m); }
+.sub-tabs .tab.active { background: color-mix(in srgb, var(--g) 20%, var(--panel)); }
+.sub-tools { display: flex; gap: 6px; flex: none; }
+.sub-tools button { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); color: var(--text); cursor: pointer; }
+.sub-tools .ti { width: 14px; height: 14px; }
+#saved-groups { margin-top: 6px; }
+.saved-group .ti { width: 16px; height: 16px; color: var(--g); flex: none; }
+.saved-group .gcount { margin-left: auto; }
+.saved-group.open .place-name { font-weight: 600; }
+.sub-tabs .tab.in-group { box-shadow: inset 0 -2px 0 var(--g); }
 .tab .lock { width: 18px; height: 18px; display: grid; place-items: center; color: var(--muted); }
 .tab .lock .ti { width: 13px; height: 13px; }
 #board { grid-column: 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; }

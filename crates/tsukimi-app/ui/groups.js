@@ -7,7 +7,7 @@
 // that follows their folder. Folders can also be pinned to the board as
 // cards. A locked tab cannot be closed, also not by "close the others".
 
-import { $, el, toast, showMenu, ask } from "./common.js";
+import { $, el, toast, showMenu, ask, settings, saveSettings, uid } from "./common.js";
 import { uiIcon, iconFor, folderIcon } from "./icons.js";
 import { snapRect, pushApart, settle, freeSpot, keepInside, GAP, MIN_W, MIN_H } from "./board.js";
 
@@ -42,7 +42,7 @@ function normalize() {
 
 export function newGroup(tabs, name) {
   const g = { id: "g" + nextGroup++, name: name ?? `グループ ${nextGroup - 1}`, color: COLORS[(nextGroup - 2) % COLORS.length],
-    mode: "tabs", overlap: false, collapsed: false, layout: {}, cards: [], z: 1 };
+    mode: "tabs", overlap: false, layout: {}, cards: [], z: 1, last: null, savedId: null };
   groups().push(g);
   for (const t of tabs) t.group = g.id;
   normalize();
@@ -51,33 +51,66 @@ export function newGroup(tabs, name) {
 
 export function joinGroup(t, g) { t.group = g?.id ?? null; normalize(); }
 
-/** The tab bar: chips for groups, then their tabs. `tabEl` makes one tab. */
+/** The top row: ungrouped tabs, and one tab-sized entry per group. */
 export function tabStrip(tabEl) {
   const out = [];
-  let last = null;
+  const shown = new Set();
+  const active = h.tab();
   for (const t of h.state.tabs) {
     const g = groupOf(t);
-    if (g && g !== last) out.push(chip(g));
-    last = g;
-    if (g?.collapsed && t.id !== h.state.active) continue;
-    const e = tabEl(t);
-    if (g) { e.classList.add("in-group"); e.style.setProperty("--g", g.color); }
-    if (t.locked) e.classList.add("locked");
-    e.oncontextmenu = (ev) => { ev.preventDefault(); tabMenu(ev, t); };
-    out.push(e);
+    if (g) {
+      if (t === active) g.last = t.id;
+      if (!shown.has(g)) { shown.add(g); out.push(groupTab(g, groupOf(active) === g)); }
+      continue;
+    }
+    out.push(decorate(tabEl(t), t));
   }
   return out;
 }
 
-function chip(g) {
+/** The second row: the tabs of the group in use, and its tools. Empty (hidden) otherwise. */
+export function subStrip(tabEl) {
+  const g = groupOf(h.tab());
+  const row = $("subtabs");
+  row.hidden = !g;
+  if (!g) { row.replaceChildren(); return; }
+  row.style.setProperty("--g", g.color);
+  const saved = g.savedId && savedList().some((x) => x.id === g.savedId);
+  row.replaceChildren(
+    el("div", { class: "sub-tabs" }, ...membersOf(g).map((t) => decorate(tabEl(t), t))),
+    el("div", { class: "sub-tools" },
+      g.mode === "board" ? el("label", { class: "check", title: "オフにすると、動かした窓がぶつかった窓を押しのける" }, el("input", { type: "checkbox", checked: g.overlap, onchange: (ev) => {
+        g.overlap = ev.target.checked;
+        if (!g.overlap) apply(g, settle(rectsOf(g), bounds()));
+        drawBoard(g);
+      } }), "重ねる") : null,
+      el("button", { title: g.mode === "board" ? "タブで表示" : "ボードで表示", onclick: () => setMode(g, g.mode === "board" ? "tabs" : "board") },
+        uiIcon(g.mode === "board" ? "tabs" : "board"), g.mode === "board" ? "タブで表示" : "ボードで表示"),
+      el("button", { title: saved ? "保存したグループを今の形で上書き" : "このグループを保存", onclick: () => (saved ? overwrite(g) : saveGroup(g)) },
+        saved ? "上書き保存" : "保存")));
+}
+
+function decorate(e, t) {
+  const g = groupOf(t);
+  if (g) { e.classList.add("in-group"); e.style.setProperty("--g", g.color); }
+  if (t.locked) e.classList.add("locked");
+  e.oncontextmenu = (ev) => { ev.preventDefault(); tabMenu(ev, t); };
+  return e;
+}
+
+function groupTab(g, on) {
   const n = membersOf(g).length;
-  const c = el("div", { class: "group-chip" + (g.mode === "board" ? " board" : ""), style: `--g:${g.color}`, dataset: { group: g.id }, title: g.name },
-    el("span", { class: "gname" }, g.name), el("span", { class: "gcount" }, String(n)),
-    el("button", { class: "gmode", title: g.mode === "board" ? "タブで表示" : "ボードで表示", onclick: (ev) => { ev.stopPropagation(); setMode(g, g.mode === "board" ? "tabs" : "board"); } },
-      uiIcon(g.mode === "board" ? "tabs" : "board")));
-  c.onclick = () => { g.collapsed = !g.collapsed; h.renderAll(); };
-  c.oncontextmenu = (ev) => { ev.preventDefault(); groupMenu(ev, g); };
-  return c;
+  const e = el("div", { class: "tab group-tab" + (on ? " active" : ""), style: `--g:${g.color}`, dataset: { group: g.id }, title: g.name },
+    uiIcon(g.mode === "board" ? "board" : "tabs"), el("span", { class: "title" }, g.name), el("span", { class: "gcount" }, String(n)));
+  e.onmousedown = (ev) => { if (ev.button === 0) openGroup(g); };
+  e.oncontextmenu = (ev) => { ev.preventDefault(); groupMenu(ev, g); };
+  return e;
+}
+
+/** Show the group: its last used tab becomes the current one. */
+function openGroup(g) {
+  const t = membersOf(g).find((x) => x.id === g.last) ?? membersOf(g)[0];
+  if (t && t !== h.tab()) h.activate(t.id);
 }
 
 function setMode(g, mode) {
@@ -106,6 +139,9 @@ function groupMenu(ev, g) {
   showMenu(ev.clientX, ev.clientY, [
     { label: g.mode === "board" ? "タブで表示" : "ボードで表示", action: () => setMode(g, g.mode === "board" ? "tabs" : "board") },
     { label: "名前を変更", action: async () => { const n = await ask("グループの名前", g.name, "変更"); if (n) { g.name = n; h.renderAll(); } } },
+    g.savedId && savedList().some((x) => x.id === g.savedId)
+      ? { label: "上書き保存", action: () => overwrite(g) }
+      : { label: "保存…", action: () => saveGroup(g) },
     { header: "色" },
     ...COLORS.map((c, i) => ({ label: (c === g.color ? "✓ " : "　") + COLOR_NAMES[i], action: () => { g.color = c; h.renderAll(); } })),
     "-",
@@ -136,7 +172,7 @@ export function syncBoard() {
     return;
   }
   if (!board) {
-    board = el("section", { id: "board" }, el("div", { class: "board-bar" }), el("div", { class: "board-scroll" }, el("div", { class: "board-canvas" })), el("div", { class: "board-park", hidden: true }));
+    board = el("section", { id: "board" }, el("div", { class: "board-scroll" }, el("div", { class: "board-canvas" })), el("div", { class: "board-park", hidden: true }));
     board.oncontextmenu = (ev) => { if (ev.target.classList.contains("board-scroll") || ev.target.classList.contains("board-canvas")) { ev.preventDefault(); boardMenu(ev, boardGroup()); } };
     main.insertBefore(board, $("view"));
   }
@@ -173,14 +209,6 @@ function drawBoard(g) {
   const items = [];
   for (const t of membersOf(g)) items.push(panel(g, t, t === active));
   for (const c of g.cards) items.push(card(g, c));
-  $("board").querySelector(".board-bar").replaceChildren(
-    el("span", { class: "board-name", style: `--g:${g.color}` }, g.name),
-    el("label", { class: "check" }, el("input", { type: "checkbox", checked: g.overlap, onchange: (ev) => {
-      g.overlap = ev.target.checked;
-      if (!g.overlap) apply(g, settle(rectsOf(g), bounds()));
-      drawBoard(g);
-    } }), "重ねる"),
-    el("button", { onclick: () => setMode(g, "tabs") }, uiIcon("tabs"), "タブで表示"));
   // Keep the file list in the document while the panels are rebuilt.
   const park = $("board").querySelector(".board-park");
   const top = $("list").scrollTop;
@@ -312,15 +340,26 @@ function moveStart(ev, g, key, node, kind) {
   addEventListener("keydown", esc, true);
 }
 
-/** A tab dragged onto a group chip joins that group. */
+/** A tab dragged onto a group's entry joins the group; resting on it a moment opens it. */
+let hover = { id: null, timer: null };
 export function chipDrop(pt, payload) {
-  if (payload.kind !== "tab") return null;
-  const hit = document.elementFromPoint(pt.x, pt.y)?.closest(".group-chip");
-  if (!hit) return null;
+  const hit = document.elementFromPoint(pt.x, pt.y)?.closest(".group-tab");
+  if (!hit) { clearTimeout(hover.timer); hover.id = null; return null; }
   const g = groups().find((x) => x.id === hit.dataset.group);
-  const t = h.state.tabs.find((x) => x.id === payload.id);
-  if (!g || !t || t.group === g.id) return null;
-  return { el: hit, cls: "drop-into", label: `「${g.name}」に入れる`, drop: () => { joinGroup(t, g); h.renderAll(); } };
+  if (!g) return null;
+  const open = () => {
+    if (hover.id === g.id) return;
+    clearTimeout(hover.timer);
+    hover.id = g.id;
+    hover.timer = setTimeout(() => openGroup(g), 600);
+  };
+  if (payload.kind === "tab") {
+    const t = h.state.tabs.find((x) => x.id === payload.id);
+    if (!t || t.group === g.id) return { el: hit, cls: "drop-into", label: `「${g.name}」を開く`, hover: open, drop: () => openGroup(g) };
+    return { el: hit, cls: "drop-into", label: `「${g.name}」に入れる`, hover: open, drop: () => { clearTimeout(hover.timer); joinGroup(t, g); h.renderAll(); } };
+  }
+  if (payload.kind === "files") return { el: hit, cls: "drop-into", label: `「${g.name}」を開く`, hover: open, drop: () => openGroup(g) };
+  return null;
 }
 
 /** Keep group membership when tabs are reordered: a tab dropped next to a group's tab joins it. */
@@ -339,4 +378,97 @@ export function boardDrop(pt, payload) {
     const b = scroller().getBoundingClientRect();
     payload.paths.forEach((p, i) => pinCard(g, p, { x: pt.x - b.left + scroller().scrollLeft, y: pt.y - b.top + scroller().scrollTop + i * (44 + GAP) }));
   } };
+}
+
+// ---------- saved groups ----------
+// A saved group keeps its folders (in order), how it is shown, the board
+// layout, the locks and the cards. Opening it never changes the saved copy;
+// only "上書き保存" does. Removing it from the list touches no folder.
+
+const savedList = () => (settings.savedGroups ??= []);
+
+function snapshotOf(g, id, name) {
+  const tabs = membersOf(g).map((t) => ({ path: t.path, locked: !!t.locked, rect: g.layout["t" + t.id] ?? null }));
+  const cards = g.cards.map((c) => ({ path: c.path, rect: g.layout[c.id] ?? null }));
+  return { id, name, color: g.color, mode: g.mode, overlap: g.overlap, tabs, cards, at: Date.now() };
+}
+
+async function saveGroup(g) {
+  const name = await ask("グループを保存", g.name, "保存");
+  if (!name) return;
+  const id = uid();
+  g.name = name;
+  g.savedId = id;
+  savedList().push(snapshotOf(g, id, name));
+  saveSettings();
+  h.renderAll();
+  toast(`「${name}」を保存した`);
+}
+
+function overwrite(g) {
+  const list = savedList();
+  const i = list.findIndex((x) => x.id === g.savedId);
+  if (i < 0) return saveGroup(g);
+  list[i] = snapshotOf(g, g.savedId, list[i].name);
+  saveSettings();
+  toast(`「${list[i].name}」を上書きした`);
+}
+
+/** Open a saved group; when it is already open, go to it. */
+export function openSaved(s) {
+  const open = groups().find((g) => g.savedId === s.id);
+  if (open) return openGroup(open);
+  if (!s.tabs.length) return;
+  const made = s.tabs.map((x) => { const t = h.newTab(x.path, false); t.locked = !!x.locked; return t; });
+  const g = newGroup(made, s.name);
+  Object.assign(g, { color: s.color ?? g.color, mode: s.mode ?? "tabs", overlap: !!s.overlap, savedId: s.id });
+  s.tabs.forEach((x, i) => { if (x.rect) g.layout["t" + made[i].id] = { ...x.rect, z: g.z++ }; });
+  for (const c of s.cards ?? []) {
+    const id = "c" + uid();
+    g.cards.push({ id, path: c.path });
+    g.layout[id] = { ...(c.rect ?? { x: GAP, y: GAP, w: 170, h: 44 }), z: g.z++ };
+  }
+  h.activate(made[0].id);
+}
+
+/** The list in the sidebar. */
+export function renderSaved() {
+  const box = $("saved-groups");
+  if (!box) return;
+  const list = savedList();
+  box.hidden = !list.length;
+  if (!list.length) return box.replaceChildren();
+  const openIds = new Set(groups().map((g) => g.savedId).filter(Boolean));
+  box.replaceChildren(
+    el("div", { class: "category-head saved-head" }, el("span", {}, "保存したグループ")),
+    ...list.map((s) => {
+      const b = el("button", { class: "place saved-group" + (openIds.has(s.id) ? " open" : ""), style: `--g:${s.color ?? COLORS[0]}`, title: s.tabs.map((x) => x.path).join("\n") },
+        uiIcon(s.mode === "board" ? "board" : "tabs"), " ", el("span", { class: "place-name" }, s.name), el("span", { class: "gcount" }, String(s.tabs.length)));
+      b.onclick = () => openSaved(s);
+      b.oncontextmenu = (ev) => { ev.preventDefault(); savedMenu(ev, s); };
+      return b;
+    }));
+}
+
+function savedMenu(ev, s) {
+  showMenu(ev.clientX, ev.clientY, [
+    { label: "開く", action: () => openSaved(s) },
+    { label: "名前を変更", action: async () => {
+      const n = await ask("グループの名前", s.name, "変更");
+      if (!n) return;
+      s.name = n;
+      for (const g of groups()) if (g.savedId === s.id) g.name = n;
+      saveSettings(); h.renderAll();
+    } },
+    "-",
+    { label: "一覧から解除", action: () => {
+      const list = savedList();
+      const i = list.indexOf(s);
+      if (i < 0) return;
+      list.splice(i, 1);
+      for (const g of groups()) if (g.savedId === s.id) g.savedId = null;
+      saveSettings(); h.renderAll();
+      toast(`「${s.name}」を一覧から解除した`, { label: "元に戻す", run: () => { savedList().splice(i, 0, s); saveSettings(); h.renderAll(); } });
+    } },
+  ]);
 }
