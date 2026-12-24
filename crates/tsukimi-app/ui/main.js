@@ -151,6 +151,7 @@ function rebuildView(t) {
     location: (a, b) => a.path.localeCompare(b.path, "ja", { numeric: true }),
   }[key] ?? byName;
   const gkey = settings.view.group ?? "none";
+  const foldersFirst = settings.view.foldersFirst !== false;
   const gOf = new Map();
   if (gkey !== "none") for (const e of items) gOf.set(e, groupOf(gkey, e, size));
   // Recent files keep their order (newest first) unless sorted by a column.
@@ -161,8 +162,10 @@ function rebuildView(t) {
       if (ra !== rb) return ra - rb;
       if (la !== lb) return la < lb ? -1 : 1;
     }
-    const da = a.kind === "dir" ? 0 : 1, db = b.kind === "dir" ? 0 : 1;
-    if (da !== db) return da - db;
+    if (foldersFirst) {
+      const da = a.kind === "dir" ? 0 : 1, db = b.kind === "dir" ? 0 : 1;
+      if (da !== db) return da - db;
+    }
     return desc ? -cmp(a, b) : cmp(a, b);
   });
   // Runs of items in the same group: [{ start, end, label }].
@@ -1074,6 +1077,13 @@ $("list").addEventListener("pointerdown", (ev) => {
 document.addEventListener("contextmenu", (ev) => { if (!ev.target.closest("input")) ev.preventDefault(); });
 
 // Column sort and resize.
+function setFoldersFirst(on) {
+  settings.view.foldersFirst = on;
+  saveSettings();
+  for (const t of state.tabs) rebuildView(t);
+  renderAll();
+}
+
 function setGroup(key) {
   settings.view.group = key;
   saveSettings();
@@ -1090,7 +1100,11 @@ function toggleColumn(key) {
 
 function groupItems() {
   const g = settings.view.group ?? "none";
-  return [{ header: "グループ分け" }, ...GROUPS.map(([k, label]) => ({ label: (g === k ? "● " : "　") + label, action: () => setGroup(k) }))];
+  const ff = settings.view.foldersFirst !== false;
+  return [
+    { label: (ff ? "✓ " : "　") + "フォルダを先に並べる", action: () => setFoldersFirst(!ff) },
+    "-",
+    { header: "グループ分け" }, ...GROUPS.map(([k, label]) => ({ label: (g === k ? "● " : "　") + label, action: () => setGroup(k) }))];
 }
 
 $("header").addEventListener("contextmenu", (ev) => {
@@ -1351,7 +1365,7 @@ function typeAhead(t, ch) {
   syncSystemSettings();
   initGroups({ state, tab, activate, stillView, newTab, closeTab, renderAll, baseName, transfer, afterMove: () => requestAnimationFrame(renderList),
     isFirstWindow: () => soloWindow });
-  initSettings({ onChange: () => { applyKeyHints(); renderSidebar(); renderAll(); }, openTrash: () => openTrash({ onChange: refreshAll }) });
+  initSettings({ onChange: () => { applyKeyHints(); renderSidebar(); renderAll(); }, setFoldersFirst, openTrash: () => openTrash({ onChange: refreshAll }) });
   applyKeyHints();
   initUpdates();
   setTimeout(maybeAskDefaultApp, 800);

@@ -90,6 +90,7 @@ function renderFiles(pane) {
       settings.delete?.target === "recycle" ? "recycle" : "tsukimi",
       (k) => { settings.delete = { ...(settings.delete ?? {}), target: k }; saveSettings(); })) : null,
     row("隠しファイルを表示", toggle(!!settings.view.showHidden, (on) => { settings.view.showHidden = on; saveSettings(); hooks.onChange(); })),
+    row("フォルダを先に並べる", toggle(settings.view.foldersFirst !== false, (on) => hooks.setFoldersFirst(on))),
     row("同じ名前があるときの名前", (() => {
       const input = el("input", { value: settings.transfer?.duplicateTemplate ?? "{name} ({n}){ext}", spellcheck: "false" });
       input.onchange = () => {

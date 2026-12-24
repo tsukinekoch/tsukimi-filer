@@ -147,7 +147,7 @@ export const settings = {
   version: 2, // 2: the created column is shown (see loadSettings)
   sidebar: null, // filled with defaults on first start
   sidebarLoose: null, // entries kept when their category was deleted
-  view: { showHidden: false, group: "none", show: { type: false, created: true }, preview: false, previewW: 340, sidebarW: 220, mode: "details", cols: { name: 420, size: 100, type: 130, modified: 150, created: 150, location: 320 }, zoom: { details: 1, tiles: 1, large: 1 } },
+  view: { showHidden: false, foldersFirst: true, group: "none", show: { type: false, created: true }, preview: false, previewW: 340, sidebarW: 220, mode: "details", cols: { name: 420, size: 100, type: 130, modified: 150, created: 150, location: 320 }, zoom: { details: 1, tiles: 1, large: 1 } },
   sort: { key: "name", desc: false },
   rename: { presets: [], last: null },
   appearance: { preset: "system", custom: null, presets: [], ambient: null },
