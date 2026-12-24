@@ -367,3 +367,18 @@ dialog.confirm p { color: var(--muted); margin: 0; }
 .pv-info dt { color: var(--muted); }
 .pv-info dd { margin: 0; word-break: break-all; }
 .pv-empty { color: var(--muted); text-align: center; margin-top: 40px; }
+/* ---- Windows integration ---- */
+dialog.sys { height: auto; max-height: 84vh; width: min(640px, 92vw); }
+.sys-body { padding: 6px 16px 16px; }
+.sys-row { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
+.sys-row > div:first-child { flex: 1; }
+.sys-label { font-weight: 600; }
+.sys-detail { color: var(--muted); font-size: 12px; margin-top: 3px; white-space: pre-line; }
+.sys-row button { height: 30px; padding: 0 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; cursor: pointer; white-space: nowrap; }
+.sys-row button.primary { background: var(--accent); color: #1d1f27; border-color: transparent; }
+.switch { position: relative; display: inline-block; width: 40px; height: 22px; flex: none; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch span { position: absolute; inset: 0; border-radius: 11px; background: var(--border); transition: background .15s; cursor: pointer; }
+.switch span::before { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.switch input:checked + span { background: var(--accent); }
+.switch input:checked + span::before { transform: translateX(18px); }

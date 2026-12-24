@@ -22,6 +22,7 @@ import { initTransfers, copyToClipboard, paste, transfer, cutPaths } from "./tra
 import { openHistory, openTrash, undoLast, redoLast, deleteItems, setDeleteTarget } from "./history-ui.js";
 import { typeName, groupOf, GROUPS } from "./types.js";
 import { initPreview, updatePreview, togglePreview } from "./preview.js";
+import { newWindow, openSystemDialog, syncSystemSettings } from "./system-ui.js";
 import { clampZoom, wheelFactor, metrics, textScale, anchoredScrollTop } from "./zoom.js";
 
 const GRID_PAD = 4;
@@ -51,7 +52,8 @@ function newTab(path, activate = true) {
 }
 
 function closeTab(id) {
-  if (state.tabs.length === 1) return; // always keep one tab
+  // Closing the last tab closes the window, like Explorer.
+  if (state.tabs.length === 1) { window.__TAURI__.window.getCurrentWindow().close(); return; }
   const i = state.tabs.findIndex((t) => t.id === id);
   state.tabs.splice(i, 1); // any in-flight load for it is ignored (rule 2)
   if (state.active === id) state.active = state.tabs[Math.max(0, i - 1)].id;
@@ -714,6 +716,8 @@ function backgroundMenu(ev) {
     "-",
     { label: "このフォルダをサイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, t.path) },
     { label: "見た目の設定…", action: openAppearance },
+    { label: "新しいウィンドウ", key: "Ctrl+N", action: () => newWindow(t.path) },
+    { label: "Windows との連携…", action: openSystemDialog },
     { label: "履歴…", action: () => openHistory({ onChange: refreshAll }) },
     { label: "Tsukimi のゴミ箱の中身…", action: () => openTrash({ onChange: refreshAll }) },
     IS_WINDOWS && !t.search ? "-" : null,
@@ -996,6 +1000,7 @@ document.addEventListener("keydown", (ev) => {
   if (ctrl && key.toLowerCase() === "v") { handled(); return t.search ? toast("検索結果には貼り付けられない") : paste(t.path); }
   if (ctrl && key.toLowerCase() === "a") { handled(); t.selected = new Set(t.view.map((e) => e.path)); return scheduleRows(); }
   if (ctrl && ev.shiftKey && key.toLowerCase() === "n") { handled(); return newFolder(); }
+  if (ctrl && !ev.shiftKey && !ev.altKey && key.toLowerCase() === "n") { handled(); return newWindow(t.path); }
   if (ctrl && ev.altKey && key.toLowerCase() === "n") { handled(); return newFile(); }
   if (ctrl && !ev.shiftKey && !ev.altKey && key.toLowerCase() === "h") { handled(); return toggleHidden(); }
 });
@@ -1014,6 +1019,13 @@ document.addEventListener("keydown", (ev) => {
     currentPath: () => tab()?.path ?? "",
     transferInto: (paths, dest, mode) => transfer(paths, dest, mode),
   });
-  newTab(places.find((p) => p.kind === "folder")?.path ?? places[0]?.path ?? "/");
+  syncSystemSettings();
+  const start = new URLSearchParams(location.search).get("path");
+  newTab(start || (places.find((p) => p.kind === "folder")?.path ?? places[0]?.path ?? "/"));
   $("list").focus();
+  // Folders opened from outside (Win+E, a double-click on the desktop…)
+  // while this window is the current one.
+  const me = window.__TAURI__.webviewWindow.getCurrentWebviewWindow();
+  me.listen("open-path", (ev) => newTab(ev.payload));
+  me.listen("notice", (ev) => toast(String(ev.payload)));
 })();

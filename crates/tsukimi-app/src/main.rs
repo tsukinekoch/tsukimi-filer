@@ -14,6 +14,8 @@ mod shell_menu;
 mod recycle;
 mod shortcut;
 mod thumbs;
+mod defaults;
+mod windows_mgr;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,7 +34,7 @@ struct AppState {
     engine: Arc<Engine>,
     /// Cancel flag of the search in progress. Starting a new search sets
     /// the old one, so fast typing never piles up disk walks.
-    search_cancel: Mutex<Arc<AtomicBool>>,
+    search_cancel: Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>,
     settings_path: PathBuf,
     jobs: Arc<Jobs>,
     clipboard: Clipboard,
@@ -131,19 +133,29 @@ async fn rename_batch(
 }
 
 #[tauri::command]
-async fn search(state: State<'_, AppState>, root: PathBuf, query: String, offset_min: Option<i64>) -> CmdResult<SearchResult> {
+async fn search(
+    window: tauri::Window,
+    state: State<'_, AppState>,
+    root: PathBuf,
+    query: String,
+    offset_min: Option<i64>,
+) -> CmdResult<SearchResult> {
+    // One search at a time per window: a newer one stops the older one.
     let cancel = Arc::new(AtomicBool::new(false));
-    if let Ok(mut cur) = state.search_cancel.lock() {
-        cur.store(true, Ordering::Relaxed);
-        *cur = cancel.clone();
+    if let Ok(mut map) = state.search_cancel.lock() {
+        if let Some(old) = map.insert(window.label().to_owned(), cancel.clone()) {
+            old.store(true, Ordering::Relaxed);
+        }
     }
     blocking(&state, move |e| e.search_local(&root, &query, SEARCH_LIMIT, offset_min.unwrap_or(0), &cancel)).await
 }
 
 #[tauri::command]
-async fn cancel_search(state: State<'_, AppState>) -> CmdResult<()> {
-    if let Ok(cur) = state.search_cancel.lock() {
-        cur.store(true, Ordering::Relaxed);
+async fn cancel_search(window: tauri::Window, state: State<'_, AppState>) -> CmdResult<()> {
+    if let Ok(map) = state.search_cancel.lock() {
+        if let Some(c) = map.get(window.label()) {
+            c.store(true, Ordering::Relaxed);
+        }
     }
     Ok(())
 }
@@ -250,6 +262,61 @@ async fn trash_purge(state: State<'_, AppState>, ids: Option<Vec<String>>) -> Cm
 #[tauri::command]
 async fn peek_text(state: State<'_, AppState>, path: PathBuf, max: usize) -> CmdResult<tsukimi_core::TextPeek> {
     blocking(&state, move |e| e.peek_text(&path, max.min(1 << 20))).await
+}
+
+#[tauri::command]
+fn new_window(app: AppHandle, path: Option<String>) -> CmdResult<()> {
+    windows_mgr::open_window(&app, path.as_deref()).map_err(|e| e.to_string())
+}
+
+#[derive(serde::Serialize)]
+struct SystemStatus {
+    resident: bool,
+    autostart: bool,
+    default_app: defaults::Status,
+}
+
+fn exe_path() -> PathBuf {
+    std::env::current_exe().map(|p| dunce_path(&p)).unwrap_or_default()
+}
+
+fn dunce_path(p: &std::path::Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s))
+}
+
+#[tauri::command]
+fn system_status(app: AppHandle) -> SystemStatus {
+    use tauri_plugin_autostart::ManagerExt;
+    SystemStatus {
+        resident: windows_mgr::RESIDENT.load(Ordering::Relaxed),
+        autostart: app.autolaunch().is_enabled().unwrap_or(false),
+        default_app: defaults::status(&exe_path()),
+    }
+}
+
+#[tauri::command]
+fn set_resident(on: bool) {
+    windows_mgr::RESIDENT.store(on && cfg!(windows), Ordering::Relaxed);
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, on: bool) -> CmdResult<()> {
+    use tauri_plugin_autostart::ManagerExt;
+    let a = app.autolaunch();
+    if on { a.enable() } else { a.disable() }.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_default_app(on: bool) -> CmdResult<defaults::Status> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let backup = default_data_dir().join("default-app-backup.json");
+        let exe = exe_path();
+        if on { defaults::enable(&exe, &backup) } else { defaults::disable(&exe, &backup) }?;
+        Ok(defaults::status(&exe))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -451,8 +518,38 @@ fn drives() -> Vec<Place> {
     }]
 }
 
+struct SystemSettings {
+    resident: bool,
+    open_in_tab: bool,
+}
+
+/// The few settings the Rust side needs before any window exists.
+fn read_system_settings(path: &std::path::Path) -> SystemSettings {
+    let v: serde_json::Value = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    SystemSettings {
+        resident: v["system"]["resident"].as_bool().unwrap_or(true),
+        open_in_tab: v["system"]["openInTab"].as_bool().unwrap_or(true),
+    }
+}
+
+fn open_in_tab(app: &AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    read_system_settings(&state.settings_path).open_in_tab
+}
+
 fn main() {
+    let launch = windows_mgr::parse_args(std::env::args());
     tauri::Builder::default()
+        // Must come first: a second start hands its arguments to the
+        // running Tsukimi and exits.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let l = windows_mgr::parse_args(argv);
+            windows_mgr::handle_launch(app, l, open_in_tab(app));
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--background"]),
+        ))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("thumb", |_ctx, request, responder| thumbs::handle(request, responder))
@@ -461,11 +558,30 @@ fn main() {
             let engine = Engine::open(&dir, Scope::unrestricted())?;
             app.manage(AppState {
                 engine: Arc::new(engine),
-                search_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
+                search_cancel: Mutex::new(Default::default()),
                 settings_path: dir.join("settings.json"),
                 jobs: Arc::new(Jobs::default()),
                 clipboard: Clipboard::default(),
             });
+            let saved = read_system_settings(&dir.join("settings.json"));
+            // The tray (and so staying resident) is a Windows feature here;
+            // elsewhere it needs libappindicator, which may be missing.
+            windows_mgr::RESIDENT.store(saved.resident && cfg!(windows), Ordering::Relaxed);
+            #[cfg(windows)]
+            if let Err(e) = windows_mgr::setup_tray(app.handle()) {
+                eprintln!("tray icon: {e}");
+            }
+            let mut l = launch;
+            if l.background && !saved.resident {
+                l.background = false;
+            }
+            if l.background && l.path.is_none() {
+                return Ok(());
+            }
+            windows_mgr::handle_launch(app.handle(), l, false);
+            if app.webview_windows().is_empty() {
+                windows_mgr::open_window(app.handle(), None)?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -503,8 +619,22 @@ fn main() {
             trash_list,
             trash_restore,
             trash_purge,
-            peek_text
+            peek_text,
+            new_window,
+            system_status,
+            set_resident,
+            set_autostart,
+            set_default_app
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to start Tsukimi");
+        .build(tauri::generate_context!())
+        .expect("failed to start Tsukimi")
+        .run(|_app, ev| {
+            // Closing the last window keeps Tsukimi in the tray, so the next
+            // Win+E or folder opens at once. "Tsukimi を終了" really quits.
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = ev {
+                if windows_mgr::RESIDENT.load(Ordering::Relaxed) {
+                    api.prevent_exit();
+                }
+            }
+        });
 }

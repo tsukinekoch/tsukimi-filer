@@ -106,6 +106,7 @@ export const settings = {
   appearance: { preset: "system", custom: null, presets: [] },
   transfer: { duplicateTemplate: "{name} ({n}){ext}" },
   delete: { target: "tsukimi" },
+  system: { resident: true, openInTab: true },
 };
 
 export async function loadSettings() {
