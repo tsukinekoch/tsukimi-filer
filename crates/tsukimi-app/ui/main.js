@@ -18,6 +18,7 @@ import { initSidebar, renderSidebar, pinMenu, setPlaces, mapNetworkDrive } from 
 import { beginDrag, registerDropZone, dropMode, modeLabel, initExternalDrops } from "./dnd.js";
 import { applyLook, setBackgroundImage } from "./appearance.js";
 import { openSettings, initSettings } from "./settings-ui.js";
+import { initGroups, tabStrip, syncBoard, chipDrop, boardDrop, afterReorder } from "./groups.js";
 import { openBatchRename } from "./rename-dialog.js";
 import { initTransfers, copyToClipboard, paste, transfer, cutPaths } from "./transfer-ui.js";
 import { openHistory, openTrash, undoLast, redoLast, deleteItems } from "./history-ui.js";
@@ -52,6 +53,7 @@ function newTab(path, activate = true) {
   const t = {
     id: state.nextId++, path, back: [], fwd: [], entries: [], view: [], filter: "", search: null,
     status: "loading", error: null, seq: 0, selected: new Set(), cursor: 0, anchor: 0, scrollTop: 0,
+    group: null, locked: false,
   };
   state.tabs.push(t);
   if (activate) state.active = t.id;
@@ -61,6 +63,7 @@ function newTab(path, activate = true) {
 }
 
 function closeTab(id) {
+  if (state.tabs.find((t) => t.id === id)?.locked) return toast("ロック中のタブは閉じられない");
   // Closing the last tab closes the window, like Explorer.
   if (state.tabs.length === 1) { window.__TAURI__.window.getCurrentWindow().close(); return; }
   const i = state.tabs.findIndex((t) => t.id === id);
@@ -346,11 +349,12 @@ function onDirChanged(dir) {
 
 function renderTabs() {
   syncWatches();
-  $("tabs").replaceChildren(...state.tabs.map((t) => {
+  $("tabs").replaceChildren(...tabStrip((t) => {
     const e = el("div", { class: "tab" + (t.id === state.active ? " active" : ""), title: t.path, dataset: { tab: t.id } },
       el("span", { class: "title" }, (t.search ? "🔍 " : "") + baseName(t.path)),
       t.status === "loading" || t.search?.status === "loading" ? el("span", { class: "busy" }) : null,
-      el("button", { class: "close", title: withKey("閉じる", "closeTab"), onclick: () => closeTab(t.id) }, uiIcon("close")));
+      t.locked ? el("span", { class: "lock", title: "ロック中" }, uiIcon("lock"))
+        : el("button", { class: "close", title: withKey("閉じる", "closeTab"), onclick: () => closeTab(t.id) }, uiIcon("close")));
     e.onmousedown = (ev) => {
       if (ev.button === 1) { ev.preventDefault(); closeTab(t.id); }
       else if (ev.button === 0 && !ev.target.closest(".close")) activate(t.id);
@@ -358,6 +362,7 @@ function renderTabs() {
     e.onpointerdown = (ev) => { if (!ev.target.closest(".close")) beginDrag(ev, { kind: "tab", id: t.id, label: baseName(t.path), icons: [iconFor({ kind: "dir", name: baseName(t.path) })] }); };
     return e;
   }));
+  syncBoard();
 }
 
 function renderToolbar() {
@@ -890,6 +895,9 @@ registerDropZone((pt, payload, mods) => {
     drop: (m) => transfer(payload.paths, dest, dropMode(payload.paths, dest, m)) };
 });
 
+registerDropZone(chipDrop);
+registerDropZone(boardDrop);
+
 // Tabs: drop files into a tab's folder (hovering switches to it), or drag
 // a tab to reorder.
 let tabHover = { id: null, timer: null };
@@ -907,7 +915,8 @@ registerDropZone((pt, payload, mods) => {
       const [moving] = state.tabs.splice(from, 1);
       const to = state.tabs.indexOf(t) + (after ? 1 : 0);
       state.tabs.splice(to, 0, moving);
-      renderTabs();
+      afterReorder(moving, t);
+      renderAll();
     } };
   }
   if (payload.kind !== "files") return null;
@@ -1271,6 +1280,7 @@ function typeAhead(t, ch) {
   addEventListener("focus", refreshPlaces);
   setInterval(() => { if (!document.hidden) refreshPlaces(); }, 5000);
   syncSystemSettings();
+  initGroups({ state, tab, activate, newTab, closeTab, renderAll, baseName, afterMove: () => requestAnimationFrame(renderList) });
   initSettings({ onChange: () => { applyKeyHints(); renderSidebar(); renderAll(); }, openTrash: () => openTrash({ onChange: refreshAll }) });
   applyKeyHints();
   initUpdates();

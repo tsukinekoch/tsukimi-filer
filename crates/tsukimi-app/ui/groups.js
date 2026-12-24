@@ -1,0 +1,342 @@
+// Group tabs and the board.
+//
+// A group holds several tabs under one chip in the tab bar. It shows them
+// either as ordinary tabs or as a board: every tab of the group as a
+// panel, side by side. The panel of the active tab holds the real file
+// list (#view, with everything it can do); the others show a light copy
+// that follows their folder. Folders can also be pinned to the board as
+// cards. A locked tab cannot be closed, also not by "close the others".
+
+import { $, el, toast, showMenu, ask } from "./common.js";
+import { uiIcon, iconFor, folderIcon } from "./icons.js";
+import { snapRect, pushApart, settle, freeSpot, keepInside, GAP, MIN_W, MIN_H } from "./board.js";
+
+const COLORS = ["#6aa9ff", "#f2b84b", "#5fcf8f", "#f27a9b", "#b48cf2", "#4fd0d0"];
+const COLOR_NAMES = ["青", "黄", "緑", "桃", "紫", "水色"];
+
+let h; // hooks from main.js
+export function initGroups(hooks) {
+  h = hooks;
+  h.state.groups ??= [];
+  addEventListener("resize", () => { const g = boardGroup(); if (g) { fitInside(g); drawBoard(g); } });
+}
+
+const groups = () => h.state.groups;
+export const groupOf = (t) => groups().find((g) => g.id === t?.group) ?? null;
+const membersOf = (g) => h.state.tabs.filter((t) => t.group === g.id);
+let nextGroup = 1;
+
+/** Group tabs stay next to each other in the tab bar. */
+function normalize() {
+  const seen = new Set();
+  const order = [];
+  for (const t of h.state.tabs) {
+    if (seen.has(t)) continue;
+    if (t.group) for (const m of h.state.tabs) if (m.group === t.group && !seen.has(m)) { seen.add(m); order.push(m); }
+    if (!seen.has(t)) { seen.add(t); order.push(t); }
+  }
+  h.state.tabs.splice(0, h.state.tabs.length, ...order);
+  // A group without tabs goes away; its cards with it.
+  h.state.groups = groups().filter((g) => membersOf(g).length);
+}
+
+export function newGroup(tabs, name) {
+  const g = { id: "g" + nextGroup++, name: name ?? `グループ ${nextGroup - 1}`, color: COLORS[(nextGroup - 2) % COLORS.length],
+    mode: "tabs", overlap: false, collapsed: false, layout: {}, cards: [], z: 1 };
+  groups().push(g);
+  for (const t of tabs) t.group = g.id;
+  normalize();
+  return g;
+}
+
+export function joinGroup(t, g) { t.group = g?.id ?? null; normalize(); }
+
+/** The tab bar: chips for groups, then their tabs. `tabEl` makes one tab. */
+export function tabStrip(tabEl) {
+  const out = [];
+  let last = null;
+  for (const t of h.state.tabs) {
+    const g = groupOf(t);
+    if (g && g !== last) out.push(chip(g));
+    last = g;
+    if (g?.collapsed && t.id !== h.state.active) continue;
+    const e = tabEl(t);
+    if (g) { e.classList.add("in-group"); e.style.setProperty("--g", g.color); }
+    if (t.locked) e.classList.add("locked");
+    e.oncontextmenu = (ev) => { ev.preventDefault(); tabMenu(ev, t); };
+    out.push(e);
+  }
+  return out;
+}
+
+function chip(g) {
+  const n = membersOf(g).length;
+  const c = el("div", { class: "group-chip" + (g.mode === "board" ? " board" : ""), style: `--g:${g.color}`, dataset: { group: g.id }, title: g.name },
+    el("span", { class: "gname" }, g.name), el("span", { class: "gcount" }, String(n)),
+    el("button", { class: "gmode", title: g.mode === "board" ? "タブで表示" : "ボードで表示", onclick: (ev) => { ev.stopPropagation(); setMode(g, g.mode === "board" ? "tabs" : "board"); } },
+      uiIcon(g.mode === "board" ? "tabs" : "board")));
+  c.onclick = () => { g.collapsed = !g.collapsed; h.renderAll(); };
+  c.oncontextmenu = (ev) => { ev.preventDefault(); groupMenu(ev, g); };
+  return c;
+}
+
+function setMode(g, mode) {
+  g.mode = mode;
+  const t = h.tab();
+  if (mode === "board" && groupOf(t) !== g) h.activate(membersOf(g)[0].id);
+  else h.renderAll();
+}
+
+function tabMenu(ev, t) {
+  const g = groupOf(t);
+  const others = groups().filter((x) => x !== g);
+  showMenu(ev.clientX, ev.clientY, [
+    { label: t.locked ? "ロックを外す" : "ロック", action: () => { t.locked = !t.locked; h.renderAll(); } },
+    "-",
+    { label: "新しいグループに入れる", action: () => { newGroup([t]); h.renderAll(); } },
+    ...others.map((o) => ({ label: `「${o.name}」に入れる`, action: () => { joinGroup(t, o); h.renderAll(); } })),
+    g ? { label: "グループから出す", action: () => { joinGroup(t, null); h.renderAll(); } } : null,
+    "-",
+    { label: "ほかのタブを閉じる", action: () => closeOthers(t) },
+    { label: t.locked ? "閉じる（ロック中）" : "閉じる", disabled: t.locked, action: () => h.closeTab(t.id) },
+  ].filter(Boolean));
+}
+
+function groupMenu(ev, g) {
+  showMenu(ev.clientX, ev.clientY, [
+    { label: g.mode === "board" ? "タブで表示" : "ボードで表示", action: () => setMode(g, g.mode === "board" ? "tabs" : "board") },
+    { label: "名前を変更", action: async () => { const n = await ask("グループの名前", g.name, "変更"); if (n) { g.name = n; h.renderAll(); } } },
+    { header: "色" },
+    ...COLORS.map((c, i) => ({ label: (c === g.color ? "✓ " : "　") + COLOR_NAMES[i], action: () => { g.color = c; h.renderAll(); } })),
+    "-",
+    { label: "グループを解除（タブは残す）", action: () => { for (const t of membersOf(g)) t.group = null; normalize(); h.renderAll(); } },
+    { label: "グループのタブを閉じる", action: () => closeMany(membersOf(g)) },
+  ]);
+}
+
+/** Close several tabs; locked ones stay. */
+function closeMany(tabs) {
+  const locked = tabs.filter((t) => t.locked).length;
+  for (const t of tabs) if (!t.locked && h.state.tabs.length > 1) h.closeTab(t.id);
+  if (locked) toast(`ロック中の ${locked} 個は残した`);
+}
+function closeOthers(t) { closeMany(h.state.tabs.filter((x) => x !== t)); }
+
+// ---------- the board ----------
+
+const boardGroup = () => { const g = groupOf(h.tab()); return g?.mode === "board" ? g : null; };
+
+/** Called after every render: show the board or the plain list. */
+export function syncBoard() {
+  const g = boardGroup();
+  const main = $("main");
+  let board = $("board");
+  if (!g) {
+    if (board) { board.hidden = true; if ($("view").parentElement !== main) main.insertBefore($("view"), board); }
+    return;
+  }
+  if (!board) {
+    board = el("section", { id: "board" }, el("div", { class: "board-bar" }), el("div", { class: "board-scroll" }, el("div", { class: "board-canvas" })), el("div", { class: "board-park", hidden: true }));
+    board.oncontextmenu = (ev) => { if (ev.target.classList.contains("board-scroll") || ev.target.classList.contains("board-canvas")) { ev.preventDefault(); boardMenu(ev, boardGroup()); } };
+    main.insertBefore(board, $("view"));
+  }
+  board.hidden = false;
+  fitInside(g);
+  drawBoard(g);
+}
+
+const scroller = () => $("board").querySelector(".board-scroll");
+function bounds() { const b = scroller(); return { w: b.clientWidth, h: b.clientHeight }; }
+
+function rectsOf(g) {
+  const out = {};
+  for (const t of membersOf(g)) out["t" + t.id] = g.layout["t" + t.id];
+  for (const c of g.cards) out[c.id] = g.layout[c.id];
+  return out;
+}
+
+function fitInside(g) {
+  const b = bounds();
+  if (!b.w) return;
+  for (const t of membersOf(g)) {
+    const k = "t" + t.id;
+    if (!g.layout[k]) g.layout[k] = { ...freeSpot(Object.fromEntries(Object.entries(rectsOf(g)).filter(([, r]) => r)), b), z: g.z++ };
+  }
+  const placed = Object.fromEntries(Object.entries(rectsOf(g)).filter(([, r]) => r));
+  const inside = keepInside(placed, b);
+  for (const [k, r] of Object.entries(inside)) Object.assign(g.layout[k], r);
+}
+
+function drawBoard(g) {
+  const canvas = $("board").querySelector(".board-canvas");
+  const active = h.tab();
+  const items = [];
+  for (const t of membersOf(g)) items.push(panel(g, t, t === active));
+  for (const c of g.cards) items.push(card(g, c));
+  $("board").querySelector(".board-bar").replaceChildren(
+    el("span", { class: "board-name", style: `--g:${g.color}` }, g.name),
+    el("label", { class: "check" }, el("input", { type: "checkbox", checked: g.overlap, onchange: (ev) => {
+      g.overlap = ev.target.checked;
+      if (!g.overlap) apply(g, settle(rectsOf(g), bounds()));
+      drawBoard(g);
+    } }), "重ねる"),
+    el("button", { onclick: () => setMode(g, "tabs") }, uiIcon("tabs"), "タブで表示"));
+  // Keep the file list in the document while the panels are rebuilt.
+  const park = $("board").querySelector(".board-park");
+  const top = $("list").scrollTop;
+  if ($("view").closest(".board-canvas")) park.append($("view"));
+  canvas.replaceChildren(...items);
+  // Room to scroll to panels pushed past the edge.
+  const all = Object.values(rectsOf(g)).filter(Boolean);
+  canvas.style.width = Math.max(...all.map((r) => r.x + r.w + GAP), 0) + "px";
+  canvas.style.height = Math.max(...all.map((r) => r.y + r.h + GAP), 0) + "px";
+  if (active && groupOf(active) === g) {
+    const body = canvas.querySelector(`.panel[data-key="t${active.id}"] .panel-body`);
+    if (body && $("view").parentElement !== body) {
+      body.append($("view"));
+      $("list").scrollTop = top;
+      h.afterMove();
+    }
+  }
+}
+
+function apply(g, rects) { for (const [k, r] of Object.entries(rects)) Object.assign(g.layout[k], { x: r.x, y: r.y, w: r.w, h: r.h }); }
+
+function place(node, r) {
+  node.style.left = r.x + "px"; node.style.top = r.y + "px";
+  node.style.width = r.w + "px"; node.style.height = r.h + "px"; node.style.zIndex = r.z ?? 1;
+}
+
+function panel(g, t, active) {
+  const k = "t" + t.id;
+  const r = g.layout[k];
+  const head = el("div", { class: "panel-head" },
+    iconFor({ kind: "dir", name: h.baseName(t.path) }),
+    el("span", { class: "panel-title", title: t.path }, h.baseName(t.path) || t.path),
+    el("button", { class: "panel-lock" + (t.locked ? " on" : ""), title: t.locked ? "ロックを外す" : "ロック", onclick: () => { t.locked = !t.locked; h.renderAll(); } }, uiIcon("lock")),
+    t.locked ? null : el("button", { class: "panel-close", title: "閉じる", onclick: () => h.closeTab(t.id) }, uiIcon("close")));
+  const body = el("div", { class: "panel-body" }, active ? null : copyOf(t));
+  const grip = el("div", { class: "panel-grip" });
+  const node = el("div", { class: "panel" + (active ? " active" : "") + (t.locked ? " locked" : ""), dataset: { key: k } }, head, body, grip);
+  place(node, r);
+  node.addEventListener("pointerdown", (ev) => {
+    r.z = g.z++;
+    node.style.zIndex = r.z;
+    if (!active && !ev.target.closest("button")) h.activate(t.id);
+  }, true);
+  head.onpointerdown = (ev) => { if (!ev.target.closest("button")) moveStart(ev, g, k, node, "move"); };
+  grip.onpointerdown = (ev) => moveStart(ev, g, k, node, "size");
+  head.ondblclick = (ev) => { if (!ev.target.closest("button")) setMode(g, "tabs"); };
+  return node;
+}
+
+/** A light, read-only copy of a tab's list for the panels not in use. */
+function copyOf(t) {
+  const rows = (t.view ?? []).slice(0, 300).map((e) => el("div", { class: "copy-row" + (e.kind === "dir" ? " dir" : "") }, iconFor(e), el("span", {}, e.name)));
+  const status = t.status === "loading" ? "読み込み中…" : t.status === "error" ? "開けなかった" : !rows.length ? "空のフォルダ" : null;
+  return el("div", { class: "panel-copy" }, ...(status ? [el("div", { class: "copy-empty" }, status)] : rows));
+}
+
+function card(g, c) {
+  const r = g.layout[c.id];
+  const node = el("div", { class: "card", dataset: { key: c.id }, title: c.path },
+    folderIcon(), el("span", { class: "card-name" }, h.baseName(c.path) || c.path),
+    el("button", { class: "panel-close", title: "はがす", onclick: (ev) => { ev.stopPropagation(); g.cards = g.cards.filter((x) => x !== c); delete g.layout[c.id]; drawBoard(g); } }, uiIcon("close")));
+  place(node, r);
+  node.onpointerdown = (ev) => { if (!ev.target.closest("button")) { r.z = g.z++; node.style.zIndex = r.z; moveStart(ev, g, c.id, node, "move"); } };
+  node.ondblclick = () => openCard(g, c);
+  return node;
+}
+
+function openCard(g, c) {
+  const t = h.newTab(c.path, true);
+  t.group = g.id;
+  normalize();
+  h.renderAll();
+}
+
+function boardMenu(ev, g) {
+  if (!g) return;
+  const b = scroller().getBoundingClientRect();
+  const at = { x: ev.clientX - b.left + scroller().scrollLeft, y: ev.clientY - b.top + scroller().scrollTop };
+  showMenu(ev.clientX, ev.clientY, [
+    { label: "今のフォルダを札で貼る", action: () => pinCard(g, h.tab().path, at) },
+    { label: "新しいタブを並べる", action: () => { const t = h.newTab(h.tab().path, true); t.group = g.id; normalize(); h.renderAll(); } },
+  ]);
+}
+
+export function pinCard(g, path, at) {
+  const id = "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  g.cards.push({ id, path });
+  g.layout[id] = { x: Math.max(0, at.x - 80), y: Math.max(0, at.y - 22), w: 170, h: 44, z: g.z++ };
+  if (!g.overlap) apply(g, pushApart(rectsOf(g), id, bounds()));
+  drawBoard(g);
+}
+
+/** Drag a panel by its title (or its corner to resize). Shift: no snapping. Esc: put everything back. */
+function moveStart(ev, g, key, node, kind) {
+  if (ev.button !== 0) return;
+  ev.preventDefault();
+  const start = { x: ev.clientX, y: ev.clientY };
+  const before = structuredClone(g.layout);
+  const r0 = { ...g.layout[key] };
+  const nodes = () => Object.fromEntries([...$("board").querySelectorAll("[data-key]")].map((n) => [n.dataset.key, n]));
+  const move = (e) => {
+    const dx = e.clientX - start.x, dy = e.clientY - start.y;
+    let r = kind === "move" ? { ...r0, x: Math.max(0, r0.x + dx), y: Math.max(0, r0.y + dy) }
+      : { ...r0, w: Math.max(key.startsWith("c") ? 120 : MIN_W, r0.w + dx), h: Math.max(key.startsWith("c") ? 40 : MIN_H, r0.h + dy) };
+    // Start each step from where the others were before the drag, so
+    // panels that were pushed come back when the moved one goes back.
+    const rects = structuredClone(Object.fromEntries(Object.entries(before).filter(([k]) => k in rectsOf(g))));
+    if (!e.shiftKey) {
+      const others = Object.entries(rects).filter(([k]) => k !== key).map(([, o]) => o);
+      if (kind === "move") r = snapRect(r, others, bounds());
+    }
+    rects[key] = { ...rects[key], ...r };
+    const out = g.overlap ? rects : pushApart(rects, key, bounds());
+    apply(g, out);
+    const ns = nodes();
+    for (const [k, rr] of Object.entries(out)) if (ns[k]) place(ns[k], g.layout[k]);
+  };
+  const end = (commit) => {
+    removeEventListener("pointermove", move);
+    removeEventListener("pointerup", up);
+    removeEventListener("keydown", esc, true);
+    if (!commit) g.layout = before;
+    drawBoard(g);
+  };
+  const up = () => end(true);
+  const esc = (e) => { if (e.key === "Escape") { e.stopPropagation(); end(false); } };
+  addEventListener("pointermove", move);
+  addEventListener("pointerup", up);
+  addEventListener("keydown", esc, true);
+}
+
+/** A tab dragged onto a group chip joins that group. */
+export function chipDrop(pt, payload) {
+  if (payload.kind !== "tab") return null;
+  const hit = document.elementFromPoint(pt.x, pt.y)?.closest(".group-chip");
+  if (!hit) return null;
+  const g = groups().find((x) => x.id === hit.dataset.group);
+  const t = h.state.tabs.find((x) => x.id === payload.id);
+  if (!g || !t || t.group === g.id) return null;
+  return { el: hit, cls: "drop-into", label: `「${g.name}」に入れる`, drop: () => { joinGroup(t, g); h.renderAll(); } };
+}
+
+/** Keep group membership when tabs are reordered: a tab dropped next to a group's tab joins it. */
+export function afterReorder(moving, neighbour) {
+  moving.group = neighbour?.group ?? null;
+  normalize();
+}
+
+/** Folders dropped on the board's empty part are pinned there as cards. */
+export function boardDrop(pt, payload) {
+  if (payload.kind !== "files") return null;
+  const g = boardGroup();
+  const hit = document.elementFromPoint(pt.x, pt.y);
+  if (!g || !(hit?.classList.contains("board-scroll") || hit?.classList.contains("board-canvas"))) return null;
+  return { el: scroller(), cls: "drop-into", label: "札で貼る", drop: () => {
+    const b = scroller().getBoundingClientRect();
+    payload.paths.forEach((p, i) => pinCard(g, p, { x: pt.x - b.left + scroller().scrollLeft, y: pt.y - b.top + scroller().scrollTop + i * (44 + GAP) }));
+  } };
+}
