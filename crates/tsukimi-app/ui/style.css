@@ -477,3 +477,16 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 dialog.list-dialog.about { height: auto; width: min(440px, 92vw); }
 .ld-body.about-body { padding: 4px 16px 12px; }
 .about-body .sys-row:last-child { border-bottom: 0; }
+/* ---- shortcuts ---- */
+dialog.keys { width: min(620px, 92vw); }
+dialog.keys .ld-body td { padding: 4px 14px; }
+dialog.keys tr.keys-group td { padding-top: 14px; color: var(--accent); font-size: var(--fs-body); font-weight: 600; border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+dialog.keys td.keys-label { width: 100%; }
+dialog.keys td.keys-key { text-align: right; }
+dialog.keys .ld-body button.key-chip, .key-chip { height: 24px; padding: 0 10px; font: var(--fs-body)/1 ui-monospace, "Cascadia Mono", Consolas, monospace; border: 1px solid var(--border); border-radius: var(--r-s); background: var(--bg); color: var(--text); white-space: nowrap; display: inline-flex; align-items: center; }
+.key-chip.changed { border-color: var(--accent); }
+.key-chip.capturing { border-color: var(--accent); color: var(--accent); font-family: inherit; }
+.key-chip.fixed { color: var(--muted); }
+dialog.keys td.keys-reset button { height: 24px; padding: 0 8px; font-size: var(--fs-cap); }
+dialog.keys td.keys-reset { width: 64px; min-width: 64px; padding-left: 0; }
+dialog:focus, dialog:focus-visible { outline: none; }

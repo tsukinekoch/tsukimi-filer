@@ -25,6 +25,11 @@ import { isDenied, retryElevated } from "./elevate.js";
 import { initPreview, updatePreview, togglePreview } from "./preview.js";
 import { newWindow, openSystemDialog, syncSystemSettings } from "./system-ui.js";
 import { initUpdates, openAboutDialog } from "./update-ui.js";
+import { comboOf, keyText, COMMANDS } from "./keys.js";
+import { openShortcuts, currentKeymap, applyKeyHints, withKey } from "./shortcuts-ui.js";
+
+const COMMAND_BY_ID = new Map(COMMANDS.map((c) => [c.id, c]));
+const K = (id) => keyText(settings.keys, id);
 import { clampZoom, wheelFactor, metrics, textScale, anchoredScrollTop } from "./zoom.js";
 
 const GRID_PAD = 4;
@@ -325,7 +330,7 @@ function renderTabs() {
     const e = el("div", { class: "tab" + (t.id === state.active ? " active" : ""), title: t.path, dataset: { tab: t.id } },
       el("span", { class: "title" }, (t.search ? "🔍 " : "") + baseName(t.path)),
       t.status === "loading" || t.search?.status === "loading" ? el("span", { class: "busy" }) : null,
-      el("button", { class: "close", title: "閉じる (Ctrl+W)", onclick: () => closeTab(t.id) }, uiIcon("close")));
+      el("button", { class: "close", title: withKey("閉じる", "closeTab"), onclick: () => closeTab(t.id) }, uiIcon("close")));
     e.onmousedown = (ev) => {
       if (ev.button === 1) { ev.preventDefault(); closeTab(t.id); }
       else if (ev.button === 0 && !ev.target.closest(".close")) activate(t.id);
@@ -727,24 +732,24 @@ function itemMenu(ev, e) {
     e.kind === "dir" ? { label: "新しいタブで開く", key: "中クリック", action: () => newTab(e.path, false) } : null,
     t.search ? { label: "この場所を開く", action: () => navigate(t, parentOf(e.path)) } : null,
     "-",
-    { label: "切り取り", key: "Ctrl+X", action: () => copyToClipboard(items, true) },
-    { label: "コピー", key: "Ctrl+C", action: () => copyToClipboard(items, false) },
+    { label: "切り取り", key: K("cut"), action: () => copyToClipboard(items, true) },
+    { label: "コピー", key: K("copy"), action: () => copyToClipboard(items, false) },
     e.kind === "dir" && !many ? { label: "このフォルダに貼り付け", key: "", action: () => paste(e.path) } : null,
     "-",
-    { label: many ? `${items.length} 件の名前を一括変更` : "名前の変更", key: "F2", action: renameItems },
+    { label: many ? `${items.length} 件の名前を一括変更` : "名前の変更", key: K("rename"), action: renameItems },
     { label: "zip に圧縮", action: () => invoke("start_compress", { sources: items.map((x) => x.path) }) },
     { label: "7z に圧縮", action: () => invoke("start_compress", { sources: items.map((x) => x.path), format: "7z" }) },
     items.every(isZip) ? { label: items.length > 1 ? `${items.length} 個をそれぞれ展開` : "ここに展開", action: () => items.forEach((x) => invoke("start_extract", { archive: x.path })) } : null,
     !t.search ? { label: "ショートカットを作成", action: () => createShortcuts(items, t.path) } : null,
-    { label: settings.delete?.target === "recycle" && IS_WINDOWS ? "Windows のごみ箱へ" : "ゴミ箱へ", key: "Delete", action: () => trashSelected() },
-    { label: "完全に削除…", key: "Shift+Delete", action: () => trashSelected(true) },
+    { label: settings.delete?.target === "recycle" && IS_WINDOWS ? "Windows のごみ箱へ" : "ゴミ箱へ", key: K("trash"), action: () => trashSelected() },
+    { label: "完全に削除…", key: K("deleteForever"), action: () => trashSelected(true) },
     "-",
     items.length === 1 ? { label: "サイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, e.path, e.kind === "dir" ? "dir" : "file") } : null,
     isImage ? { label: "背景画像にする", action: () => setBackgroundImage(e.path) } : null,
     { label: "パスをコピー", action: () => navigator.clipboard.writeText(items.map((x) => x.path).join("\r\n")).then(() => toast("パスをコピーした")) },
     IS_WINDOWS ? "-" : null,
     IS_WINDOWS ? { label: "Windows のメニュー", key: "Shift+右クリック", action: () => shellMenu(items.map((x) => x.path)) } : null,
-    IS_WINDOWS ? { label: "プロパティ", key: "Alt+Enter", action: () => shellMenu(items.map((x) => x.path), { verb: "properties" }) } : null,
+    IS_WINDOWS ? { label: "プロパティ", key: K("properties"), action: () => shellMenu(items.map((x) => x.path), { verb: "properties" }) } : null,
   ].filter(Boolean));
 }
 
@@ -753,32 +758,33 @@ function backgroundMenu(ev) {
   if (t.path === VIRTUAL.network) {
     return showMenu(ev.clientX, ev.clientY, [
       { label: "ネットワークドライブの割り当て…", action: mapNetworkDrive },
-      { label: "再読み込み", key: "F5", action: refreshAll },
+      { label: "再読み込み", key: K("refresh"), action: refreshAll },
     ]);
   }
-  if (isVirtual(t.path)) return showMenu(ev.clientX, ev.clientY, [{ label: "再読み込み", key: "F5", action: refreshAll }]);
+  if (isVirtual(t.path)) return showMenu(ev.clientX, ev.clientY, [{ label: "再読み込み", key: K("refresh"), action: refreshAll }]);
   showMenu(ev.clientX, ev.clientY, [
-    { label: "貼り付け", key: "Ctrl+V", action: () => paste(t.path) },
+    { label: "貼り付け", key: K("paste"), action: () => paste(t.path) },
     "-",
-    { label: "新しいフォルダ", key: "Ctrl+Shift+N", action: newFolder },
-    { label: "新しいファイル", key: "Ctrl+Alt+N", action: newFile },
-    { label: "すべて選択", key: "Ctrl+A", action: () => { t.selected = new Set(t.view.map((e) => e.path)); scheduleRows(); } },
-    { label: "再読み込み", key: "F5", action: refreshAll },
+    { label: "新しいフォルダ", key: K("newFolder"), action: newFolder },
+    { label: "新しいファイル", key: K("newFile"), action: newFile },
+    { label: "すべて選択", key: K("selectAll"), action: () => { t.selected = new Set(t.view.map((e) => e.path)); scheduleRows(); } },
+    { label: "再読み込み", key: K("refresh"), action: refreshAll },
     "-",
     { header: "表示" },
-    { label: (settings.view.showHidden ? "✓ " : "　") + "隠しファイルを表示", key: "Ctrl+H", action: toggleHidden },
-    { label: (settings.view.preview ? "✓ " : "　") + "プレビュー", key: "Alt+P", action: togglePreview },
-    { label: (mode() === "details" ? "● " : "　") + "詳細", key: "Ctrl+Shift+1", action: () => setMode("details") },
-    { label: (mode() === "tiles" ? "● " : "　") + "ボックス", key: "Ctrl+Shift+2", action: () => setMode("tiles") },
-    { label: (mode() === "large" ? "● " : "　") + "大きいボックス", key: "Ctrl+Shift+3", action: () => setMode("large") },
-    { label: `　大きさを戻す（今 ${Math.round(zoomOf() * 100)}%）`, key: "Ctrl+0", action: () => setZoom(1) },
+    { label: (settings.view.showHidden ? "✓ " : "　") + "隠しファイルを表示", key: K("hidden"), action: toggleHidden },
+    { label: (settings.view.preview ? "✓ " : "　") + "プレビュー", key: K("preview"), action: togglePreview },
+    { label: (mode() === "details" ? "● " : "　") + "詳細", key: K("details"), action: () => setMode("details") },
+    { label: (mode() === "tiles" ? "● " : "　") + "ボックス", key: K("tiles"), action: () => setMode("tiles") },
+    { label: (mode() === "large" ? "● " : "　") + "大きいボックス", key: K("large"), action: () => setMode("large") },
+    { label: `　大きさを戻す（今 ${Math.round(zoomOf() * 100)}%）`, key: K("zoomReset"), action: () => setZoom(1) },
     "-",
     ...groupItems(),
     "-",
     { label: "このフォルダをサイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, t.path) },
     { label: "見た目の設定…", action: openAppearance },
-    { label: "新しいウィンドウ", key: "Ctrl+N", action: () => newWindow(t.path) },
+    { label: "新しいウィンドウ", key: K("newWindow"), action: () => newWindow(t.path) },
     { label: "Windows との連携…", action: openSystemDialog },
+    { label: "ショートカット…", key: K("shortcuts"), action: openShortcuts },
     { label: "バージョンと更新…", action: openAboutDialog },
     { label: "履歴…", action: () => openHistory({ onChange: refreshAll }) },
     { label: "Tsukimi のゴミ箱の中身…", action: () => openTrash({ onChange: refreshAll }) },
@@ -1137,6 +1143,45 @@ $("search").addEventListener("keydown", (ev) => {
 });
 $("search-clear").onclick = () => { clearSearch(tab()); $("list").focus(); };
 
+// Commands behind the rebindable keys (keys.js has the table).
+function commandActions(t) {
+  const targetsOrHere = () => { const items = targets(t); return items.length ? items.map((x) => x.path) : [t.path]; };
+  return {
+    newTab: () => newTab(t.path),
+    closeTab: () => closeTab(t.id),
+    nextTab: () => cycleTab(1),
+    prevTab: () => cycleTab(-1),
+    newWindow: () => newWindow(t.path),
+    back: () => $("back").onclick(),
+    forward: () => $("forward").onclick(),
+    up: () => $("up").onclick(),
+    address: () => $("address").focus(),
+    search: () => $("search").focus(),
+    refresh: () => refreshAll(),
+    copy: () => copyToClipboard(targets(t), false),
+    cut: () => copyToClipboard(targets(t), true),
+    paste: () => (t.search ? toast("検索結果には貼り付けられない") : paste(t.path)),
+    rename: () => renameItems(),
+    trash: () => trashSelected(false),
+    deleteForever: () => trashSelected(true),
+    newFolder: () => newFolder(),
+    newFile: () => newFile(),
+    selectAll: () => { t.selected = new Set(t.view.map((e) => e.path)); scheduleRows(); },
+    properties: () => (IS_WINDOWS ? shellMenu(targetsOrHere(), { verb: "properties" }) : null),
+    undo: () => undo(),
+    redo: () => redo(),
+    details: () => setMode("details"),
+    tiles: () => setMode("tiles"),
+    large: () => setMode("large"),
+    zoomIn: () => zoomBy(1.1),
+    zoomOut: () => zoomBy(1 / 1.1),
+    zoomReset: () => setZoom(1),
+    preview: () => togglePreview(),
+    hidden: () => toggleHidden(),
+    shortcuts: () => openShortcuts(),
+  };
+}
+
 document.addEventListener("keydown", (ev) => {
   if (document.querySelector("dialog[open]")) return;
   const typing = ev.target.tagName === "INPUT";
@@ -1145,32 +1190,19 @@ document.addEventListener("keydown", (ev) => {
   const key = ev.key;
   const handled = () => ev.preventDefault();
 
-  // Tab and window shortcuts work everywhere, even while typing.
-  if (ctrl && key === "Tab") { handled(); return cycleTab(ev.shiftKey ? -1 : 1); }
-  if (ctrl && key.toLowerCase() === "t") { handled(); return newTab(t.path); }
-  if (ctrl && key.toLowerCase() === "w") { handled(); return closeTab(t.id); }
-  if (ctrl && ev.shiftKey && /^Digit[1-3]$/.test(ev.code)) { handled(); return setMode(["details", "tiles", "large"][+ev.code.slice(5) - 1]); }
-  if (ctrl && !ev.shiftKey && /^[1-9]$/.test(key)) { handled(); const i = key === "9" ? state.tabs.length - 1 : +key - 1; if (state.tabs[i]) activate(state.tabs[i].id); return; }
-  if (ctrl && key.toLowerCase() === "l") { handled(); return $("address").focus(); }
-  if (ctrl && key.toLowerCase() === "f") { handled(); return $("search").focus(); }
-  if (key === "F5") { handled(); return refreshAll(); }
-  if (ctrl && !typing && (key === "-" || ev.code === "NumpadSubtract")) { handled(); return zoomBy(1 / 1.1); }
-  if (ctrl && !typing && (key === "=" || key === "+" || ev.code === "NumpadAdd")) { handled(); return zoomBy(1.1); }
-  if (ctrl && !typing && (key === "0" || ev.code === "Numpad0")) { handled(); return setZoom(1); }
+  const id = currentKeymap().get(comboOf(ev));
+  if (id && (!typing || COMMAND_BY_ID.get(id)?.typing)) {
+    handled();
+    return commandActions(t)[id]?.();
+  }
+  // Fixed keys: tabs by number, moving the cursor, opening, type-to-jump.
+  if (ctrl && !ev.shiftKey && !ev.altKey && /^Digit[1-9]$/.test(ev.code)) { handled(); const n = +ev.code.slice(5); const i = n === 9 ? state.tabs.length - 1 : n - 1; if (state.tabs[i]) activate(state.tabs[i].id); return; }
   if (typing) return;
 
   const grid = mode() !== "details";
   const perRow = grid ? gridMetrics().perRow : 1;
-  if (ev.altKey && key === "Enter" && IS_WINDOWS) {
-    handled();
-    const items = targets(tab());
-    return shellMenu(items.length ? items.map((x) => x.path) : [tab().path], { verb: "properties" });
-  }
-  if (ev.altKey && key.toLowerCase() === "p") { handled(); return togglePreview(); }
-  if (ev.altKey && key === "ArrowLeft") { handled(); return $("back").onclick(); }
-  if (ev.altKey && key === "ArrowRight") { handled(); return $("forward").onclick(); }
-  if ((ev.altKey && key === "ArrowUp") || key === "Backspace") { handled(); return $("up").onclick(); }
   if (key === "Escape" && (t.filter || t.search)) { handled(); return clearSearch(t); }
+  if (ctrl || ev.altKey) return;
   if (key === "ArrowDown") { handled(); return setCursor(t, t.cursor + perRow, { extend: ev.shiftKey }); }
   if (key === "ArrowUp") { handled(); return setCursor(t, t.cursor - perRow, { extend: ev.shiftKey }); }
   if (grid && key === "ArrowRight") { handled(); return setCursor(t, t.cursor + 1, { extend: ev.shiftKey }); }
@@ -1183,19 +1215,7 @@ document.addEventListener("keydown", (ev) => {
     return setCursor(t, t.cursor + (key === "PageDown" ? page : -page), { extend: ev.shiftKey });
   }
   if (key === "Enter") { handled(); return openEntry(t, cursorEntry(t)); }
-  if (key === "Delete") { handled(); return trashSelected(ev.shiftKey); }
-  if (key === "F2") { handled(); return renameItems(); }
-  if (ctrl && key.toLowerCase() === "z" && !ev.shiftKey) { handled(); return undo(); }
-  if (ctrl && (key.toLowerCase() === "y" || (ev.shiftKey && key.toLowerCase() === "z"))) { handled(); return redo(); }
-  if (ctrl && key.toLowerCase() === "c") { handled(); return copyToClipboard(targets(t), false); }
-  if (ctrl && key.toLowerCase() === "x") { handled(); return copyToClipboard(targets(t), true); }
-  if (ctrl && key.toLowerCase() === "v") { handled(); return t.search ? toast("検索結果には貼り付けられない") : paste(t.path); }
-  if (ctrl && key.toLowerCase() === "a") { handled(); t.selected = new Set(t.view.map((e) => e.path)); return scheduleRows(); }
-  if (ctrl && ev.shiftKey && key.toLowerCase() === "n") { handled(); return newFolder(); }
-  if (ctrl && !ev.shiftKey && !ev.altKey && key.toLowerCase() === "n") { handled(); return newWindow(t.path); }
-  if (ctrl && ev.altKey && key.toLowerCase() === "n") { handled(); return newFile(); }
-  if (ctrl && !ev.shiftKey && !ev.altKey && key.toLowerCase() === "h") { handled(); return toggleHidden(); }
-  if (!ctrl && !ev.altKey && !ev.isComposing && key.length === 1 && key !== " ") { handled(); return typeAhead(t, key); }
+  if (!ev.isComposing && key.length === 1 && key !== " ") { handled(); return typeAhead(t, key); }
 });
 
 // Typing a name jumps to it. The same letter again goes to the next match.
@@ -1237,6 +1257,7 @@ function typeAhead(t, ch) {
   addEventListener("focus", refreshPlaces);
   setInterval(() => { if (!document.hidden) refreshPlaces(); }, 5000);
   syncSystemSettings();
+  applyKeyHints();
   initUpdates();
   const start = new URLSearchParams(location.search).get("path");
   newTab(start || (places.find((p) => p.kind === "folder")?.path ?? places[0]?.path ?? "/"));

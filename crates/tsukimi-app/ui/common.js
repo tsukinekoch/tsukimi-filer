@@ -149,6 +149,7 @@ export const settings = {
   transfer: { duplicateTemplate: "{name} ({n}){ext}" },
   delete: { target: "tsukimi" },
   system: { resident: true, openInTab: true },
+  keys: {}, // command id -> keys, only where changed (see keys.js)
 };
 
 export async function loadSettings() {
