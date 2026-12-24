@@ -21,7 +21,8 @@ pub fn bmp(width: u32, height: u32, bgra: &[u8]) -> Vec<u8> {
     out.extend(1u16.to_le_bytes());
     out.extend(32u16.to_le_bytes());
     out.extend([0u8; 24]); // BI_RGB, size, resolution, palette
-    for px in bgra.chunks_exact(4).take((width * height) as usize) {
+    let (pixels, _) = bgra.as_chunks::<4>();
+    for px in pixels.iter().take((width * height) as usize) {
         out.extend([px[0], px[1], px[2], 255]);
     }
     out
