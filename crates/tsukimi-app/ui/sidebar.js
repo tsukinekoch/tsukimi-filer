@@ -26,6 +26,8 @@ export function initSidebar(places, h) {
     saveSettings();
   }
   $("add-category").onclick = addCategory;
+  // Correct entries that an older version registered with the wrong kind.
+  setTimeout(() => fixKinds(allCats().flatMap((c) => c.items).filter((x) => x.kind === "file" || isLnk(x.path))), 1500);
   $("sidebar").addEventListener("contextmenu", sidebarMenu);
   initResize();
   renderSidebar();
@@ -107,7 +109,11 @@ export function pinMenu(x, y, path, kind = "dir") {
 
 /** An item as an entry, for its icon. */
 const itemEntry = (it) => ({ kind: it.kind === "file" ? "file" : "dir", name: it.name });
-const openItem = (it) => (it.kind === "file" ? hooks.openFile(it.path) : hooks.navigate(it.path));
+async function openItem(it) {
+  // Entries saved as files by older versions may really be folders.
+  if (it.kind === "file" || isLnk(it.path)) await fixKinds([it]);
+  if (it.kind === "file") hooks.openFile(it.path); else hooks.navigate(it.path);
+}
 
 /** New list of drives (a USB stick plugged in or taken out). */
 export function setPlaces(places) {
@@ -215,10 +221,41 @@ function moveItem(src, cat, index) {
   cat.items.splice(index, 0, src.item);
 }
 
-function addPaths(cat, paths, index = cat.items.length, dirs = paths) {
+// `dirs` lists which paths are folders; null when the paths came from
+// another app and nothing is known yet (they are checked right after).
+function addPaths(cat, paths, index = cat.items.length, dirs = null) {
   const fresh = paths.filter((p) => !cat.items.some((x) => x.path === p));
-  cat.items.splice(index, 0, ...fresh.map((p) => ({ id: uid(), name: baseName(p), path: p, ...(dirs.includes(p) ? {} : { kind: "file" }) })));
+  const added = fresh.map((p) => ({ id: uid(), name: baseName(p), path: p, ...(dirs && !dirs.includes(p) ? { kind: "file" } : {}) }));
+  cat.items.splice(index, 0, ...added);
   cat.collapsed = false;
+  if (!dirs) fixKinds(added);
+}
+
+const isLnk = (p) => /\.lnk$/i.test(p);
+
+/**
+ * Look at what entries really are: a folder registered as a file (or the
+ * other way round) is corrected, and a shortcut to a folder becomes that
+ * folder. Paths that are gone or do not answer are left as they are.
+ */
+async function fixKinds(items) {
+  if (!items.length) return false;
+  const kinds = await invoke("path_kinds", { paths: items.map((x) => x.path) }).catch(() => null);
+  if (!kinds) return false;
+  let changed = false;
+  items.forEach((it, i) => {
+    const k = kinds[i];
+    if (!k?.kind) return;
+    if (k.target && it.path !== k.target) {
+      it.path = k.target;
+      if (isLnk(it.name)) it.name = it.name.replace(/\.lnk$/i, "");
+      changed = true;
+    }
+    const want = k.kind === "file" ? "file" : undefined;
+    if (it.kind !== want) { if (want) it.kind = want; else delete it.kind; changed = true; }
+  });
+  if (changed) { saveSettings(); renderSidebar(); }
+  return changed;
 }
 
 const done = () => { saveSettings(); renderSidebar(); };
@@ -277,7 +314,7 @@ registerDropZone((pt, payload, mods) => {
     return { el: box, cls: "drop-into", label: `「${cat.name}」へ`, drop: () => { moveItem(findItem(payload.id), cat, cat.items.length); done(); } };
   }
   if (payload.kind === "files" && payload.paths?.length) {
-    return { el: box, cls: "drop-into", label: `「${cat.name}」に登録`, drop: () => { addPaths(cat, payload.paths, cat.items.length, payload.dirs ?? []); done(); } };
+    return { el: box, cls: "drop-into", label: `「${cat.name}」に登録`, drop: () => { addPaths(cat, payload.paths, cat.items.length, payload.dirs ?? null); done(); } };
   }
   return null;
 });

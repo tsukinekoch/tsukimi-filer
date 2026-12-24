@@ -189,12 +189,6 @@ mod imp {
 
     /// Targets of the newest shortcuts in the Recent folder, newest first.
     pub fn recent(limit: usize) -> Vec<PathBuf> {
-        use windows::core::Interface;
-        use windows::Win32::System::Com::{
-            CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ,
-        };
-        use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
-
         let Some(dir) = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(r"Microsoft\Windows\Recent")) else {
             return Vec::new();
         };
@@ -206,33 +200,46 @@ mod imp {
             .collect();
         links.sort_by_key(|b| std::cmp::Reverse(b.0));
         links.truncate(limit * 2);
-        std::thread::spawn(move || unsafe {
-            if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
-                return Vec::new();
+        let mut out = Vec::new();
+        for t in link_targets(links.into_iter().map(|l| l.1).collect()).into_iter().flatten() {
+            if !out.contains(&t) {
+                out.push(t);
             }
-            let mut out = Vec::new();
+            if out.len() >= limit {
+                break;
+            }
+        }
+        out
+    }
+
+    /// Where each .lnk points (None when it cannot be read). Runs on its
+    /// own COM thread.
+    pub fn link_targets(links: Vec<PathBuf>) -> Vec<Option<PathBuf>> {
+        use windows::core::Interface;
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ,
+        };
+        use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+        let n = links.len();
+        std::thread::spawn(move || unsafe {
+            let mut out = vec![None; links.len()];
+            if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
+                return out;
+            }
             if let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER) {
                 if let Ok(file) = link.cast::<IPersistFile>() {
-                    for (_, p) in &links {
+                    for (i, p) in links.iter().enumerate() {
                         let w: Vec<u16> = p.as_os_str().encode_wide().chain(Some(0)).collect();
                         if file.Load(PCWSTR(w.as_ptr()), STGM_READ).is_err() {
                             continue;
                         }
                         let mut buf = [0u16; 1024];
-                        // 0x4 = SLGP_RAWPATH off, plain path; 0 is fine.
                         if link.GetPath(&mut buf, std::ptr::null_mut(), 0).is_err() {
                             continue;
                         }
                         let n = buf.iter().position(|&c| c == 0).unwrap_or(0);
-                        if n == 0 {
-                            continue;
-                        }
-                        let t = PathBuf::from(String::from_utf16_lossy(&buf[..n]));
-                        if !out.contains(&t) {
-                            out.push(t);
-                        }
-                        if out.len() >= limit {
-                            break;
+                        if n > 0 {
+                            out[i] = Some(PathBuf::from(String::from_utf16_lossy(&buf[..n])));
                         }
                     }
                 }
@@ -241,7 +248,7 @@ mod imp {
             out
         })
         .join()
-        .unwrap_or_default()
+        .unwrap_or_else(|_| vec![None; n])
     }
 }
 
@@ -270,6 +277,9 @@ mod imp {
     }
     pub fn recent(_: usize) -> Vec<PathBuf> {
         Vec::new()
+    }
+    pub fn link_targets(links: Vec<PathBuf>) -> Vec<Option<PathBuf>> {
+        vec![None; links.len()]
     }
 }
 

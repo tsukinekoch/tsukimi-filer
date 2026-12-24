@@ -403,6 +403,42 @@ fn open_release_page(app: AppHandle, url: String) -> CmdResult<()> {
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
+#[derive(serde::Serialize)]
+struct PathKind {
+    /// "dir", "file", or None when the path is gone or did not answer.
+    kind: Option<&'static str>,
+    /// For a shortcut (.lnk) to a folder: that folder.
+    target: Option<PathBuf>,
+}
+
+/// What each path is, for sidebar entries dropped from other apps. A path
+/// that does not answer within a few seconds (a sleeping network drive)
+/// comes back unknown instead of holding the caller.
+#[tauri::command]
+async fn path_kinds(paths: Vec<PathBuf>) -> Vec<PathKind> {
+    let n = paths.len();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let kind = |p: &std::path::Path| std::fs::metadata(p).ok().map(|m| if m.is_dir() { "dir" } else { "file" });
+        let is_lnk = |p: &PathBuf| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk"));
+        let links: Vec<PathBuf> = paths.iter().filter(|p| is_lnk(p)).cloned().collect();
+        let mut targets = winplaces::link_targets(links).into_iter();
+        let out: Vec<PathKind> = paths
+            .iter()
+            .map(|p| {
+                let target = if is_lnk(p) { targets.next().flatten().filter(|t| kind(t) == Some("dir")) } else { None };
+                PathKind { kind: if target.is_some() { Some("dir") } else { kind(p) }, target }
+            })
+            .collect();
+        let _ = tx.send(out);
+    });
+    tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_secs(4)).ok())
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| (0..n).map(|_| PathKind { kind: None, target: None }).collect())
+}
+
 #[tauri::command]
 fn running_jobs(state: State<'_, AppState>) -> usize {
     state.jobs.running()
@@ -763,7 +799,8 @@ fn main() {
             update_check,
             update_install,
             open_release_page,
-            running_jobs
+            running_jobs,
+            path_kinds
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Tsukimi")

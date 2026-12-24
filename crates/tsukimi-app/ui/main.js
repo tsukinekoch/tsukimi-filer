@@ -229,6 +229,11 @@ function columns(t) {
 }
 
 const NAME_MIN = 120;
+/** Sorting by a hidden column would leave the order unexplained: go back to names. */
+function sortByShownColumn() {
+  const k = settings.sort?.key;
+  if ((k === "type" || k === "created") && !settings.view.show?.[k]) settings.sort = { key: "name", desc: false };
+}
 function applyColumns(t) {
   const cols = columns(t);
   // Widths are stored at 100%. The short columns grow with the details
@@ -1004,6 +1009,7 @@ function setGroup(key) {
 
 function toggleColumn(key) {
   settings.view.show = { ...(settings.view.show ?? {}), [key]: !settings.view.show?.[key] };
+  sortByShownColumn();
   saveSettings();
   renderAll();
 }
@@ -1239,6 +1245,7 @@ function typeAhead(t, ch) {
 // ---------- start ----------
 (async () => {
   await loadSettings();
+  sortByShownColumn();
   applyLook();
   initTransfers({ onChange: (o) => (o?.refresh ? refreshAll() : scheduleRows()) });
   initPreview({ sizeOf: (e) => sizeCache.get(e.path) });
