@@ -195,7 +195,13 @@ impl Engine {
         let _lock = self.lock()?;
         let from = self.scope.existing(from)?;
         let to = self.writable_target(to)?;
-        copy_any(&from, &to)?;
+        if let Err(e) = copy_any(&from, &to) {
+            // Take back the half-made copy (the source is untouched).
+            if to.symlink_metadata().is_ok() {
+                let _ = remove_tree(&to);
+            }
+            return Err(e);
+        }
         self.journal.record(actor, Op::Copy { from: display(&from), to: display(&to) })
     }
 
@@ -403,7 +409,7 @@ impl Engine {
             // Ok(leftover) = done; leftover is an error that did not lose data
             // (a cross-drive move whose source could not be fully removed).
             let result: Result<Option<String>> = match mode {
-                TransferMode::Copy => copy_tree(src, &target, &mut rep, cancel).map(|()| None),
+                TransferMode::Copy => copy_tree(src, &target, &mut rep, cancel, false).map(|()| None),
                 TransferMode::Move => match fs::rename(src, &target) {
                     Ok(()) => {
                         let (b, f) = measure(std::slice::from_ref(&target), &AtomicBool::new(false));
@@ -412,7 +418,7 @@ impl Engine {
                         rep.tick(false);
                         Ok(None)
                     }
-                    Err(e) if is_cross_device(&e) => copy_tree(src, &target, &mut rep, cancel)
+                    Err(e) if is_cross_device(&e) => copy_tree(src, &target, &mut rep, cancel, true)
                         .map(|()| remove_tree(src).err().map(|e| format!("移動先には全部コピーしたが、元の場所に一部が残った: {e}"))),
                     Err(e) => Err(e).at(src),
                 },
@@ -903,7 +909,16 @@ pub(crate) fn move_any(from: &Path, to: &Path) -> Result<()> {
     match fs::rename(from, to) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == ErrorKind::CrossesDevices => {
-            copy_any(from, to)?;
+            // Same safe copy as the transfers: temporary names, flushed to
+            // disk, and the half-made copy taken back when it fails.
+            let progress = Progress::default();
+            let mut rep = Reporter::new(progress, &|_| {});
+            if let Err(e) = copy_tree(from, to, &mut rep, &AtomicBool::new(false), true) {
+                if to.symlink_metadata().is_ok() {
+                    let _ = remove_tree(to);
+                }
+                return Err(e);
+            }
             remove_any(from)
         }
         Err(e) => Err(e).at(from),

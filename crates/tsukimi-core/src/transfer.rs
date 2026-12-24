@@ -158,23 +158,40 @@ impl<'a> Reporter<'a> {
     }
 }
 
-/// Copy one file, reporting bytes and stopping when `cancel` is set. A
-/// partly written file is removed. Modification time is kept.
-pub(crate) fn copy_file(from: &Path, to: &Path, rep: &mut Reporter, cancel: &AtomicBool) -> Result<()> {
+/// Copy one file, reporting bytes and stopping when `cancel` is set.
+/// The data goes to a temporary name next to the target and is renamed
+/// into place only when complete, so a crash or a pulled drive never
+/// leaves a cut-off file under the real name. With `durable` (moves) the
+/// data is flushed to the disk first, because the source is deleted next.
+/// Modification time is kept; an existing target is never overwritten.
+pub(crate) fn copy_file(from: &Path, to: &Path, rep: &mut Reporter, cancel: &AtomicBool, durable: bool) -> Result<()> {
     rep.progress.current = Some(from.to_owned());
-    let result = copy_file_inner(from, to, rep, cancel);
+    let part = part_name(to);
+    let result = copy_file_inner(from, to, &part, rep, cancel, durable);
     if result.is_err() {
-        let _ = fs::remove_file(to);
+        let _ = fs::remove_file(&part);
     }
     rep.progress.done_files += 1;
     rep.tick(false);
     result
 }
 
-fn copy_file_inner(from: &Path, to: &Path, rep: &mut Reporter, cancel: &AtomicBool) -> Result<()> {
+/// `name.ext` -> `name.ext.tsukimi-part`, in the same folder.
+pub(crate) fn part_name(to: &Path) -> PathBuf {
+    let mut n = to.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    n.push(".tsukimi-part");
+    to.with_file_name(n)
+}
+
+fn copy_file_inner(from: &Path, to: &Path, part: &Path, rep: &mut Reporter, cancel: &AtomicBool, durable: bool) -> Result<()> {
+    if to.symlink_metadata().is_ok() {
+        return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists)).at(to);
+    }
     let mut src = fs::File::open(from).at(from)?;
     let meta = src.metadata().at(from)?;
-    let mut dst = fs::OpenOptions::new().write(true).create_new(true).open(to).at(to)?;
+    // A leftover from an earlier, interrupted copy of the same file.
+    let _ = fs::remove_file(part);
+    let mut dst = fs::OpenOptions::new().write(true).create_new(true).open(part).at(to)?;
     let mut buf = vec![0u8; 1 << 20];
     loop {
         if cancel.load(Ordering::Relaxed) {
@@ -192,21 +209,28 @@ fn copy_file_inner(from: &Path, to: &Path, rep: &mut Reporter, cancel: &AtomicBo
     if let Ok(m) = meta.modified() {
         dst.set_modified(m).ok();
     }
-    Ok(())
+    if durable {
+        dst.sync_all().at(to)?;
+    }
+    drop(dst);
+    if to.symlink_metadata().is_ok() {
+        return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists)).at(to);
+    }
+    fs::rename(part, to).at(to)
 }
 
-pub(crate) fn copy_tree(from: &Path, to: &Path, rep: &mut Reporter, cancel: &AtomicBool) -> Result<()> {
+pub(crate) fn copy_tree(from: &Path, to: &Path, rep: &mut Reporter, cancel: &AtomicBool, durable: bool) -> Result<()> {
     let meta = fs::symlink_metadata(from).at(from)?;
     if meta.is_dir() {
         fs::create_dir(to).at(to)?;
         let entries: Vec<_> = fs::read_dir(from).at(from)?.collect();
         for entry in entries {
             let entry = entry.at(from)?;
-            copy_tree(&entry.path(), &to.join(entry.file_name()), rep, cancel)?;
+            copy_tree(&entry.path(), &to.join(entry.file_name()), rep, cancel, durable)?;
         }
         Ok(())
     } else {
-        copy_file(from, to, rep, cancel)
+        copy_file(from, to, rep, cancel, durable)
     }
 }
 

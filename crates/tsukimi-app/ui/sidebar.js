@@ -369,7 +369,35 @@ function sidebarMenu(ev) {
   showMenu(ev.clientX, ev.clientY, [
     { label: "新しいカテゴリ", action: addCategory },
     { label: "初期のお気に入りを戻す", action: restoreDefaults },
+    { label: "前のサイドバーに戻す…", action: () => backupMenu(ev) },
   ]);
+}
+
+/** The sidebar as it was before earlier changes (kept by the app on each save). */
+async function backupMenu(ev) {
+  let list = [];
+  try { list = await invoke("sidebar_backups"); } catch (e) { return toast("前のサイドバーを読めなかった: " + e); }
+  const now = snapshot();
+  const seen = new Set([now]);
+  const pick = [];
+  for (const b of list) {
+    const key = JSON.stringify({ sidebar: b.sidebar ?? null, loose: b.sidebarLoose ?? null });
+    if (!Array.isArray(b.sidebar) || seen.has(key)) continue;
+    seen.add(key);
+    pick.push(b);
+    if (pick.length >= 12) break;
+  }
+  if (!pick.length) return toast("戻せる前のサイドバーはない");
+  const two = (n) => String(n).padStart(2, "0");
+  showMenu(ev.clientX, ev.clientY, pick.map((b) => {
+    const d = new Date(b.at_ms);
+    const count = b.sidebar.reduce((n, c) => n + (c.items?.length ?? 0), 0) + (b.sidebarLoose?.items?.length ?? 0);
+    return { label: `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}（カテゴリ ${b.sidebar.length} 個・登録 ${count} 個）`, action: () => {
+      const before = snapshot();
+      settings.sidebar = b.sidebar; settings.sidebarLoose = b.sidebarLoose ?? null;
+      undoable(`${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())} のサイドバーに戻した`, before);
+    } };
+  }));
 }
 
 // Deleting a category only removes the sidebar entries, never files.

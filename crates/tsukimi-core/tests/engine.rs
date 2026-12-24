@@ -585,3 +585,22 @@ fn search_filters_by_ext_size_and_content() {
     assert_eq!(names("modified:today ext:bin"), ["big.bin"]);
     assert!(names("modified:<2000-01-01").is_empty());
 }
+
+/// A copy writes under a temporary name and leaves no trace of it.
+#[test]
+fn transfer_leaves_no_part_files() {
+    use std::sync::atomic::AtomicBool;
+    use tsukimi_core::{Conflict, TransferMode};
+    let (tmp, engine) = setup(None);
+    let src = tmp.path().join("work").join("a");
+    fs::create_dir(&src).unwrap();
+    write(&src.join("x.txt"), "hello");
+    let dest = tmp.path().join("work-secret");
+    let out = engine
+        .transfer(std::slice::from_ref(&src), &dest, TransferMode::Copy, &Conflict::Skip, agent(), &AtomicBool::new(false), &|_| {})
+        .unwrap();
+    assert_eq!(out.done, 1);
+    let names: Vec<_> = fs::read_dir(dest.join("a")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    assert_eq!(names, vec!["x.txt".to_string()]);
+    assert_eq!(fs::read_to_string(dest.join("a").join("x.txt")).unwrap(), "hello");
+}

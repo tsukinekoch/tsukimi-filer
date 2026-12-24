@@ -282,9 +282,58 @@ async fn save_settings(state: State<'_, AppState>, settings: serde_json::Value) 
         // Write to a temporary file and rename, so a crash mid-write can
         // never leave a half-written settings file.
         let tmp = path.with_extension("json.tmp");
+        backup_sidebar(&path, &settings);
         let bytes = serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?;
         std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Keep the sidebar as it was before each change, so registrations lost
+/// by a mistake (or a bug) can be brought back. The newest 30 are kept.
+fn backup_sidebar(path: &Path, next: &serde_json::Value) {
+    let Ok(bytes) = std::fs::read(path) else { return };
+    let Ok(old) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return };
+    let part = |v: &serde_json::Value| (v.get("sidebar").cloned(), v.get("sidebarLoose").cloned());
+    let (sidebar, loose) = part(&old);
+    if sidebar.is_none() || part(&old) == part(next) {
+        return;
+    }
+    let dir = sidebar_backup_dir(path);
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let body = serde_json::json!({ "sidebar": sidebar, "sidebarLoose": loose });
+    let _ = std::fs::write(dir.join(format!("{ms}.json")), body.to_string());
+    let mut all: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    all.sort();
+    for old in all.iter().take(all.len().saturating_sub(30)) {
+        let _ = std::fs::remove_file(old);
+    }
+}
+
+fn sidebar_backup_dir(settings_path: &Path) -> PathBuf {
+    settings_path.parent().unwrap_or(Path::new(".")).join("sidebar-backup")
+}
+
+/// The saved earlier sidebars, newest first: `{ at_ms, sidebar, sidebarLoose }`.
+#[tauri::command]
+async fn sidebar_backups(state: State<'_, AppState>) -> CmdResult<Vec<serde_json::Value>> {
+    let dir = sidebar_backup_dir(&state.settings_path);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = Vec::new();
+        let mut files: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        files.sort();
+        for f in files.iter().rev() {
+            let Some(ms) = f.file_stem().and_then(|s| s.to_str()).and_then(|s| s.parse::<u64>().ok()) else { continue };
+            let Ok(mut v) = std::fs::read(f).map_err(|_| ()).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).map_err(|_| ())) else { continue };
+            v["at_ms"] = ms.into();
+            out.push(v);
+        }
+        Ok(out)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -817,7 +866,8 @@ fn main() {
             open_release_page,
             running_jobs,
             path_kinds,
-            claim_startup_prompt
+            claim_startup_prompt,
+            sidebar_backups
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Tsukimi")
