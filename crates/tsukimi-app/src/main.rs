@@ -750,9 +750,15 @@ fn open_in_tab(app: &AppHandle) -> bool {
 }
 
 /// The folders this window's tabs show; they reload when changed outside.
+/// Off the main thread: watching a folder on a network share that does not
+/// answer can block for a long time, and the window must not freeze.
 #[tauri::command]
-fn watch_dirs(window: tauri::Window, watch: State<'_, watch::Watch>, paths: Vec<String>) {
-    watch.set(window.label(), paths);
+async fn watch_dirs(window: tauri::Window, paths: Vec<String>) -> CmdResult<()> {
+    let app = window.app_handle().clone();
+    let label = window.label().to_owned();
+    tauri::async_runtime::spawn_blocking(move || app.state::<watch::Watch>().set(&label, paths))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 fn main() {
@@ -761,8 +767,13 @@ fn main() {
         // Must come first: a second start hands its arguments to the
         // running Tsukimi and exits.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let l = windows_mgr::parse_args(argv);
-            windows_mgr::handle_launch(app, l, open_in_tab(app));
+            // Looking at the path (is it a folder? a file?) can hang on a
+            // network share that does not answer: keep it off the main thread.
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let l = windows_mgr::parse_args(argv);
+                windows_mgr::handle_launch(&app, l, open_in_tab(&app));
+            });
         }))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,

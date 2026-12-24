@@ -1,0 +1,177 @@
+// End-to-end check of the real app on Windows (run by CI).
+//
+//   node crates/tsukimi-app/e2e/windows.mjs path\to\tsukimi-app.exe
+//
+// Starts the app with WebView2's remote debugging port open, drives the
+// window through Playwright (connectOverCDP, no browser download) and
+// checks the results on disk. Works only in a fresh temporary folder and
+// data folder. Prints one line per check and exits with 1 if any failed.
+
+import { spawn, execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { chromium } from "playwright-core";
+
+const exe = path.resolve(process.argv[2] ?? "target/release/tsukimi-app.exe");
+const PORT = 9333;
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "tsukimi-e2e-"));
+const work = path.join(root, "work");
+const data = path.join(root, "data");
+fs.mkdirSync(path.join(work, "sub"), { recursive: true });
+fs.mkdirSync(data);
+for (const n of ["alpha.txt", "beta.txt", "gamma.md"]) fs.writeFileSync(path.join(work, n), `${n}\n`);
+fs.writeFileSync(path.join(work, "sub", "inner.txt"), "inner\n");
+
+let failed = 0;
+const results = [];
+async function check(name, fn) {
+  const t = Date.now();
+  try {
+    await fn();
+    results.push(`ok   ${name} (${Date.now() - t} ms)`);
+  } catch (e) {
+    failed++;
+    results.push(`FAIL ${name}: ${String(e?.message ?? e).split("\n")[0]}`);
+  }
+  console.log(results.at(-1));
+}
+const assert = (c, msg) => { if (!c) throw new Error(msg); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 10000, what = "condition") {
+  const end = Date.now() + ms;
+  for (;;) {
+    try { const v = await fn(); if (v) return v; } catch { /* retry */ }
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(100);
+  }
+}
+
+const started = Date.now();
+const app = spawn(exe, [work], {
+  env: { ...process.env, TSUKIMI_DATA_DIR: data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+app.stdout.on("data", (d) => process.stdout.write(`[app] ${d}`));
+app.stderr.on("data", (d) => process.stdout.write(`[app] ${d}`));
+
+let browser;
+let page;
+try {
+  browser = await until(() => chromium.connectOverCDP(`http://127.0.0.1:${PORT}`), 30000, "WebView2 debugging port");
+  page = await until(() => browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes("index.html") || p.url().startsWith("http://tauri.localhost")), 15000, "the window");
+
+  const names = () => page.evaluate(() => [...document.querySelectorAll("#rows .row")].map((r) => r.querySelector(".stem")?.parentElement?.textContent ?? ""));
+  const row = (name) => page.locator("#rows .row", { has: page.locator(".stem") }).filter({ hasText: name }).first();
+  const settings = () => JSON.parse(fs.readFileSync(path.join(data, "settings.json"), "utf8"));
+
+  await check("window shows the folder", async () => {
+    await until(async () => (await names()).includes("alpha.txt"), 20000, "rows");
+    results.push(`info start to list: ${Date.now() - started} ms`);
+  });
+
+  await check("startup question can be put off", async () => {
+    const d = page.locator("dialog.ask-default[open]");
+    if (await d.count()) {
+      await d.locator("button[value=later]").click();
+      await until(async () => !(await page.locator("dialog.ask-default[open]").count()), 5000, "dialog to close");
+    }
+  });
+
+  await check("open a folder and go back", async () => {
+    await row("sub").dblclick();
+    await until(async () => (await names()).includes("inner.txt"), 5000, "sub folder");
+    await page.keyboard.press("Alt+ArrowLeft");
+    await until(async () => (await names()).includes("alpha.txt"), 5000, "back");
+  });
+
+  await check("new folder", async () => {
+    await row("alpha").click();
+    await page.keyboard.press("Control+Shift+N");
+    await page.locator("#ask[open] #ask-input").fill("made-by-test");
+    await page.keyboard.press("Enter");
+    await until(() => fs.existsSync(path.join(work, "made-by-test")), 5000, "folder on disk");
+  });
+
+  await check("rename with F2", async () => {
+    await row("beta").click();
+    await page.keyboard.press("F2");
+    await page.locator("#ask[open] #ask-input").fill("beta-renamed.txt");
+    await page.keyboard.press("Enter");
+    await until(() => fs.existsSync(path.join(work, "beta-renamed.txt")) && !fs.existsSync(path.join(work, "beta.txt")), 5000, "renamed on disk");
+  });
+
+  await check("copy puts files on the Windows clipboard", async () => {
+    await row("alpha").click();
+    await page.keyboard.press("Control+C");
+    await sleep(500);
+    const out = execFileSync("powershell", ["-NoProfile", "-Command", "Get-Clipboard -Format FileDropList | ForEach-Object { $_.FullName }"], { encoding: "utf8" });
+    assert(out.includes("alpha.txt"), `clipboard has: ${out.trim() || "(nothing)"}`);
+  });
+
+  await check("paste into another folder", async () => {
+    await row("sub").dblclick();
+    await until(async () => (await names()).includes("inner.txt"), 5000, "sub folder");
+    await page.locator("#list").click({ position: { x: 300, y: 300 } });
+    await page.keyboard.press("Control+V");
+    await until(() => fs.existsSync(path.join(work, "sub", "alpha.txt")), 10000, "pasted file");
+    assert(fs.readFileSync(path.join(work, "sub", "alpha.txt"), "utf8") === "alpha.txt\n", "content differs");
+    assert(fs.existsSync(path.join(work, "alpha.txt")), "the original is gone");
+    await page.keyboard.press("Alt+ArrowLeft");
+    await until(async () => (await names()).includes("gamma.md"), 5000, "back");
+  });
+
+  await check("delete goes to Tsukimi's trash and Ctrl+Z brings it back", async () => {
+    await row("gamma").click();
+    await page.keyboard.press("Delete");
+    await until(() => !fs.existsSync(path.join(work, "gamma.md")), 5000, "file gone");
+    await page.keyboard.press("Control+Z");
+    await until(() => fs.existsSync(path.join(work, "gamma.md")), 5000, "file back");
+    assert(fs.readFileSync(path.join(work, "gamma.md"), "utf8") === "gamma.md\n", "content differs");
+  });
+
+  await check("files changed outside appear by themselves", async () => {
+    fs.writeFileSync(path.join(work, "from-outside.txt"), "x");
+    await until(async () => (await names()).includes("from-outside.txt"), 8000, "new file in the list");
+  });
+
+  await check("removing a category keeps its entries", async () => {
+    await until(() => fs.existsSync(path.join(data, "settings.json")), 5000, "settings saved");
+    const head = page.locator(".category-head").first();
+    const before = settings().sidebar[0].items.length;
+    await head.click({ button: "right" });
+    await page.locator("#menu button", { hasText: "登録は維持" }).click();
+    await until(() => (settings().sidebarLoose?.items?.length ?? 0) >= before, 5000, "entries kept in settings");
+  });
+
+  await check("settings open and close", async () => {
+    await page.locator("#theme").click();
+    await until(async () => page.locator("dialog#settings[open]").count(), 5000, "settings");
+    await page.keyboard.press("Escape");
+    await until(async () => !(await page.locator("dialog#settings[open]").count()), 5000, "settings to close");
+  });
+
+  await check("a folder with 20,000 files opens", async () => {
+    const big = path.join(work, "big");
+    fs.mkdirSync(big);
+    for (let i = 0; i < 20000; i++) fs.writeFileSync(path.join(big, `f-${String(i).padStart(5, "0")}.txt`), "");
+    const t = Date.now();
+    await page.keyboard.press("Control+L");
+    await page.keyboard.type(big);
+    await page.keyboard.press("Enter");
+    await until(async () => (await page.locator("#status").textContent())?.includes("20000"), 20000, "20000 items");
+    results.push(`info 20,000 files: ${Date.now() - t} ms`);
+  });
+} catch (e) {
+  failed++;
+  console.log(`FAIL setup: ${e?.message ?? e}`);
+} finally {
+  if (page) await page.screenshot({ path: path.join(process.cwd(), "e2e-last.png") }).catch(() => {});
+  await browser?.close().catch(() => {});
+  app.kill();
+  try { execFileSync("taskkill", ["/F", "/T", "/PID", String(app.pid)], { stdio: "ignore" }); } catch { /* gone */ }
+}
+
+console.log("\n" + results.join("\n"));
+console.log(failed ? `\n${failed} failed` : "\nall passed");
+process.exit(failed ? 1 : 0);

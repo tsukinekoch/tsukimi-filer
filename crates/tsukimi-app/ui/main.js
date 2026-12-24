@@ -201,6 +201,7 @@ function clearSearch(t) {
 }
 
 // ---------- folder sizes (background, never blocking) ----------
+const SIZE_PATIENCE_MS = 15000;
 function queueSizes(t) {
   sizeQueue.length = 0; // only the folder on screen matters
   if (t.search) return;
@@ -211,10 +212,15 @@ function pumpSizes() {
   while (sizeRunning < SIZE_WORKERS && sizeQueue.length) {
     const path = sizeQueue.shift();
     sizeRunning++;
+    // A folder that takes long (a share that does not answer) gives its
+    // place to the next one; its size still shows when it arrives.
+    let freed = false;
+    const free = () => { if (!freed) { freed = true; sizeRunning--; pumpSizes(); } };
+    const slow = setTimeout(free, SIZE_PATIENCE_MS);
     invoke("folder_size", { path })
       .then((s) => sizeCache.set(path, s))
       .catch(() => sizeCache.set(path, null))
-      .finally(() => { sizeRunning--; scheduleRows(); pumpSizes(); });
+      .finally(() => { clearTimeout(slow); scheduleRows(); free(); });
   }
 }
 
