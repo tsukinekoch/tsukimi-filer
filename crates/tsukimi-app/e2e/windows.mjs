@@ -188,14 +188,30 @@ try {
     await page.locator("#subtabs .sub-tabs .tab").first().click();
     await until(async () => (await names()).includes("gamma.md"), 5000, "work folder in use");
     await sleep(500); // the board redraws after the switch
+    // The CI screen is small, so drop on the part of the other panel that is actually on screen.
+    const other = page.locator("#board .panel:not(.active) .panel-body");
+    await other.scrollIntoViewIfNeeded();
     await row("gamma").scrollIntoViewIfNeeded();
     const from = await until(() => row("gamma").boundingBox(), 5000, "gamma.md on screen");
-    const to = await until(() => page.locator("#board .panel:not(.active) .panel-body").boundingBox(), 5000, "the other panel");
-    await page.mouse.move(from.x + 30, from.y + from.height / 2);
+    const spot = await until(() => other.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const sc = el.closest(".board-scroll")?.getBoundingClientRect() ?? { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+      const l = Math.max(r.left, sc.left, 0), t = Math.max(r.top, sc.top, 0);
+      const rt = Math.min(r.right, sc.right, innerWidth - 1), b = Math.min(r.bottom, sc.bottom, innerHeight - 1);
+      if (rt - l < 20 || b - t < 20) return null;
+      return { x: (l + rt) / 2, y: (t + b) / 2 };
+    }), 5000, "the other panel on screen");
+    const x0 = from.x + 30, y0 = from.y + from.height / 2;
+    await page.mouse.move(x0, y0);
     await page.mouse.down();
-    for (let i = 1; i <= 12; i++) await page.mouse.move(from.x + 30 + ((to.x + to.width / 2 - from.x - 30) * i) / 12, from.y + ((to.y + to.height / 2 - from.y) * i) / 12);
+    for (let i = 1; i <= 12; i++) await page.mouse.move(x0 + ((spot.x - x0) * i) / 12, y0 + ((spot.y - y0) * i) / 12);
     await sleep(200);
+    const seen = await page.evaluate(({ x, y }) => {
+      const e = document.elementFromPoint(x, y);
+      return `${innerWidth}x${innerHeight} at ${Math.round(x)},${Math.round(y)}: ${e?.tagName}.${e?.className} in ${e?.closest(".panel")?.className}`;
+    }, spot);
     await page.mouse.up();
+    results.push(`info board drop: ${seen}`);
     await until(() => fs.existsSync(path.join(work, "sub", "gamma.md")), 10000, "file in the other folder");
   });
 
