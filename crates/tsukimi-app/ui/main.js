@@ -11,7 +11,7 @@
 
 import {
   $, el, invoke, convertFileSrc, parentOf, join, baseName, fmtSize, fmtDate, toast, ask,
-  showMenu, settings, loadSettings, saveSettings,
+  showMenu, settings, loadSettings, saveSettings, uid,
 } from "./common.js";
 import { iconFor, extOf, IMAGE_EXTS, VIDEO_EXTS } from "./icons.js";
 import { initVideoPeek, wantPeek, peekFor, stopPeek } from "./videopeek.js";
@@ -21,6 +21,22 @@ import { openBatchRename } from "./rename-dialog.js";
 import { clampZoom, wheelFactor, metrics, textScale, anchoredScrollTop, listShape, anchoredScrollLeft } from "./zoom.js";
 import { MODES, initViewMenu, renderViewButton, isViewMenuOpen, closeViewMenu } from "./viewmenu.js";
 import { renderInfo, resetInfo } from "./infopanel.js";
+import { initBigView, openBigView, isBigViewOpen, bigViewKey } from "./bigview.js";
+import { initCrumbs, renderCrumbs, startEditing } from "./crumbs.js";
+import { initChips, renderChips } from "./chips.js";
+import { emptyChips, chipsActive, toFilter, passes, describe } from "./search-filter.js";
+import { followMoves, labelMark, labelSwatches } from "./labels.js";
+import { templateMenuItems, saveAsTemplate } from "./templates.js";
+import { initCompare, openCompare } from "./compare.js";
+import { inZip, isZip, readOnlyDir, freeName, tooLong } from "./names.js";
+import { initHistory, openHistory, isHistoryOpen } from "./history.js";
+import { initShellThumbs, wantsShellThumb, shellThumb, dropWaiting } from "./shellthumbs.js";
+import { initJump, openJump, isJumpOpen, noteVisit } from "./jump.js";
+import { initFileOps, toClipboard, pasteInto, transfer, dropMode, isCut } from "./fileops.js";
+
+const MIME_FILES = "application/x-tsukimi-files";
+let dragging = null; // paths being dragged from this window
+let busyText = null;
 
 const GRID_PAD = 4;
 const LIST_PAD = 4;
@@ -32,21 +48,45 @@ const sizeQueue = [];
 let sizeRunning = 0;
 
 const tab = () => state.tabs.find((t) => t.id === state.active);
-const mode = () => settings.view.mode;
+// Each folder opens in the view it was last shown in; a folder never
+// seen uses the view chosen most recently.
+const FOLDER_VIEWS_MAX = 1000;
+const folderKey = (p) => (p.includes("\\") ? p.toLowerCase() : p);
+const mode = () => {
+  const t = tab();
+  const m = t && settings.view.byFolder?.[folderKey(t.path)];
+  return m && MODES.some((x) => x.id === m) ? m : settings.view.mode;
+};
+function rememberMode(path, m) {
+  const byFolder = { ...(settings.view.byFolder ?? {}) };
+  const key = folderKey(path);
+  delete byFolder[key]; // re-insert so the newest is last
+  byFolder[key] = m;
+  const keys = Object.keys(byFolder);
+  for (const k of keys.slice(0, Math.max(0, keys.length - FOLDER_VIEWS_MAX))) delete byFolder[k];
+  settings.view.byFolder = byFolder;
+}
 const zoomOf = (m = mode()) => clampZoom(m, settings.view.zoom?.[m] ?? 1);
 const rowH = () => metrics("details", zoomOf("details")).row;
 const isGrid = (m = mode()) => m === "tiles" || m === "large";
 
 // ---------- tabs ----------
+function saveSession() {
+  settings.session = { tabs: state.tabs.map((t) => t.path), active: state.tabs.findIndex((t) => t.id === state.active) };
+  saveSettings();
+}
+
 function newTab(path, activate = true) {
   const t = {
-    id: state.nextId++, path, back: [], fwd: [], entries: [], view: [], filter: "", search: null,
+    id: state.nextId++, path, back: [], fwd: [], entries: [], view: [], filter: "", search: null, chips: emptyChips(), sseq: 0,
     status: "loading", error: null, seq: 0, selected: new Set(), cursor: 0, anchor: 0, scrollTop: 0, scrollLeft: 0,
   };
   state.tabs.push(t);
   if (activate) state.active = t.id;
+  noteVisit(path);
   load(t);
   renderAll();
+  saveSession();
   return t;
 }
 
@@ -56,6 +96,7 @@ function closeTab(id) {
   state.tabs.splice(i, 1); // any in-flight load for it is ignored (rule 2)
   if (state.active === id) state.active = state.tabs[Math.max(0, i - 1)].id;
   renderAll();
+  saveSession();
 }
 
 function activate(id) {
@@ -66,6 +107,7 @@ function activate(id) {
   $("list").scrollTop = tab().scrollTop;
   $("list").scrollLeft = tab().scrollLeft;
   $("list").focus();
+  saveSession();
 }
 
 function cycleTab(dir) {
@@ -77,10 +119,14 @@ function cycleTab(dir) {
 function navigate(t, path, { push = true } = {}) {
   if (!path) return;
   if (push && t.path !== path) { t.back.push(t.path); t.fwd = []; }
+  if (t.path !== path) noteVisit(path);
   t.path = path;
-  t.filter = ""; t.search = null;
+  dropWaiting();
+  if (t.search) { invoke("cancel_search"); t.sseq++; }
+  t.filter = ""; t.search = null; t.chips = emptyChips();
   t.selected.clear(); t.cursor = 0; t.anchor = 0; t.scrollTop = 0; t.scrollLeft = 0;
   load(t);
+  saveSession();
   if (t.id === state.active) { $("list").scrollTop = 0; $("list").scrollLeft = 0; renderAll(); }
 }
 
@@ -110,6 +156,10 @@ function rebuildView(t) {
     const terms = t.filter.toLowerCase().split(/\s+/).filter(Boolean);
     items = items.filter((e) => terms.every((x) => e.name.toLowerCase().includes(x)));
   }
+  if (!t.search && chipsActive(t.chips)) {
+    const now = Date.now();
+    items = items.filter((e) => passes(e, t.chips, now));
+  }
   const { key, desc } = settings.sort;
   const size = (e) => (e.kind === "dir" ? sizeCache.get(e.path)?.bytes ?? -1 : e.size ?? -1);
   const byName = (a, b) => a.name.localeCompare(b.name, "ja", { numeric: true, sensitivity: "base" });
@@ -128,30 +178,66 @@ function rebuildView(t) {
 }
 
 // ---------- search ----------
+// Searches have their own sequence number, so a search never makes the
+// folder listing that is still loading look stale (and the other way round).
 async function deepSearch(t, query) {
-  if (!query.trim()) return;
-  const seq = ++t.seq;
-  t.search = { query, status: "loading", hits: [], truncated: false };
+  const filter = toFilter(t.chips, Date.now());
+  const narrows = filter.exts.length || filter.min_size != null || filter.modified_after_ms != null;
+  if (!query.trim() && !narrows) return;
+  const seq = ++t.sseq;
+  t.search = { query, label: describe(query, t.chips), status: "loading", hits: [], truncated: false };
   t.selected.clear(); t.cursor = 0;
   rebuildView(t); renderAll();
   try {
-    const r = await invoke("search", { root: t.path, query });
-    if (seq !== t.seq || !state.tabs.includes(t) || !t.search) return;
+    const r = await invoke("search", { root: t.path, query, filter });
+    if (seq !== t.sseq || !state.tabs.includes(t) || !t.search) return;
     if (r.cancelled) return;
-    t.search = { query, status: "ok", hits: r.hits, truncated: r.truncated };
+    t.search = { ...t.search, status: "ok", hits: r.hits, truncated: r.truncated };
   } catch (e) {
-    if (seq !== t.seq || !t.search) return;
-    t.search = { query, status: "error", hits: [], truncated: false, error: String(e) };
+    if (seq !== t.sseq || !t.search) return;
+    t.search = { ...t.search, status: "error", hits: [], truncated: false, error: String(e) };
   }
   rebuildView(t);
   if (t.id === state.active) renderAll(); else renderTabs();
 }
 
+// The chips show while the search box is in use, or while they narrow
+// the list, and fold away otherwise.
+const chipsWanted = (t) => document.activeElement === $("search") || !!t.search || chipsActive(t.chips);
+
+function changeChips(c) {
+  const t = tab();
+  t.chips = c ?? emptyChips();
+  t.cursor = 0;
+  if (t.search) deepSearch(t, t.search.query);
+  else { rebuildView(t); renderList(); renderStatus(); renderToolbar(); }
+}
+
+function saveSearch() {
+  const t = tab();
+  const query = t.search?.query ?? t.filter;
+  const name = describe(query, t.chips);
+  const list = settings.searches ?? [];
+  if (list.some((x) => x.root === t.path && x.query === query && JSON.stringify(x.chips) === JSON.stringify(t.chips))) return toast("もう保存してある");
+  settings.searches = [...list, { id: uid(), name, root: t.path, query, chips: structuredClone(t.chips) }];
+  saveSettings(); renderSidebar();
+  toast(`「${name}」をサイドバーに保存した`);
+}
+
+function runSaved(s, inNewTab) {
+  if (inNewTab) newTab(s.root);
+  const t = tab();
+  if (t.path !== s.root) navigate(t, s.root);
+  t.chips = { ...emptyChips(), ...structuredClone(s.chips ?? {}) };
+  t.filter = s.query;
+  deepSearch(t, s.query);
+}
+
 function clearSearch(t) {
   $("search").value = "";
   const hadSearch = !!t.search;
-  t.filter = ""; t.search = null;
-  if (hadSearch) { invoke("cancel_search"); t.seq++; t.status = "ok"; }
+  t.filter = ""; t.search = null; t.chips = emptyChips();
+  if (hadSearch) { invoke("cancel_search"); t.sseq++; }
   rebuildView(t); renderAll();
 }
 
@@ -171,6 +257,7 @@ function infoSize(t) {
 function pumpSizes() {
   while (sizeRunning < SIZE_WORKERS && sizeQueue.length) {
     const path = sizeQueue.shift();
+    if (inZip(path)) { sizeCache.set(path, null); continue; }
     sizeRunning++;
     invoke("folder_size", { path })
       .then((s) => sizeCache.set(path, s))
@@ -221,6 +308,7 @@ function renderTabs() {
       el("span", { class: "title" }, (t.search ? "🔍 " : "") + baseName(t.path)),
       t.status === "loading" || t.search?.status === "loading" ? el("span", { class: "busy" }) : null,
       el("button", { class: "close", title: "閉じる (Ctrl+W)", onclick: () => closeTab(t.id) }, "✕"));
+    e.dataset.id = t.id;
     e.onmousedown = (ev) => {
       if (ev.button === 1) { ev.preventDefault(); closeTab(t.id); }
       else if (ev.button === 0 && !ev.target.closest(".close")) activate(t.id);
@@ -232,8 +320,10 @@ function renderTabs() {
 function renderToolbar() {
   const t = tab();
   if (document.activeElement !== $("address")) $("address").value = t.path;
+  renderCrumbs(t.path);
   if (document.activeElement !== $("search")) $("search").value = t.search?.query ?? t.filter;
-  $("search-clear").hidden = !(t.filter || t.search);
+  $("search-clear").hidden = !(t.filter || t.search || chipsActive(t.chips));
+  renderChips(chipsWanted(t));
   $("back").disabled = !t.back.length;
   $("forward").disabled = !t.fwd.length;
   $("up").disabled = !parentOf(t.path);
@@ -273,8 +363,8 @@ function renderList() {
   const s = t.search;
   let text = null, error = false;
   if (s?.status === "error") { text = "検索できなかった: " + s.error; error = true; }
-  else if (s?.status === "loading" && !n) text = `「${s.query}」をサブフォルダまで検索中…`;
-  else if (s?.status === "ok" && !n) text = `「${s.query}」は見つからなかった`;
+  else if (s?.status === "loading" && !n) text = `「${s.label}」をサブフォルダまで検索中…`;
+  else if (s?.status === "ok" && !n) text = `「${s.label}」は見つからなかった`;
   else if (!s && t.status === "error") { text = "開けなかった: " + t.error; error = true; }
   else if (!s && t.status === "loading" && !n) text = "読み込み中…";
   else if (!s && t.status === "ok" && !n) text = t.filter ? `「${t.filter}」に合うものはない（Enter でサブフォルダも検索）` : "空のフォルダ";
@@ -319,10 +409,10 @@ function renderRows() {
       const e = t.view[i];
       const sz = sizeText(e);
       const row = el("div", {
-        class: "row " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : ""),
+        class: "row " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (isCut(e.path) ? " cut" : ""),
         dataset: { index: i }, draggable: "true",
       },
-      el("div", { class: "namecell" }, iconFor(e), nameCell(e, "name")),
+      el("div", { class: "namecell" }, labelMark(e.path), iconFor(e), nameCell(e, "name"), tooLong(e.path) ? longMark(e.path) : null),
       el("div", { class: "size" + (sz.pending ? " pending" : "") }, sz.text),
       el("div", { class: "modified" }, fmtDate(e.modified_unix_ms)),
       t.search ? el("div", { class: "location", title: e.path }, parentOf(e.path) ?? "") : null);
@@ -337,9 +427,9 @@ function renderRows() {
     for (let i = firstCol * perCol; i < last; i++) {
       const e = t.view[i];
       const item = el("div", {
-        class: "item " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : ""),
+        class: "item " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (isCut(e.path) ? " cut" : ""),
         dataset: { index: i }, draggable: "true", title: e.path,
-      }, iconFor(e), nameCell(e, "name"));
+      }, labelMark(e.path), iconFor(e), nameCell(e, "name"));
       item.style.left = LIST_PAD + Math.floor(i / perCol) * w + "px";
       item.style.top = LIST_PAD + (i % perCol) * row + "px";
       item.style.width = w - 6 + "px";
@@ -356,16 +446,18 @@ function renderRows() {
       const ext = extOf(e.name);
       const isImage = e.kind === "file" && IMAGE_EXTS.has(ext);
       const video = e.kind === "file" && VIDEO_EXTS.has(ext) ? peekFor(e.path) : null;
-      const thumb = el("div", { class: "thumb" + (isImage ? " image" : video ? " video" : "") },
-        video ?? (isImage ? el("img", { src: convertFileSrc(e.path), loading: "lazy", decoding: "async", alt: "", draggable: "false" }) : iconFor(e)));
+      const shell = !video && !isImage && wantsShellThumb(e) ? shellThumb(e, w) : null;
+      const thumb = el("div", { class: "thumb" + (isImage || shell ? " image" : video ? " video" : "") },
+        video ?? (isImage ? el("img", { src: convertFileSrc(e.path), loading: "lazy", decoding: "async", alt: "", draggable: "false" })
+          : shell ? el("img", { src: shell, alt: "", draggable: "false" }) : iconFor(e)));
       if (isImage) {
         const img = thumb.firstChild;
         img.onerror = () => { thumb.className = "thumb"; thumb.replaceChildren(iconFor(e)); };
       }
       const tile = el("div", {
-        class: "tile " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : ""),
+        class: "tile " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (isCut(e.path) ? " cut" : ""),
         dataset: { index: i }, draggable: "true", title: e.path,
-      }, thumb, nameCell(e, "label"),
+      }, thumb, labelMark(e.path), nameCell(e, "label"),
       mode() === "large" ? el("div", { class: "meta" }, sizeText(e).text) : null);
       tile.style.left = GRID_PAD + (i % perRow) * w + "px";
       tile.style.top = GRID_PAD + Math.floor(i / perRow) * h + "px";
@@ -390,7 +482,7 @@ function renderStatus() {
   const parts = [];
   if (t.search) {
     const s = t.search;
-    parts.push(s.status === "loading" ? `「${s.query}」を検索中…` : `「${s.query}」${t.view.length} 件${s.truncated ? "（多すぎるので途中まで）" : ""}`);
+    parts.push(s.status === "loading" ? `「${s.label}」を検索中…` : `「${s.label}」${t.view.length} 件${s.truncated ? "（多すぎるので途中まで）" : ""}`);
   } else {
     parts.push(t.filter ? `${t.view.length} / ${t.entries.length} 項目` : `${t.view.length} 項目`);
   }
@@ -399,6 +491,7 @@ function renderStatus() {
     for (const e of t.view) if (t.selected.has(e.path)) bytes += e.kind === "dir" ? sizeCache.get(e.path)?.bytes ?? 0 : e.size ?? 0;
     parts.push(`${t.selected.size} 個選択 (${fmtSize(bytes)})`);
   }
+  if (busyText) parts.push(busyText);
   if (sizeQueue.length || sizeRunning) parts.push(`容量を計算中… 残り ${sizeQueue.length + sizeRunning}`);
   $("status").textContent = parts.join("　");
 }
@@ -413,12 +506,37 @@ function targets(t) {
 
 function openEntry(t, e) {
   if (!e) return;
-  if (e.kind === "dir") navigate(t, e.path);
+  if (e.kind === "dir" || (isZip(e) && !inZip(e.path))) navigate(t, e.path);
   else invoke("open_path", { path: e.path }).catch((err) => toast("開けなかった: " + err));
+}
+
+const longMark = (p) => el("span", { class: "long-mark", title: `パスが ${p.length} 文字ある。Explorer や Excel では開けないことがある` }, "!");
+
+/** In a zip nothing changes: say so and stop. */
+function readOnly(t) {
+  if (!readOnlyDir(t.path) && !t.view.some((e) => t.selected.has(e.path) && inZip(e.path))) return false;
+  toast("zip の中は見るだけ（コピーで取り出せる。zip を右クリックで全部展開）");
+  return true;
+}
+
+async function extractHere(t, e) {
+  const dir = parentOf(e.path);
+  const taken = new Set();
+  try { for (const x of await invoke("list_dir", { path: dir })) taken.add(x.name.toLowerCase()); } catch { /* the engine still refuses a taken name */ }
+  const plain = e.name.replace(/\.zip$/i, "");
+  const name = taken.has(plain.toLowerCase()) ? freeName(plain, taken) : plain;
+  const to = join(dir, name);
+  try {
+    await invoke("extract_all", { zip: e.path, to });
+    toast(`「${name}」に展開した（Ctrl+Z で戻せる）`);
+    t.selected = new Set([to]);
+  } catch (err) { toast("展開できなかった（何も作ってない）: " + err); }
+  refreshAll();
 }
 
 async function trashSelected() {
   const t = tab();
+  if (readOnly(t)) return;
   const items = targets(t);
   if (!items.length) return;
   try {
@@ -430,6 +548,7 @@ async function trashSelected() {
 
 async function renameItems() {
   const t = tab();
+  if (readOnly(t)) return;
   const items = targets(t);
   if (!items.length) return;
   if (items.length > 1) {
@@ -440,13 +559,14 @@ async function renameItems() {
   const e = items[0];
   const name = await ask("新しい名前", e.name);
   if (!name || name === e.name) return;
-  try { await invoke("rename", { path: e.path, newName: name }); }
+  try { await invoke("rename", { path: e.path, newName: name }); followMoves([[e.path, join(parentOf(e.path), name)]]); }
   catch (err) { toast("名前を変えられなかった: " + err); }
   refreshAll();
 }
 
 async function newFolder() {
   const t = tab();
+  if (readOnly(t)) return;
   const name = await ask("新しいフォルダの名前", "新しいフォルダ");
   if (!name) return;
   try { await invoke("mkdir", { path: join(t.path, name) }); }
@@ -472,6 +592,7 @@ function setMode(m) {
   const t = tab();
   if (m === mode()) return;
   settings.view.mode = m;
+  rememberMode(t.path, m);
   saveSettings();
   $("list").scrollLeft = 0;
   renderAll();
@@ -604,24 +725,63 @@ function itemMenu(ev, e) {
   const items = targets(t);
   const many = items.length > 1;
   const isImage = e.kind === "file" && IMAGE_EXTS.has(extOf(e.name));
+  const locked = readOnlyDir(t.path) || inZip(e.path);
+  const zip = isZip(e) && !inZip(e.path);
   showMenu(ev.clientX, ev.clientY, [
-    { label: "開く", key: "Enter", action: () => openEntry(t, e) },
+    { label: zip ? "中を見る" : "開く", key: "Enter", action: () => openEntry(t, e) },
+    zip ? { label: "既定のアプリで開く", action: () => invoke("open_path", { path: e.path }).catch((err) => toast("開けなかった: " + err)) } : null,
+    zip && !many ? { label: "ここに展開", action: () => extractHere(t, e) } : null,
     e.kind === "dir" ? { label: "新しいタブで開く", key: "中クリック", action: () => newTab(e.path, false) } : null,
     t.search ? { label: "この場所を開く", action: () => navigate(t, parentOf(e.path)) } : null,
     "-",
-    { label: many ? `${items.length} 件の名前を一括変更` : "名前の変更", key: "F2", action: renameItems },
-    { label: "ゴミ箱へ", key: "Delete", action: trashSelected },
+    locked ? null : { label: "切り取り", key: "Ctrl+X", action: () => toClipboard(items.map((x) => x.path), true) },
+    { label: "コピー", key: "Ctrl+C", action: () => toClipboard(items.map((x) => x.path), false) },
+    e.kind === "dir" && !many && !locked ? { label: "このフォルダに貼り付け", action: () => pasteInto(e.path) } : null,
+    locked ? null : "-",
+    locked ? null : { label: many ? `${items.length} 件の名前を一括変更` : "名前の変更", key: "F2", action: renameItems },
+    locked ? null : { label: "ゴミ箱へ", key: "Delete", action: trashSelected },
     "-",
-    e.kind === "dir" ? { label: "サイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, e.path) } : null,
-    isImage ? { label: "背景画像にする", action: () => setBackgroundImage(e.path) } : null,
+    locked ? null : labelSwatches(items.map((x) => x.path), () => scheduleRows()),
+    locked ? null : "-",
+    e.kind === "dir" && !locked ? { label: "サイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, e.path) } : null,
+    ...(locked ? [] : compareItems(t, items, ev)),
+    e.kind === "dir" && !many && !locked ? { label: "このフォルダの形を型にする", action: () => saveAsTemplate(e.path) } : null,
+    isImage && !locked ? { label: "背景画像にする", action: () => setBackgroundImage(e.path) } : null,
     { label: "パスをコピー", action: () => navigator.clipboard.writeText(items.map((x) => x.path).join("\r\n")).then(() => toast("パスをコピーした")) },
+    SHELL_MENU && !inZip(e.path) ? "-" : null,
+    SHELL_MENU && !inZip(e.path) ? { label: "その他（Explorer のメニュー）", key: "Shift+右クリック", action: () => shellMenu(items, ev.clientX, ev.clientY, false) } : null,
   ].filter(Boolean));
+}
+
+// Explorer's own right-click menu (Windows): entries from other apps such
+// as 7-Zip or "Send to". What it does is not in Tsukimi's history, so
+// Ctrl+Z cannot take it back.
+const SHELL_MENU = /Windows/.test(navigator.userAgent);
+async function shellMenu(items, x, y, extended) {
+  if (new Set(items.map((x) => parentOf(x.path))).size > 1) return toast("Explorer のメニューは同じフォルダのものだけで出せる");
+  try {
+    const ran = await invoke("shell_menu", { paths: items.map((x) => x.path), x, y, extended });
+    if (ran) setTimeout(refreshAll, 400); // let the other app start its work
+  } catch (err) { toast("Explorer のメニューを出せなかった: " + err); }
+}
+
+function compareItems(t, items, ev) {
+  const dirs = items.filter((x) => x.kind === "dir");
+  if (dirs.length === 2 && items.length === 2) return [{ label: "2つのフォルダを比べる", action: () => openCompare(dirs[0].path, dirs[1].path) }];
+  if (dirs.length !== 1 || items.length !== 1) return [];
+  const others = state.tabs.filter((x) => x !== t && x.path !== dirs[0].path);
+  if (!others.length) return [];
+  return [{ label: "ほかのタブのフォルダと比べる…", action: () => showMenu(ev.clientX, ev.clientY, others.map((x) => ({ label: x.path, action: () => openCompare(dirs[0].path, x.path) }))) }];
 }
 
 function backgroundMenu(ev) {
   const t = tab();
   showMenu(ev.clientX, ev.clientY, [
-    { label: "新しいフォルダ", key: "Ctrl+Shift+N", action: newFolder },
+    ...(readOnlyDir(t.path) ? [] : [
+      { label: "貼り付け", key: "Ctrl+V", action: () => pasteInto(t.path) },
+      { label: "新しいフォルダ", key: "Ctrl+Shift+N", action: newFolder },
+    ]),
+    ...(readOnlyDir(t.path) ? [] : templateMenuItems(t.path, (made) => { t.selected = new Set([made]); refreshAll(); }, ev.clientX, ev.clientY, showMenu)),
     { label: "すべて選択", key: "Ctrl+A", action: () => { t.selected = new Set(t.view.map((e) => e.path)); scheduleRows(); } },
     { label: "再読み込み", key: "F5", action: refreshAll },
     "-",
@@ -670,15 +830,73 @@ $("rows").addEventListener("auxclick", (ev) => {
 });
 $("rows").addEventListener("dragstart", (ev) => {
   const t = tab();
-  const dirs = targets(t).filter((e) => e.kind === "dir").map((e) => e.path);
-  if (!dirs.length) return ev.preventDefault();
-  ev.dataTransfer.setData(MIME_PATHS, JSON.stringify(dirs));
-  ev.dataTransfer.effectAllowed = "link";
+  const items = targets(t);
+  if (!items.length) return ev.preventDefault();
+  dragging = items.map((e) => e.path);
+  ev.dataTransfer.setData(MIME_FILES, JSON.stringify(dragging));
+  // Folders can also be dropped on the sidebar to pin them.
+  const dirs = items.filter((e) => e.kind === "dir").map((e) => e.path);
+  if (dirs.length) ev.dataTransfer.setData(MIME_PATHS, JSON.stringify(dirs));
+  ev.dataTransfer.effectAllowed = "all";
 });
+addEventListener("dragend", () => { dragging = null; clearDropMarks(); });
+
+// ---------- drop: onto a folder in the list, the list itself, or a tab ----------
+function clearDropMarks() { for (const x of document.querySelectorAll(".drop-target")) x.classList.remove("drop-target"); }
+
+/** Where a drop at this element would go, or null. */
+function dropDir(target) {
+  if (!dragging) return null;
+  const crumb = target.closest?.("#crumbs .crumb");
+  if (crumb) return crumb.dataset.path;
+  const tabEl = target.closest?.(".tab");
+  if (tabEl) return state.tabs.find((x) => String(x.id) === tabEl.dataset.id)?.path ?? null;
+  const it = target.closest?.(".row, .tile, .item");
+  const t = tab();
+  if (it) {
+    const e = t.view[+it.dataset.index];
+    if (e?.kind === "dir" && !dragging.includes(e.path)) return e.path;
+    if (e && dragging.includes(e.path)) return null;
+  }
+  if (target.closest?.("#list") && !t.search) return t.path;
+  return null;
+}
+
+let springTimer = 0, springTab = null;
+for (const host of [$("list"), $("tabs"), $("crumbs")]) {
+  host.addEventListener("dragover", (ev) => {
+    const dir = dropDir(ev.target);
+    if (!dir || (dir === tab().path && dragging.every((p) => parentOf(p) === dir) && !ev.ctrlKey)) { clearDropMarks(); return; }
+    ev.preventDefault();
+    const mode = dropMode(ev, dragging, dir);
+    ev.dataTransfer.dropEffect = mode;
+    const mark = ev.target.closest(".tab, .row.dir, .tile.dir, .item.dir, #crumbs .crumb") ?? $("list");
+    if (!mark.classList.contains("drop-target")) { clearDropMarks(); mark.classList.add("drop-target"); }
+    // Hovering over a tab for a moment opens it, so you can drop deeper.
+    const tabEl = ev.target.closest(".tab");
+    if (tabEl && springTab !== tabEl.dataset.id) {
+      springTab = tabEl.dataset.id; clearTimeout(springTimer);
+      springTimer = setTimeout(() => { const x = state.tabs.find((y) => String(y.id) === springTab); if (x && dragging) activate(x.id); }, 700);
+    } else if (!tabEl) { springTab = null; clearTimeout(springTimer); }
+  });
+  host.addEventListener("drop", (ev) => {
+    const dir = dropDir(ev.target);
+    clearDropMarks(); clearTimeout(springTimer); springTab = null;
+    if (!dir) return;
+    ev.preventDefault();
+    const paths = dragging;
+    dragging = null;
+    transfer(dropMode(ev, paths, dir), paths, dir);
+  });
+}
+
 $("list").addEventListener("contextmenu", (ev) => {
   ev.preventDefault();
   const it = itemAt(ev.target);
-  if (it) itemMenu(ev, tab().view[+it.dataset.index]);
+  const e = it ? tab().view[+it.dataset.index] : null;
+  // Shift+right-click goes straight to Explorer's menu, with its extra entries.
+  if (e && ev.shiftKey && SHELL_MENU && !inZip(e.path)) shellMenu(targets(tab()), ev.clientX, ev.clientY, true);
+  else if (e) itemMenu(ev, e);
   else backgroundMenu(ev);
 });
 $("list").addEventListener("mousedown", (ev) => {
@@ -728,6 +946,36 @@ $("undo").onclick = undo;
 $("theme").onclick = openAppearance;
 $("pin").onclick = (ev) => { const r = ev.currentTarget.getBoundingClientRect(); pinMenu(r.left, r.bottom + 4, tab().path); };
 initVideoPeek(() => scheduleRows());
+initBigView({
+  step: (d) => {
+    const t = tab();
+    if (!t.view.length) return null;
+    setCursor(t, (t.cursor + d + t.view.length) % t.view.length);
+    return { entry: cursorEntry(t), pos: t.cursor, total: t.view.length };
+  },
+  open: (e) => openEntry(tab(), e),
+  origin: () => document.querySelector(`#rows [data-index="${tab().cursor}"]`)?.getBoundingClientRect() ?? null,
+});
+initChips({
+  get: () => tab()?.chips,
+  change: changeChips,
+  save: saveSearch,
+  canSave: () => { const t = tab(); return !!t && (!!(t.search?.query ?? t.filter).trim() || chipsActive(t.chips)); },
+});
+$("search").addEventListener("focus", () => renderToolbar());
+$("search").addEventListener("blur", () => setTimeout(() => { if (state.tabs.length) renderToolbar(); }, 0));
+initCrumbs({ navigate: (p) => navigate(tab(), p) });
+initCompare({ open: (p) => navigate(tab(), p) });
+initHistory({ navigate: (p) => navigate(tab(), p), changed: refreshAll });
+initShellThumbs(() => scheduleRows());
+initJump({ navigate: (p) => navigate(tab(), p), openInNewTab: (p) => newTab(p) });
+initFileOps({
+  refresh: refreshAll,
+  render: scheduleRows,
+  status: (text) => { busyText = text; renderStatus(); },
+  // After a paste, select what arrived in every tab showing that folder.
+  select: (dir, paths) => { for (const x of state.tabs) if (x.path === dir) x.selected = new Set(paths); },
+});
 addEventListener("blur", stopPeek);
 addEventListener("focus", () => scheduleRows());
 initViewMenu({ getMode: mode, setMode, getInfo: () => !!settings.view.info, toggleInfo });
@@ -741,7 +989,7 @@ $("address").addEventListener("focus", (ev) => ev.target.select());
 // Search box: typing filters this folder instantly; Enter searches subfolders.
 $("search").addEventListener("input", (ev) => {
   const t = tab();
-  if (t.search) { invoke("cancel_search"); t.search = null; t.seq++; t.status = "ok"; }
+  if (t.search) { invoke("cancel_search"); t.search = null; t.sseq++; }
   t.filter = ev.target.value;
   t.cursor = 0;
   rebuildView(t); renderList(); renderStatus(); renderToolbar();
@@ -755,7 +1003,8 @@ $("search").addEventListener("keydown", (ev) => {
 $("search-clear").onclick = () => { clearSearch(tab()); $("list").focus(); };
 
 document.addEventListener("keydown", (ev) => {
-  if (document.querySelector("dialog[open]") || isViewMenuOpen()) return;
+  if (isBigViewOpen()) { if (bigViewKey(ev)) ev.preventDefault(); return; }
+  if (document.querySelector("dialog[open]") || isViewMenuOpen() || isJumpOpen() || isHistoryOpen()) return;
   const typing = ev.target.tagName === "INPUT";
   const t = tab();
   const ctrl = ev.ctrlKey || ev.metaKey;
@@ -769,7 +1018,9 @@ document.addEventListener("keydown", (ev) => {
   if (ctrl && ev.shiftKey && /^Digit[1-4]$/.test(ev.code)) { handled(); closeViewMenu(); return setMode(MODES[+ev.code.slice(5) - 1].id); }
   if (ev.altKey && !ctrl && ev.code === "KeyP") { handled(); return toggleInfo(); }
   if (ctrl && !ev.shiftKey && /^[1-9]$/.test(key)) { handled(); const i = key === "9" ? state.tabs.length - 1 : +key - 1; if (state.tabs[i]) activate(state.tabs[i].id); return; }
-  if (ctrl && key.toLowerCase() === "l") { handled(); return $("address").focus(); }
+  if (ctrl && key.toLowerCase() === "l") { handled(); return startEditing(); }
+  if (ctrl && !ev.shiftKey && key.toLowerCase() === "p") { handled(); return openJump(); }
+  if (ctrl && !ev.shiftKey && key.toLowerCase() === "h") { handled(); return openHistory(); }
   if (ctrl && key.toLowerCase() === "f") { handled(); return $("search").focus(); }
   if (key === "F5") { handled(); return refreshAll(); }
   if (ctrl && !typing && (key === "-" || ev.code === "NumpadSubtract")) { handled(); return zoomBy(1 / 1.1); }
@@ -798,9 +1049,13 @@ document.addEventListener("keydown", (ev) => {
     return setCursor(t, t.cursor + (key === "PageDown" ? page : -page), { extend: ev.shiftKey });
   }
   if (key === "Enter") { handled(); return openEntry(t, cursorEntry(t)); }
+  if (key === " " && !ctrl && t.view.length) { handled(); return openBigView(cursorEntry(t), t.cursor, t.view.length); }
   if (key === "Delete") { handled(); return trashSelected(); }
   if (key === "F2") { handled(); return renameItems(); }
   if (ctrl && key.toLowerCase() === "z") { handled(); return undo(); }
+  if (ctrl && !ev.shiftKey && key.toLowerCase() === "c") { handled(); return toClipboard(targets(t).map((x) => x.path), false); }
+  if (ctrl && !ev.shiftKey && key.toLowerCase() === "x") { handled(); return toClipboard(targets(t).map((x) => x.path), true); }
+  if (ctrl && !ev.shiftKey && key.toLowerCase() === "v") { handled(); return pasteInto(t.path); }
   if (ctrl && key.toLowerCase() === "a") { handled(); t.selected = new Set(t.view.map((e) => e.path)); return scheduleRows(); }
   if (ctrl && ev.shiftKey && key.toLowerCase() === "n") { handled(); return newFolder(); }
 });
@@ -815,7 +1070,20 @@ document.addEventListener("keydown", (ev) => {
     navigate: (p) => navigate(tab(), p),
     openInNewTab: (p) => newTab(p, false),
     currentPath: () => tab()?.path ?? "",
+    runSearch: runSaved,
   });
-  newTab(places.find((p) => p.kind === "folder")?.path ?? places[0]?.path ?? "/");
+  const home = places.find((p) => p.kind === "folder")?.path ?? places[0]?.path ?? "/";
+  const saved = settings.session?.tabs?.filter((p) => typeof p === "string" && p) ?? [];
+  const savedActive = settings.session?.active ?? 0;
+  if (saved.length) {
+    // Tabs from last time. A folder that is gone now (or a drive that is
+    // not connected) opens with its error message rather than vanishing.
+    saved.forEach((p, i) => newTab(p, i === 0));
+    state.active = state.tabs[Math.min(Math.max(0, savedActive), state.tabs.length - 1)].id;
+    renderAll();
+    saveSession();
+  } else {
+    newTab(home);
+  }
   $("list").focus();
 })();

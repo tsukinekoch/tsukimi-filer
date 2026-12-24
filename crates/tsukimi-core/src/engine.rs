@@ -9,10 +9,11 @@ use crate::dirsize::{dir_size, DirSize};
 use crate::error::{Error, IoContext, Result};
 use std::sync::atomic::AtomicBool;
 
+use crate::archive;
 use crate::journal::{Actor, Journal, JournalEntry, Op, RenamePair};
 use crate::rename::{apply_batch, check_batch, validate_name};
-use crate::search::{self, SearchResult};
 use crate::scope::Scope;
+use crate::search::{self, SearchFilter, SearchResult};
 use crate::trash::Trash;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -22,6 +23,38 @@ pub enum EntryKind {
     Dir,
     Symlink,
     Other,
+}
+
+/// One file or folder of a paste or a drop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct TransferItem {
+    pub from: PathBuf,
+    pub to: PathBuf,
+    /// Send what is already at `to` to the trash first.
+    #[serde(default)]
+    pub replace: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferMode {
+    Copy,
+    Move,
+}
+
+/// What a transfer did. Items that failed are listed; the rest were done
+/// and are undone together through `entry`.
+#[derive(Debug, Clone, Serialize)]
+pub struct TransferReport {
+    pub entry: Option<JournalEntry>,
+    pub done: usize,
+    pub failed: Vec<TransferFailure>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TransferFailure {
+    pub from: PathBuf,
+    pub error: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -64,16 +97,23 @@ impl Engine {
     // ---- read-only -------------------------------------------------------
 
     pub fn list(&self, dir: &Path) -> Result<Vec<EntryInfo>> {
+        if !dir.is_dir() {
+            if let Some((zip, inner)) = archive::split(dir) {
+                let zip = self.scope.existing(&zip)?;
+                let mut virtual_dir = display(&zip);
+                virtual_dir.extend(inner.split('/').filter(|s| !s.is_empty()));
+                let mut out = archive::list(&zip, &inner, &virtual_dir)?;
+                sort_entries(&mut out);
+                return Ok(out);
+            }
+        }
         let dir = self.scope.existing(dir)?;
         let mut out = Vec::new();
         for entry in fs::read_dir(&dir).at(&dir)? {
             let entry = entry.at(&dir)?;
             out.push(info(entry.path(), entry.metadata().ok()));
         }
-        out.sort_by(|a, b| {
-            (a.kind != EntryKind::Dir, a.name.to_lowercase())
-                .cmp(&(b.kind != EntryKind::Dir, b.name.to_lowercase()))
-        });
+        sort_entries(&mut out);
         Ok(out)
     }
 
@@ -96,8 +136,95 @@ impl Engine {
         limit: usize,
         cancel: &AtomicBool,
     ) -> Result<SearchResult> {
+        self.search_with(root, query, &SearchFilter::default(), limit, cancel)
+    }
+
+    /// [`Engine::search`] with extra conditions (type, date, size, contents).
+    pub fn search_with(
+        &self,
+        root: &Path,
+        query: &str,
+        filter: &SearchFilter,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> Result<SearchResult> {
         let root = self.scope.existing(root)?;
-        Ok(search::search(&root, query, limit, cancel))
+        Ok(search::search(&root, query, filter, limit, cancel))
+    }
+
+    /// How many characters (UTF-16 units, as Windows counts) the longest
+    /// path inside `path` adds to it: 0 for a file. Used to warn before a
+    /// copy or move makes paths that Explorer cannot open. Stops counting
+    /// after 200 000 entries.
+    pub fn longest_inside(&self, path: &Path) -> Result<usize> {
+        let path = self.scope.existing(path)?;
+        let mut longest = 0;
+        let mut seen = 0usize;
+        let mut stack = vec![(path, 0usize)];
+        while let Some((dir, len)) = stack.pop() {
+            let Ok(rd) = fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                seen += 1;
+                if seen > 200_000 {
+                    return Ok(longest);
+                }
+                let l = len + 1 + e.file_name().to_string_lossy().encode_utf16().count();
+                longest = longest.max(l);
+                if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    stack.push((e.path(), l));
+                }
+            }
+        }
+        Ok(longest)
+    }
+
+    /// Compare two folders (read only). See [`crate::Comparison`].
+    pub fn compare(
+        &self,
+        left: &Path,
+        right: &Path,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> Result<crate::Comparison> {
+        let left = self.scope.existing(left)?;
+        let right = self.scope.existing(right)?;
+        Ok(crate::compare::compare(&left, &right, limit, cancel))
+    }
+
+    /// Unpack a whole zip archive into a new folder `to`, as one undoable
+    /// step (undo sends the folder to the trash).
+    pub fn extract_all(&self, zip: &Path, to: &Path, actor: Actor) -> Result<JournalEntry> {
+        let _lock = self.lock()?;
+        let zip = self.scope.existing(zip)?;
+        let to = self.writable_target(to)?;
+        archive::extract(&zip, "", &to)?;
+        self.journal.record(
+            actor,
+            Op::Copy {
+                from: display(&zip),
+                to: display(&to),
+            },
+        )
+    }
+
+    /// Unpack one entry of a zip (a file) to a scratch folder so it can be
+    /// opened in its own app. Not journaled: the copy is throw-away.
+    pub fn extract_for_open(&self, path: &Path, scratch: &Path) -> Result<PathBuf> {
+        let (zip, inner) =
+            in_archive(path).ok_or_else(|| Error::InvalidPath(path.to_path_buf()))?;
+        let zip = self.scope.existing(&zip)?;
+        let name = path
+            .file_name()
+            .ok_or_else(|| Error::InvalidPath(path.to_path_buf()))?;
+        let dir = scratch.join(format!(
+            "{:x}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let to = dir.join(name);
+        archive::extract(&zip, &inner, &to)?;
+        Ok(to)
     }
 
     pub fn history(&self) -> Result<Vec<JournalEntry>> {
@@ -110,7 +237,63 @@ impl Engine {
         let _lock = self.lock()?;
         let path = self.writable_target(path)?;
         fs::create_dir(&path).at(&path)?;
-        self.journal.record(actor, Op::Mkdir { path: display(&path) })
+        self.journal.record(
+            actor,
+            Op::Mkdir {
+                path: display(&path),
+            },
+        )
+    }
+
+    /// Make a folder and folders inside it (from a template) as one
+    /// undoable step. `inner` are relative paths such as "01_図面/元データ";
+    /// parents are made before children. If any folder cannot be made,
+    /// those already made are removed again and nothing is recorded.
+    pub fn mkdir_tree(&self, base: &Path, inner: &[String], actor: Actor) -> Result<JournalEntry> {
+        let _lock = self.lock()?;
+        let base = self.writable_target(base)?;
+        let mut rels: Vec<PathBuf> = Vec::new();
+        for r in inner {
+            let rel = PathBuf::from(r.replace('\\', "/"));
+            let plain = rel
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)));
+            if !plain || rel.as_os_str().is_empty() {
+                return Err(Error::InvalidPath(PathBuf::from(r)));
+            }
+            rels.push(rel);
+        }
+        rels.sort_by_key(|r| r.components().count());
+        rels.dedup();
+        let mut made: Vec<PathBuf> = Vec::new();
+        let result = (|| -> Result<()> {
+            fs::create_dir(&base).at(&base)?;
+            made.push(base.clone());
+            for rel in &rels {
+                let p = base.join(rel);
+                if p.is_dir() {
+                    continue;
+                }
+                fs::create_dir(&p).at(&p)?;
+                made.push(p);
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            for p in made.iter().rev() {
+                let _ = fs::remove_dir(p);
+            }
+            return Err(e);
+        }
+        self.journal.record(
+            actor,
+            Op::Batch {
+                steps: made
+                    .iter()
+                    .map(|p| Op::Mkdir { path: display(p) })
+                    .collect(),
+            },
+        )
     }
 
     pub fn move_path(&self, from: &Path, to: &Path, actor: Actor) -> Result<JournalEntry> {
@@ -118,7 +301,13 @@ impl Engine {
         let from = self.writable_existing(from)?;
         let to = self.writable_target(to)?;
         move_any(&from, &to)?;
-        self.journal.record(actor, Op::Move { from: display(&from), to: display(&to) })
+        self.journal.record(
+            actor,
+            Op::Move {
+                from: display(&from),
+                to: display(&to),
+            },
+        )
     }
 
     pub fn copy(&self, from: &Path, to: &Path, actor: Actor) -> Result<JournalEntry> {
@@ -126,14 +315,133 @@ impl Engine {
         let from = self.scope.existing(from)?;
         let to = self.writable_target(to)?;
         copy_any(&from, &to)?;
-        self.journal.record(actor, Op::Copy { from: display(&from), to: display(&to) })
+        self.journal.record(
+            actor,
+            Op::Copy {
+                from: display(&from),
+                to: display(&to),
+            },
+        )
+    }
+
+    /// Copy or move many items as one undoable step. An item that fails
+    /// (it vanished, its target is taken, a folder would go inside itself)
+    /// is reported and the others still go ahead.
+    pub fn transfer(
+        &self,
+        mode: TransferMode,
+        items: &[TransferItem],
+        actor: Actor,
+    ) -> Result<TransferReport> {
+        let _lock = self.lock()?;
+        let mut steps = Vec::new();
+        let mut failed = Vec::new();
+        let mut done = 0;
+        for item in items {
+            match self.transfer_one(mode, item, &mut steps) {
+                Ok(()) => done += 1,
+                Err(e) => failed.push(TransferFailure {
+                    from: item.from.clone(),
+                    error: e.to_string(),
+                }),
+            }
+        }
+        let entry = if steps.is_empty() {
+            None
+        } else {
+            Some(self.journal.record(actor, Op::Batch { steps })?)
+        };
+        Ok(TransferReport {
+            entry,
+            done,
+            failed,
+        })
+    }
+
+    fn transfer_one(
+        &self,
+        mode: TransferMode,
+        item: &TransferItem,
+        steps: &mut Vec<Op>,
+    ) -> Result<()> {
+        if in_archive(&item.to).is_some() {
+            return Err(Error::InsideArchive(item.to.clone()));
+        }
+        if let Some((zip, inner)) = in_archive(&item.from) {
+            // Copying out of a zip extracts; nothing inside it can move.
+            if mode == TransferMode::Move {
+                return Err(Error::InsideArchive(item.from.clone()));
+            }
+            let zip = self.scope.existing(&zip)?;
+            let to = self.guard_data_dir(self.scope.target(&item.to)?)?;
+            if item.replace && fs::symlink_metadata(&to).is_ok() {
+                let trash_id = self.trash.put(&to)?;
+                steps.push(Op::Trash {
+                    path: display(&to),
+                    trash_id,
+                });
+            }
+            ensure_free(&to)?;
+            archive::extract(&zip, &inner, &to)?;
+            steps.push(Op::Copy {
+                from: item.from.clone(),
+                to: display(&to),
+            });
+            return Ok(());
+        }
+        let from = match mode {
+            TransferMode::Move => self.writable_existing(&item.from)?,
+            TransferMode::Copy => self.scope.existing(&item.from)?,
+        };
+        let to = self.guard_data_dir(self.scope.target(&item.to)?)?;
+        if to == from {
+            return Ok(()); // moving onto itself: nothing to do
+        }
+        if to.starts_with(&from) {
+            return Err(Error::IntoItself(from));
+        }
+        if item.replace && fs::symlink_metadata(&to).is_ok() {
+            let trash_id = self.trash.put(&to)?;
+            steps.push(Op::Trash {
+                path: display(&to),
+                trash_id,
+            });
+        }
+        ensure_free(&to)?;
+        match mode {
+            TransferMode::Copy => {
+                if let Err(e) = copy_any(&from, &to) {
+                    // Do not leave half a folder behind.
+                    let _ = remove_any(&to);
+                    return Err(e);
+                }
+                steps.push(Op::Copy {
+                    from: display(&from),
+                    to: display(&to),
+                });
+            }
+            TransferMode::Move => {
+                move_any(&from, &to)?;
+                steps.push(Op::Move {
+                    from: display(&from),
+                    to: display(&to),
+                });
+            }
+        }
+        Ok(())
     }
 
     pub fn trash(&self, path: &Path, actor: Actor) -> Result<JournalEntry> {
         let _lock = self.lock()?;
         let path = self.writable_existing(path)?;
         let trash_id = self.trash.put(&path)?;
-        self.journal.record(actor, Op::Trash { path: display(&path), trash_id })
+        self.journal.record(
+            actor,
+            Op::Trash {
+                path: display(&path),
+                trash_id,
+            },
+        )
     }
 
     /// Rename many entries inside their own folders as one undoable step.
@@ -154,7 +462,10 @@ impl Engine {
         apply_batch(&pairs)?;
         let pairs = pairs
             .iter()
-            .map(|(f, t)| RenamePair { from: display(f), to: display(t) })
+            .map(|(f, t)| RenamePair {
+                from: display(f),
+                to: display(t),
+            })
             .collect();
         self.journal.record(actor, Op::RenameBatch { pairs })
     }
@@ -177,7 +488,20 @@ impl Engine {
         {
             return Err(Error::NotUndoable(id.to_owned()));
         }
-        match &target.op {
+        if matches!(target.op, Op::Undo { .. }) {
+            return Err(Error::NotUndoable(id.to_owned()));
+        }
+        self.reverse(&target.op)?;
+        self.journal.record(
+            actor,
+            Op::Undo {
+                target: id.to_owned(),
+            },
+        )
+    }
+
+    fn reverse(&self, op: &Op) -> Result<()> {
+        match op {
             Op::Mkdir { path } => fs::remove_dir(path).at(path)?,
             Op::Move { from, to } => {
                 ensure_free(from)?;
@@ -192,18 +516,21 @@ impl Engine {
                 self.trash.restore(trash_id)?;
             }
             Op::RenameBatch { pairs } => {
-                let back: Vec<_> = pairs.iter().map(|p| (p.to.clone(), p.from.clone())).collect();
+                let back: Vec<_> = pairs
+                    .iter()
+                    .map(|p| (p.to.clone(), p.from.clone()))
+                    .collect();
                 check_batch(&back)?;
                 apply_batch(&back)?;
             }
-            Op::Undo { .. } => return Err(Error::NotUndoable(id.to_owned())),
+            Op::Batch { steps } => {
+                for step in steps.iter().rev() {
+                    self.reverse(step)?;
+                }
+            }
+            Op::Undo { .. } => {}
         }
-        self.journal.record(
-            actor,
-            Op::Undo {
-                target: id.to_owned(),
-            },
-        )
+        Ok(())
     }
 
     /// Undo the most recent change that has not been undone yet, whoever
@@ -262,10 +589,16 @@ impl Engine {
     }
 
     fn writable_existing(&self, path: &Path) -> Result<PathBuf> {
+        if in_archive(path).is_some() {
+            return Err(Error::InsideArchive(path.to_path_buf()));
+        }
         self.guard_data_dir(self.scope.existing(path)?)
     }
 
     fn writable_target(&self, path: &Path) -> Result<PathBuf> {
+        if in_archive(path).is_some() {
+            return Err(Error::InsideArchive(path.to_path_buf()));
+        }
         let path = self.guard_data_dir(self.scope.target(path)?)?;
         ensure_free(&path)?;
         Ok(path)
@@ -285,6 +618,21 @@ impl Engine {
 /// Paths are resolved in Windows' verbatim form (`\\?\C:\...`) so that
 /// long paths work and comparisons are exact; people and agents read the
 /// ordinary form whenever it is representable.
+fn sort_entries(out: &mut [EntryInfo]) {
+    out.sort_by(|a, b| {
+        (a.kind != EntryKind::Dir, a.name.to_lowercase())
+            .cmp(&(b.kind != EntryKind::Dir, b.name.to_lowercase()))
+    });
+}
+
+/// A path inside a zip archive (not the archive itself), as (zip, inner).
+fn in_archive(path: &Path) -> Option<(PathBuf, String)> {
+    if path.exists() {
+        return None;
+    }
+    archive::split(path).filter(|(_, inner)| !inner.is_empty())
+}
+
 fn display(path: &Path) -> PathBuf {
     dunce::simplified(path).to_owned()
 }

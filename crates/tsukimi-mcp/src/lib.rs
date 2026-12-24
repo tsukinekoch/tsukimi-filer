@@ -16,7 +16,7 @@ use rmcp::{tool, tool_handler, tool_router, ServerHandler};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tsukimi_core::{Actor, Engine};
+use tsukimi_core::{Actor, Engine, SearchFilter};
 
 const DEFAULT_SEARCH_LIMIT: usize = 200;
 const MAX_SEARCH_LIMIT: usize = 5000;
@@ -57,6 +57,8 @@ pub struct SearchArgs {
     pub query: String,
     /// Maximum hits to return (default 200, at most 5000).
     pub limit: Option<usize>,
+    /// Also match text files whose contents hold every term (UTF-8, UTF-16 or Shift_JIS).
+    pub contents: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -154,7 +156,7 @@ impl TsukimiServer {
     }
 
     #[tool(
-        description = "Find files and folders by name below a folder.",
+        description = "Find files and folders by name below a folder, optionally also by the contents of text files.",
         annotations(read_only_hint = true)
     )]
     async fn search(&self, Parameters(a): Parameters<SearchArgs>) -> CallToolResult {
@@ -163,9 +165,13 @@ impl TsukimiServer {
             .unwrap_or(DEFAULT_SEARCH_LIMIT)
             .clamp(1, MAX_SEARCH_LIMIT);
         self.run(move |e, _| {
-            e.search(
+            e.search_with(
                 &PathBuf::from(a.root),
                 &a.query,
+                &SearchFilter {
+                    content: a.contents.unwrap_or(false),
+                    ..Default::default()
+                },
                 limit,
                 &AtomicBool::new(false),
             )

@@ -29,18 +29,36 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// List a folder.
-    Ls { path: PathBuf },
+    Ls {
+        path: PathBuf,
+    },
     /// Show one entry.
-    Stat { path: PathBuf },
+    Stat {
+        path: PathBuf,
+    },
     /// Total size of a folder, computed in parallel.
-    Size { path: PathBuf },
-    Mkdir { path: PathBuf },
-    Mv { from: PathBuf, to: PathBuf },
-    Cp { from: PathBuf, to: PathBuf },
+    Size {
+        path: PathBuf,
+    },
+    Mkdir {
+        path: PathBuf,
+    },
+    Mv {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    Cp {
+        from: PathBuf,
+        to: PathBuf,
+    },
     /// Move to Tsukimi's trash (undoable).
-    Trash { path: PathBuf },
+    Trash {
+        path: PathBuf,
+    },
     /// Undo a journal entry, or the latest one when no id is given.
-    Undo { id: Option<String> },
+    Undo {
+        id: Option<String>,
+    },
     /// Print the journal, newest last.
     Log {
         #[arg(long, default_value_t = 50)]

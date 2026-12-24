@@ -12,9 +12,9 @@ pub fn validate_name(name: &str) -> Result<()> {
         || name == "."
         || name == ".."
         || name.ends_with(['.', ' '])
-        || name
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
+        || name.chars().any(|c| {
+            c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        })
         || is_reserved(name);
     if bad {
         Err(Error::InvalidPath(PathBuf::from(name)))

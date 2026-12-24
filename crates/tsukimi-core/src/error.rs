@@ -12,6 +12,12 @@ pub enum Error {
     OutOfScope(PathBuf),
     #[error("invalid path: {0}")]
     InvalidPath(PathBuf),
+    #[error("cannot put a folder inside itself: {0}")]
+    IntoItself(PathBuf),
+    #[error("files inside a zip archive cannot be changed: {0}")]
+    InsideArchive(PathBuf),
+    #[error("zip archive error at {path}: {message}")]
+    Archive { path: PathBuf, message: String },
     #[error("destination already exists: {0}")]
     AlreadyExists(PathBuf),
     #[error("journal entry not found: {0}")]

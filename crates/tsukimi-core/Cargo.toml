@@ -12,6 +12,7 @@ thiserror.workspace = true
 rayon.workspace = true
 dunce.workspace = true
 encoding_rs.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
