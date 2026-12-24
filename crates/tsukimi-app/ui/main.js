@@ -20,6 +20,8 @@ import { applyLook, openAppearance, setBackgroundImage } from "./appearance.js";
 import { openBatchRename } from "./rename-dialog.js";
 import { initTransfers, copyToClipboard, paste, transfer, cutPaths } from "./transfer-ui.js";
 import { openHistory, openTrash, undoLast, redoLast, deleteItems, setDeleteTarget } from "./history-ui.js";
+import { typeName, groupOf, GROUPS } from "./types.js";
+import { initPreview, updatePreview, togglePreview } from "./preview.js";
 import { clampZoom, wheelFactor, metrics, textScale, anchoredScrollTop } from "./zoom.js";
 
 const GRID_PAD = 4;
@@ -120,13 +122,31 @@ function rebuildView(t) {
     name: byName,
     size: (a, b) => size(a) - size(b),
     modified: (a, b) => (a.modified_unix_ms ?? 0) - (b.modified_unix_ms ?? 0),
+    created: (a, b) => (a.created_unix_ms ?? 0) - (b.created_unix_ms ?? 0),
+    type: (a, b) => typeName(a).localeCompare(typeName(b), "ja") || byName(a, b),
     location: (a, b) => a.path.localeCompare(b.path, "ja", { numeric: true }),
   }[key] ?? byName;
+  const gkey = settings.view.group ?? "none";
+  const gOf = new Map();
+  if (gkey !== "none") for (const e of items) gOf.set(e, groupOf(gkey, e, size));
   t.view = [...items].sort((a, b) => {
+    if (gkey !== "none") {
+      const [ra, la] = gOf.get(a), [rb, lb] = gOf.get(b);
+      if (ra !== rb) return ra - rb;
+      if (la !== lb) return la < lb ? -1 : 1;
+    }
     const da = a.kind === "dir" ? 0 : 1, db = b.kind === "dir" ? 0 : 1;
     if (da !== db) return da - db;
     return desc ? -cmp(a, b) : cmp(a, b);
   });
+  // Runs of items in the same group: [{ start, end, label }].
+  t.groups = [];
+  for (let i = 0; i < t.view.length; i++) {
+    const label = gkey === "none" ? null : gOf.get(t.view[i])[1];
+    const g = t.groups[t.groups.length - 1];
+    if (g && g.label === label) g.end = i + 1;
+    else t.groups.push({ start: i, end: i + 1, label });
+  }
   t.cursor = Math.min(t.cursor, Math.max(0, t.view.length - 1));
 }
 
@@ -179,7 +199,11 @@ function pumpSizes() {
 // ---------- layout ----------
 function columns(t) {
   const c = settings.view.cols;
-  const cols = [["name", "名前", c.name], ["size", "サイズ", c.size], ["modified", "更新日時", c.modified]];
+  const show = settings.view.show ?? {};
+  const cols = [["name", "名前", c.name], ["size", "サイズ", c.size]];
+  if (show.type) cols.push(["type", "種類", c.type ?? 130]);
+  cols.push(["modified", "更新日時", c.modified]);
+  if (show.created) cols.push(["created", "作成日時", c.created ?? 150]);
   if (t.search) cols.push(["location", "場所", c.location]);
   return cols;
 }
@@ -194,6 +218,51 @@ function applyColumns(t) {
   $("view").style.setProperty("--cols", cols.map((c) => px(c) + "px").join(" ") + " 1fr");
 }
 
+// Where each item goes, with a heading above every group. Without
+// grouping this is the plain list / grid.
+function layout(t) {
+  const grid = mode() !== "details";
+  const g = grid ? gridMetrics() : { w: 0, h: rowH(), perRow: 1 };
+  const pad = grid ? GRID_PAD : 0;
+  const grouped = (t.groups ?? []).some((x) => x.label !== null);
+  const headH = grouped ? Math.round(30 * textScale(mode(), zoomOf())) : 0;
+  const blocks = [];
+  let y = pad;
+  for (const gr of t.groups ?? []) {
+    const rows = Math.ceil((gr.end - gr.start) / g.perRow);
+    blocks.push({ ...gr, top: y, itemsTop: y + headH });
+    y += headH + rows * g.h;
+  }
+  const blockOf = (i) => {
+    let lo = 0, hi = blocks.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (blocks[mid].start <= i) lo = mid; else hi = mid - 1; }
+    return blocks[lo];
+  };
+  return {
+    ...g, headH, blocks, height: y + pad,
+    pos(i) {
+      const b = blockOf(i);
+      if (!b) return { x: pad, y: pad };
+      const k = i - b.start;
+      return { x: pad + (k % g.perRow) * g.w, y: b.itemsTop + Math.floor(k / g.perRow) * g.h };
+    },
+    /** Index range [first, last) of items between y0 and y1. */
+    range(y0, y1) {
+      let first = Infinity, last = 0;
+      for (const b of blocks) {
+        const rows = Math.ceil((b.end - b.start) / g.perRow);
+        const bottom = b.itemsTop + rows * g.h;
+        if (bottom < y0 || b.top > y1) continue;
+        const r0 = Math.max(0, Math.floor((y0 - b.itemsTop) / g.h));
+        const r1 = Math.min(rows, Math.ceil((y1 - b.itemsTop) / g.h));
+        first = Math.min(first, b.start + r0 * g.perRow);
+        last = Math.max(last, Math.min(b.end, b.start + r1 * g.perRow));
+      }
+      return first === Infinity ? [0, 0] : [first, last];
+    },
+  };
+}
+
 function gridMetrics() {
   const list = $("list");
   const { w, h } = metrics(mode(), zoomOf());
@@ -204,6 +273,7 @@ function gridMetrics() {
 // ---------- rendering ----------
 function renderAll() {
   renderTabs(); renderToolbar(); renderSidebar(); renderList(); renderStatus();
+  updatePreview(cursorEntry(tab()));
 }
 
 function renderTabs() {
@@ -249,10 +319,9 @@ function renderList() {
   }
   const n = t.view.length;
   if (grid) {
-    const { h, perRow } = gridMetrics();
-    $("spacer").style.height = Math.ceil(n / perRow) * h + 2 * GRID_PAD + "px";
+    $("spacer").style.height = layout(t).height + "px";
   } else {
-    $("spacer").style.height = n * rowH() + "px";
+    $("spacer").style.height = layout(t).height + "px";
   }
   const msg = $("message");
   const s = t.search;
@@ -273,7 +342,7 @@ let rowsScheduled = false;
 function scheduleRows() {
   if (rowsScheduled) return;
   rowsScheduled = true;
-  requestAnimationFrame(() => { rowsScheduled = false; renderRows(); renderStatus(); });
+  requestAnimationFrame(() => { rowsScheduled = false; renderRows(); renderStatus(); updatePreview(cursorEntry(tab())); });
 }
 
 function nameCell(e, cls) {
@@ -292,53 +361,68 @@ function sizeText(e) {
   return { text: s ? fmtSize(s.bytes) : "—" };
 }
 
+function cellFor(key, e, t) {
+  switch (key) {
+    case "name": return el("div", { class: "namecell" }, iconFor(e), nameCell(e, "name"));
+    case "size": { const sz = sizeText(e); return el("div", { class: "size" + (sz.pending ? " pending" : "") }, sz.text); }
+    case "type": return el("div", { class: "type" }, typeName(e));
+    case "modified": return el("div", { class: "modified" }, fmtDate(e.modified_unix_ms));
+    case "created": return el("div", { class: "modified" }, fmtDate(e.created_unix_ms));
+    case "location": return el("div", { class: "location", title: e.path }, parentOf(e.path) ?? "");
+    default: return el("div");
+  }
+}
+
+// Shell thumbnails (videos, PDFs, Office files…) exist on Windows only.
+const SHELL_THUMBS = navigator.userAgent.includes("Windows");
+
+function thumbFor(e) {
+  const ext = extOf(e.name);
+  const isImage = e.kind === "file" && IMAGE_EXTS.has(ext);
+  const size = mode() === "large" ? 256 : 128;
+  const src = e.kind !== "file" ? null
+    : SHELL_THUMBS ? convertFileSrc(e.path, "thumb") + "?s=" + Math.round(size * devicePixelRatio)
+    : isImage ? convertFileSrc(e.path) : null;
+  if (!src) return el("div", { class: "thumb" }, iconFor(e));
+  const thumb = el("div", { class: "thumb image" + (SHELL_THUMBS && !isImage ? " shell" : "") },
+    el("img", { src, loading: "lazy", decoding: "async", alt: "", draggable: "false" }));
+  thumb.firstChild.onerror = () => { thumb.className = "thumb"; thumb.replaceChildren(iconFor(e)); };
+  return thumb;
+}
+
 function renderRows() {
   const t = tab();
   const list = $("list");
   const frag = document.createDocumentFragment();
-  if (mode() === "details") {
-    const ROW = rowH();
-    const first = Math.max(0, Math.floor(list.scrollTop / ROW) - 8);
-    const last = Math.min(t.view.length, Math.ceil((list.scrollTop + list.clientHeight) / ROW) + 8);
-    for (let i = first; i < last; i++) {
-      const e = t.view[i];
-      const sz = sizeText(e);
-      const row = el("div", {
-        class: "row " + e.kind + (e.hidden ? " hidden-item" : "") + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (cutPaths.has(e.path) ? " cut" : ""),
-        dataset: { index: i },
-      },
-      el("div", { class: "namecell" }, iconFor(e), nameCell(e, "name")),
-      el("div", { class: "size" + (sz.pending ? " pending" : "") }, sz.text),
-      el("div", { class: "modified" }, fmtDate(e.modified_unix_ms)),
-      t.search ? el("div", { class: "location", title: e.path }, parentOf(e.path) ?? "") : null);
-      row.style.top = i * ROW + "px";
-      frag.append(row);
+  const L = layout(t);
+  const margin = (mode() === "details" ? 8 : 2) * L.h;
+  const [first, last] = L.range(list.scrollTop - margin, list.scrollTop + list.clientHeight + margin);
+  if (L.headH) {
+    for (const b of L.blocks) {
+      if (b.top + L.headH < list.scrollTop - margin || b.top > list.scrollTop + list.clientHeight + margin) continue;
+      const h = el("div", { class: "group-head" }, el("span", {}, b.label), el("span", { class: "count" }, `${b.end - b.start}`));
+      h.style.top = b.top + "px";
+      h.style.height = L.headH + "px";
+      frag.append(h);
     }
-  } else {
-    const { w, h, perRow } = gridMetrics();
-    const firstRow = Math.max(0, Math.floor(list.scrollTop / h) - 2);
-    const lastRow = Math.ceil((list.scrollTop + list.clientHeight) / h) + 2;
-    const first = firstRow * perRow;
-    const last = Math.min(t.view.length, lastRow * perRow);
-    for (let i = first; i < last; i++) {
-      const e = t.view[i];
-      const ext = extOf(e.name);
-      const isImage = e.kind === "file" && IMAGE_EXTS.has(ext);
-      const thumb = el("div", { class: "thumb" + (isImage ? " image" : "") },
-        isImage ? el("img", { src: convertFileSrc(e.path), loading: "lazy", decoding: "async", alt: "", draggable: "false" }) : iconFor(e));
-      if (isImage) {
-        const img = thumb.firstChild;
-        img.onerror = () => { thumb.className = "thumb"; thumb.replaceChildren(iconFor(e)); };
-      }
-      const tile = el("div", {
-        class: "tile " + e.kind + (e.hidden ? " hidden-item" : "") + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (cutPaths.has(e.path) ? " cut" : ""),
-        dataset: { index: i }, title: e.path,
-      }, thumb, nameCell(e, "label"),
-      mode() === "large" ? el("div", { class: "meta" }, sizeText(e).text) : null);
-      tile.style.left = GRID_PAD + (i % perRow) * w + "px";
-      tile.style.top = GRID_PAD + Math.floor(i / perRow) * h + "px";
-      tile.style.width = w - 6 + "px";
-      tile.style.height = h - 6 + "px";
+  }
+  const cols = mode() === "details" ? columns(t).map((c) => c[0]) : null;
+  for (let i = first; i < last; i++) {
+    const e = t.view[i];
+    const cls = e.kind + (e.hidden ? " hidden-item" : "") + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : "") + (cutPaths.has(e.path) ? " cut" : "");
+    const p = L.pos(i);
+    if (cols) {
+      const row = el("div", { class: "row " + cls, dataset: { index: i } }, ...cols.map((k) => cellFor(k, e, t)));
+      row.style.top = p.y + "px";
+      frag.append(row);
+    } else {
+      const tile = el("div", { class: "tile " + cls, dataset: { index: i }, title: e.path },
+        thumbFor(e), nameCell(e, "label"),
+        mode() === "large" ? el("div", { class: "meta" }, sizeText(e).text) : null);
+      tile.style.left = p.x + "px";
+      tile.style.top = p.y + "px";
+      tile.style.width = L.w - 6 + "px";
+      tile.style.height = L.h - 6 + "px";
       frag.append(tile);
     }
   }
@@ -531,8 +615,11 @@ $("view").addEventListener("wheel", (ev) => {
 function ensureVisible(t, i) {
   const list = $("list");
   let top, bottom;
-  if (mode() === "details") { const ROW = rowH(); top = i * ROW; bottom = top + ROW; }
-  else { const { h, perRow } = gridMetrics(); top = Math.floor(i / perRow) * h; bottom = top + h + 8; }
+  const L = layout(t);
+  const p = L.pos(i);
+  top = p.y; bottom = p.y + L.h + (mode() === "details" ? 0 : 8);
+  // Show the group heading too when the item is the first of its group.
+  if (L.headH && L.blocks.some((b) => b.start === i)) top -= L.headH;
   if (top < list.scrollTop) list.scrollTop = top;
   else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
 }
@@ -612,10 +699,13 @@ function backgroundMenu(ev) {
     "-",
     { header: "表示" },
     { label: (settings.view.showHidden ? "✓ " : "　") + "隠しファイルを表示", key: "Ctrl+H", action: toggleHidden },
+    { label: (settings.view.preview ? "✓ " : "　") + "プレビュー", key: "Alt+P", action: togglePreview },
     { label: (mode() === "details" ? "● " : "　") + "詳細", key: "Ctrl+Shift+1", action: () => setMode("details") },
     { label: (mode() === "tiles" ? "● " : "　") + "ボックス", key: "Ctrl+Shift+2", action: () => setMode("tiles") },
     { label: (mode() === "large" ? "● " : "　") + "大きいボックス", key: "Ctrl+Shift+3", action: () => setMode("large") },
     { label: `　大きさを戻す（今 ${Math.round(zoomOf() * 100)}%）`, key: "Ctrl+0", action: () => setZoom(1) },
+    "-",
+    ...groupItems(),
     "-",
     { label: "このフォルダをサイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, t.path) },
     { label: "見た目の設定…", action: openAppearance },
@@ -627,7 +717,7 @@ function backgroundMenu(ev) {
 }
 
 // ---------- events ----------
-$("list").addEventListener("scroll", scheduleRows, { passive: true });
+$("list").addEventListener("scroll", () => { $("header").scrollLeft = $("list").scrollLeft; scheduleRows(); }, { passive: true });
 new ResizeObserver(() => { if (mode() !== "details") renderList(); else scheduleRows(); }).observe($("list"));
 
 const itemAt = (target) => target.closest(".row, .tile");
@@ -746,6 +836,36 @@ $("list").addEventListener("mousedown", (ev) => {
 document.addEventListener("contextmenu", (ev) => { if (!ev.target.closest("input")) ev.preventDefault(); });
 
 // Column sort and resize.
+function setGroup(key) {
+  settings.view.group = key;
+  saveSettings();
+  for (const t of state.tabs) rebuildView(t);
+  renderAll();
+}
+
+function toggleColumn(key) {
+  settings.view.show = { ...(settings.view.show ?? {}), [key]: !settings.view.show?.[key] };
+  saveSettings();
+  renderAll();
+}
+
+function groupItems() {
+  const g = settings.view.group ?? "none";
+  return [{ header: "グループ分け" }, ...GROUPS.map(([k, label]) => ({ label: (g === k ? "● " : "　") + label, action: () => setGroup(k) }))];
+}
+
+$("header").addEventListener("contextmenu", (ev) => {
+  ev.preventDefault();
+  const show = settings.view.show ?? {};
+  showMenu(ev.clientX, ev.clientY, [
+    { header: "表示する列" },
+    { label: (show.type ? "✓ " : "　") + "種類", action: () => toggleColumn("type") },
+    { label: (show.created ? "✓ " : "　") + "作成日時", action: () => toggleColumn("created") },
+    "-",
+    ...groupItems(),
+  ]);
+});
+
 $("header").addEventListener("click", (ev) => {
   if (ev.target.classList.contains("grip")) return;
   const key = ev.target.closest("[data-sort]")?.dataset.sort;
@@ -845,6 +965,7 @@ document.addEventListener("keydown", (ev) => {
     const items = targets(tab());
     return shellMenu(items.length ? items.map((x) => x.path) : [tab().path], { verb: "properties" });
   }
+  if (ev.altKey && key.toLowerCase() === "p") { handled(); return togglePreview(); }
   if (ev.altKey && key === "ArrowLeft") { handled(); return $("back").onclick(); }
   if (ev.altKey && key === "ArrowRight") { handled(); return $("forward").onclick(); }
   if ((ev.altKey && key === "ArrowUp") || key === "Backspace") { handled(); return $("up").onclick(); }
@@ -879,6 +1000,7 @@ document.addEventListener("keydown", (ev) => {
   await loadSettings();
   applyLook();
   initTransfers({ onChange: (o) => (o?.refresh ? refreshAll() : scheduleRows()) });
+  initPreview({ sizeOf: (e) => sizeCache.get(e.path) });
   initExternalDrops({});
   const places = await invoke("places");
   initSidebar(places, {

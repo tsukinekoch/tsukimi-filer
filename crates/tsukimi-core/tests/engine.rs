@@ -495,3 +495,21 @@ mod redo_and_trash {
         assert!(!w.join("keep").exists());
     }
 }
+
+#[test]
+fn peek_text_reads_utf8_and_shift_jis() {
+    let (tmp, engine) = setup(None);
+    let w = tmp.path().join("work");
+    fs::write(w.join("u.txt"), "こんにちは").unwrap();
+    let (sjis, _, _) = encoding_rs::SHIFT_JIS.encode("こんにちは");
+    fs::write(w.join("s.txt"), &sjis).unwrap();
+    fs::write(w.join("b.bin"), [0u8, 1, 2, 3]).unwrap();
+    let u = engine.peek_text(&w.join("u.txt"), 1000).unwrap();
+    assert_eq!((u.text.as_str(), u.encoding), ("こんにちは", "UTF-8"));
+    let s = engine.peek_text(&w.join("s.txt"), 1000).unwrap();
+    assert_eq!((s.text.as_str(), s.encoding), ("こんにちは", "Shift_JIS"));
+    assert!(engine.peek_text(&w.join("b.bin"), 1000).unwrap().binary);
+    // Cut inside a 3-byte character: still UTF-8, just shorter.
+    let cut = engine.peek_text(&w.join("u.txt"), 4).unwrap();
+    assert_eq!((cut.text.as_str(), cut.encoding, cut.truncated), ("こ", "UTF-8", true));
+}

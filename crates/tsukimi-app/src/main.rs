@@ -13,6 +13,7 @@ mod jobs;
 mod shell_menu;
 mod recycle;
 mod shortcut;
+mod thumbs;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -247,6 +248,11 @@ async fn trash_purge(state: State<'_, AppState>, ids: Option<Vec<String>>) -> Cm
 }
 
 #[tauri::command]
+async fn peek_text(state: State<'_, AppState>, path: PathBuf, max: usize) -> CmdResult<tsukimi_core::TextPeek> {
+    blocking(&state, move |e| e.peek_text(&path, max.min(1 << 20))).await
+}
+
+#[tauri::command]
 async fn create_file(state: State<'_, AppState>, path: PathBuf) -> CmdResult<JournalEntry> {
     blocking(&state, move |e| e.create_file(&path, Actor::Human)).await
 }
@@ -449,6 +455,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .register_asynchronous_uri_scheme_protocol("thumb", |_ctx, request, responder| thumbs::handle(request, responder))
         .setup(|app| {
             let dir = default_data_dir();
             let engine = Engine::open(&dir, Scope::unrestricted())?;
@@ -495,7 +502,8 @@ fn main() {
             recycle,
             trash_list,
             trash_restore,
-            trash_purge
+            trash_purge,
+            peek_text
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Tsukimi");

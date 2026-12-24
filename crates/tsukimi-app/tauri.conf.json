@@ -19,7 +19,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset: http://asset.localhost",
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset: http://asset.localhost thumb: http://thumb.localhost; media-src asset: http://asset.localhost; frame-src asset: http://asset.localhost",
       "assetProtocol": {
         "enable": true,
         "scope": {

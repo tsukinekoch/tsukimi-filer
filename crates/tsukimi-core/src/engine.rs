@@ -41,6 +41,17 @@ pub struct EntryInfo {
     pub hidden: bool,
 }
 
+/// The start of a file as text, for the preview pane.
+#[derive(Debug, Clone, Serialize)]
+pub struct TextPeek {
+    pub text: String,
+    /// The file is longer than what was read.
+    pub truncated: bool,
+    /// Looks like a binary file (no text shown).
+    pub binary: bool,
+    pub encoding: &'static str,
+}
+
 /// Result of [`Engine::compress`] and [`Engine::extract`].
 #[derive(Debug, Clone, Serialize)]
 pub struct ArchiveOutcome {
@@ -110,6 +121,19 @@ impl Engine {
         let path = self.scope.existing(path)?;
         let meta = fs::symlink_metadata(&path).at(&path)?;
         Ok(info(path, Some(meta)))
+    }
+
+    /// Read at most `max` bytes of a file as text (UTF-8, UTF-16 with BOM,
+    /// or Shift_JIS).
+    pub fn peek_text(&self, path: &Path, max: usize) -> Result<TextPeek> {
+        use std::io::Read;
+        let path = self.scope.existing(path)?;
+        let mut f = File::open(&path).at(&path)?;
+        let len = f.metadata().at(&path)?.len();
+        let mut buf = Vec::with_capacity(max.min(len as usize));
+        f.by_ref().take(max as u64).read_to_end(&mut buf).at(&path)?;
+        let truncated = (buf.len() as u64) < len;
+        Ok(decode_text(&buf, truncated))
     }
 
     pub fn size(&self, path: &Path) -> Result<DirSize> {
@@ -772,6 +796,31 @@ pub(crate) fn info(path: PathBuf, meta: Option<fs::Metadata>) -> EntryInfo {
         hidden: name.starts_with('.') || meta.as_ref().is_some_and(win_hidden),
         name,
         kind,
+    }
+}
+
+pub(crate) fn decode_text(buf: &[u8], truncated: bool) -> TextPeek {
+    let peek = |text: String, encoding| TextPeek { text, truncated, binary: false, encoding };
+    if let Some(rest) = buf.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return peek(String::from_utf8_lossy(rest).into_owned(), "UTF-8");
+    }
+    if buf.starts_with(&[0xFF, 0xFE]) {
+        return peek(encoding_rs::UTF_16LE.decode(buf).0.into_owned(), "UTF-16");
+    }
+    if buf.starts_with(&[0xFE, 0xFF]) {
+        return peek(encoding_rs::UTF_16BE.decode(buf).0.into_owned(), "UTF-16");
+    }
+    if buf[..buf.len().min(8192)].contains(&0) {
+        return TextPeek { text: String::new(), truncated, binary: true, encoding: "" };
+    }
+    match std::str::from_utf8(buf) {
+        Ok(s) => peek(s.to_owned(), "UTF-8"),
+        // Cut in the middle of a character at the read limit: still UTF-8.
+        Err(e) if e.error_len().is_none() && truncated => peek(String::from_utf8_lossy(&buf[..e.valid_up_to()]).into_owned(), "UTF-8"),
+        Err(_) => {
+            let (text, _, bad) = encoding_rs::SHIFT_JIS.decode(buf);
+            peek(text.into_owned(), if bad { "?" } else { "Shift_JIS" })
+        }
     }
 }
 

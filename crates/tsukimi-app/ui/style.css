@@ -24,7 +24,7 @@
 #bgimage { position: fixed; inset: 0; z-index: -1; background: center / cover no-repeat; opacity: 0; pointer-events: none; }
 html, body { margin: 0; height: 100%; }
 body {
-  display: grid; grid-template-rows: auto auto 1fr auto; background: var(--chrome); color: var(--text);
+  display: grid; grid-template-rows: auto auto 1fr auto; grid-template-columns: minmax(0, 1fr); background: var(--chrome); color: var(--text);
   font: 13px/1.4 "Segoe UI Variable", "Segoe UI", "Yu Gothic UI", system-ui, sans-serif;
   user-select: none; overflow: hidden;
 }
@@ -56,7 +56,7 @@ button:disabled { opacity: .35; cursor: default; background: transparent; }
 }
 #address:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 
-#main { display: grid; grid-template-columns: 220px 1fr; min-height: 0; }
+#main { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 0; }
 #sidebar { background: var(--panel2-bg); padding: 8px 6px; overflow-y: auto; border-right: 1px solid var(--border); }
 #sidebar .place { display: block; width: 100%; text-align: left; padding: 0 10px 0 22px; height: 30px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #sidebar .place.active { background: var(--sel); color: var(--sel-text); }
@@ -340,3 +340,30 @@ dialog.confirm { max-width: 420px; }
 dialog.confirm h2 { font-size: 15px; margin: 0 0 8px; }
 dialog.confirm p { color: var(--muted); margin: 0; }
 #history-btn { font-size: 12px; padding: 0 8px; width: auto; }
+/* ---- group headings ---- */
+.group-head { position: absolute; left: 0; right: 0; display: flex; align-items: flex-end; gap: 8px; padding: 0 12px 4px; font-size: calc(12px * var(--zt, 1)); font-weight: 600; color: var(--accent); border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); pointer-events: none; box-sizing: border-box; }
+.group-head .count { color: var(--muted); font-weight: 400; }
+.row .type { color: var(--muted); }
+.thumb.shell img { object-fit: contain; }
+
+/* ---- preview pane ---- */
+#preview { display: none; position: relative; border-left: 1px solid var(--border); background: var(--panel2-bg); min-width: 0; min-height: 0; }
+#main.with-preview { grid-template-columns: 220px minmax(0, 1fr) var(--pw, 340px); }
+#view { min-width: 0; overflow: hidden; grid-template-columns: minmax(0, 1fr); }
+#header { min-width: 0; overflow: hidden; }
+#main.with-preview #preview { display: flex; flex-direction: column; }
+.pv-grip { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 2; }
+.pv-body { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.pv-view { display: flex; align-items: center; justify-content: center; min-height: 160px; border-radius: 8px; background: color-mix(in srgb, var(--bg) 70%, transparent); overflow: hidden; }
+.pv-view.pdf { flex: 1; min-height: 360px; align-items: stretch; }
+.pv-view.text { align-items: stretch; justify-content: stretch; max-height: 60vh; }
+.pv-media { max-width: 100%; max-height: 50vh; object-fit: contain; display: block; }
+.pv-audio { width: 100%; margin: 20px 8px; }
+.pv-pdf { flex: 1; width: 100%; border: 0; background: #fff; }
+.pv-text { margin: 0; padding: 10px; width: 100%; overflow: auto; font: 12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-all; user-select: text; color: var(--text); }
+.pv-icon { padding: 30px; } .pv-icon svg, .pv-icon .icon { width: 96px; height: 96px; }
+.pv-name { font-weight: 600; word-break: break-all; }
+.pv-info { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 12px; }
+.pv-info dt { color: var(--muted); }
+.pv-info dd { margin: 0; word-break: break-all; }
+.pv-empty { color: var(--muted); text-align: center; margin-top: 40px; }
