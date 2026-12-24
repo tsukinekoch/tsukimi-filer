@@ -17,6 +17,8 @@ const BY_EXT = new Map();
 for (const [group, exts] of Object.entries(GROUPS)) for (const e of exts) BY_EXT.set(e, group);
 
 export const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "ico"]);
+/** Videos the window can play itself (H.264/VP9/AV1 inside these). Others keep their icon. */
+export const VIDEO_EXTS = new Set(["mp4", "webm", "m4v", "mov", "mkv"]);
 
 export function extOf(name) {
   const dot = name.lastIndexOf(".");

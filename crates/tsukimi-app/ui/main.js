@@ -13,13 +13,17 @@ import {
   $, el, invoke, convertFileSrc, parentOf, join, baseName, fmtSize, fmtDate, toast, ask,
   showMenu, settings, loadSettings, saveSettings,
 } from "./common.js";
-import { iconFor, extOf, IMAGE_EXTS } from "./icons.js";
+import { iconFor, extOf, IMAGE_EXTS, VIDEO_EXTS } from "./icons.js";
+import { initVideoPeek, wantPeek, peekFor, stopPeek } from "./videopeek.js";
 import { initSidebar, renderSidebar, pinMenu, MIME_PATHS } from "./sidebar.js";
 import { applyLook, openAppearance, setBackgroundImage } from "./appearance.js";
 import { openBatchRename } from "./rename-dialog.js";
-import { clampZoom, wheelFactor, metrics, textScale, anchoredScrollTop } from "./zoom.js";
+import { clampZoom, wheelFactor, metrics, textScale, anchoredScrollTop, listShape, anchoredScrollLeft } from "./zoom.js";
+import { MODES, initViewMenu, renderViewButton, isViewMenuOpen, closeViewMenu } from "./viewmenu.js";
+import { renderInfo, resetInfo } from "./infopanel.js";
 
 const GRID_PAD = 4;
+const LIST_PAD = 4;
 const SIZE_WORKERS = 2;
 
 const state = { tabs: [], active: null, nextId: 1 };
@@ -31,12 +35,13 @@ const tab = () => state.tabs.find((t) => t.id === state.active);
 const mode = () => settings.view.mode;
 const zoomOf = (m = mode()) => clampZoom(m, settings.view.zoom?.[m] ?? 1);
 const rowH = () => metrics("details", zoomOf("details")).row;
+const isGrid = (m = mode()) => m === "tiles" || m === "large";
 
 // ---------- tabs ----------
 function newTab(path, activate = true) {
   const t = {
     id: state.nextId++, path, back: [], fwd: [], entries: [], view: [], filter: "", search: null,
-    status: "loading", error: null, seq: 0, selected: new Set(), cursor: 0, anchor: 0, scrollTop: 0,
+    status: "loading", error: null, seq: 0, selected: new Set(), cursor: 0, anchor: 0, scrollTop: 0, scrollLeft: 0,
   };
   state.tabs.push(t);
   if (activate) state.active = t.id;
@@ -55,10 +60,11 @@ function closeTab(id) {
 
 function activate(id) {
   const cur = tab();
-  if (cur) cur.scrollTop = $("list").scrollTop;
+  if (cur) { cur.scrollTop = $("list").scrollTop; cur.scrollLeft = $("list").scrollLeft; }
   state.active = id;
   renderAll();
   $("list").scrollTop = tab().scrollTop;
+  $("list").scrollLeft = tab().scrollLeft;
   $("list").focus();
 }
 
@@ -73,9 +79,9 @@ function navigate(t, path, { push = true } = {}) {
   if (push && t.path !== path) { t.back.push(t.path); t.fwd = []; }
   t.path = path;
   t.filter = ""; t.search = null;
-  t.selected.clear(); t.cursor = 0; t.anchor = 0; t.scrollTop = 0;
+  t.selected.clear(); t.cursor = 0; t.anchor = 0; t.scrollTop = 0; t.scrollLeft = 0;
   load(t);
-  if (t.id === state.active) { $("list").scrollTop = 0; renderAll(); }
+  if (t.id === state.active) { $("list").scrollTop = 0; $("list").scrollLeft = 0; renderAll(); }
 }
 
 async function load(t, { keepSelection = false } = {}) {
@@ -156,6 +162,12 @@ function queueSizes(t) {
   for (const e of t.view) if (e.kind === "dir" && !sizeCache.has(e.path)) sizeQueue.push(e.path);
   pumpSizes();
 }
+/** The side panel shows the size of a selected folder, even in search results. */
+function infoSize(t) {
+  if (!settings.view.info || t.selected.size !== 1) return;
+  const e = t.view.find((x) => t.selected.has(x.path));
+  if (e?.kind === "dir" && !sizeCache.has(e.path) && !sizeQueue.includes(e.path)) { sizeQueue.unshift(e.path); pumpSizes(); }
+}
 function pumpSizes() {
   while (sizeRunning < SIZE_WORKERS && sizeQueue.length) {
     const path = sizeQueue.shift();
@@ -185,6 +197,12 @@ function applyColumns(t) {
   $("view").style.setProperty("--cols", cols.map((c) => px(c) + "px").join(" ") + " 1fr");
 }
 
+function listMetrics() {
+  const { row, w } = metrics("list", zoomOf("list"));
+  const shape = listShape($("list").clientHeight - 2 * LIST_PAD, tab().view.length, row, w);
+  return { row, w, ...shape };
+}
+
 function gridMetrics() {
   const list = $("list");
   const { w, h } = metrics(mode(), zoomOf());
@@ -194,7 +212,7 @@ function gridMetrics() {
 
 // ---------- rendering ----------
 function renderAll() {
-  renderTabs(); renderToolbar(); renderSidebar(); renderList(); renderStatus();
+  renderTabs(); renderToolbar(); renderSidebar(); renderList(); renderStatus(); renderInfo(tab(), sizeCache);
 }
 
 function renderTabs() {
@@ -219,17 +237,20 @@ function renderToolbar() {
   $("back").disabled = !t.back.length;
   $("forward").disabled = !t.fwd.length;
   $("up").disabled = !parentOf(t.path);
-  for (const b of $("viewmodes").children) b.classList.toggle("on", b.dataset.mode === mode());
+  renderViewButton(mode());
 }
 
 function renderList() {
   const t = tab();
-  const grid = mode() !== "details";
-  $("view").classList.toggle("grid-mode", grid);
-  $("rows").className = grid ? "grid " + mode() : "";
+  const m = mode();
+  const grid = isGrid(m);
+  const headerless = m !== "details";
+  $("view").classList.toggle("grid-mode", headerless);
+  $("view").classList.toggle("list-mode", m === "list");
+  $("rows").className = grid ? "grid " + m : m === "list" ? "flow" : "";
   applyZoomStyle();
-  $("header").hidden = grid;
-  if (!grid) {
+  $("header").hidden = headerless;
+  if (!headerless) {
     applyColumns(t);
     $("header").replaceChildren(...columns(t).map(([key, label]) => {
       const h = el("div", { dataset: { sort: key, col: key }, class: settings.sort.key === key ? "sorted" + (settings.sort.desc ? " desc" : "") : "" },
@@ -238,9 +259,13 @@ function renderList() {
     }));
   }
   const n = t.view.length;
+  $("spacer").style.width = "";
   if (grid) {
     const { h, perRow } = gridMetrics();
     $("spacer").style.height = Math.ceil(n / perRow) * h + 2 * GRID_PAD + "px";
+  } else if (m === "list") {
+    $("spacer").style.height = "1px";
+    $("spacer").style.width = listMetrics().width + 2 * LIST_PAD + "px";
   } else {
     $("spacer").style.height = n * rowH() + "px";
   }
@@ -263,7 +288,7 @@ let rowsScheduled = false;
 function scheduleRows() {
   if (rowsScheduled) return;
   rowsScheduled = true;
-  requestAnimationFrame(() => { rowsScheduled = false; renderRows(); renderStatus(); });
+  requestAnimationFrame(() => { rowsScheduled = false; renderRows(); renderStatus(); infoSize(tab()); renderInfo(tab(), sizeCache); });
 }
 
 function nameCell(e, cls) {
@@ -304,6 +329,22 @@ function renderRows() {
       row.style.top = i * ROW + "px";
       frag.append(row);
     }
+  } else if (mode() === "list") {
+    const { row, w, perCol } = listMetrics();
+    const firstCol = Math.max(0, Math.floor(list.scrollLeft / w) - 1);
+    const lastCol = Math.ceil((list.scrollLeft + list.clientWidth) / w) + 1;
+    const last = Math.min(t.view.length, lastCol * perCol);
+    for (let i = firstCol * perCol; i < last; i++) {
+      const e = t.view[i];
+      const item = el("div", {
+        class: "item " + e.kind + (t.selected.has(e.path) ? " selected" : "") + (i === t.cursor ? " cursor" : ""),
+        dataset: { index: i }, draggable: "true", title: e.path,
+      }, iconFor(e), nameCell(e, "name"));
+      item.style.left = LIST_PAD + Math.floor(i / perCol) * w + "px";
+      item.style.top = LIST_PAD + (i % perCol) * row + "px";
+      item.style.width = w - 6 + "px";
+      frag.append(item);
+    }
   } else {
     const { w, h, perRow } = gridMetrics();
     const firstRow = Math.max(0, Math.floor(list.scrollTop / h) - 2);
@@ -314,8 +355,9 @@ function renderRows() {
       const e = t.view[i];
       const ext = extOf(e.name);
       const isImage = e.kind === "file" && IMAGE_EXTS.has(ext);
-      const thumb = el("div", { class: "thumb" + (isImage ? " image" : "") },
-        isImage ? el("img", { src: convertFileSrc(e.path), loading: "lazy", decoding: "async", alt: "", draggable: "false" }) : iconFor(e));
+      const video = e.kind === "file" && VIDEO_EXTS.has(ext) ? peekFor(e.path) : null;
+      const thumb = el("div", { class: "thumb" + (isImage ? " image" : video ? " video" : "") },
+        video ?? (isImage ? el("img", { src: convertFileSrc(e.path), loading: "lazy", decoding: "async", alt: "", draggable: "false" }) : iconFor(e)));
       if (isImage) {
         const img = thumb.firstChild;
         img.onerror = () => { thumb.className = "thumb"; thumb.replaceChildren(iconFor(e)); };
@@ -333,6 +375,14 @@ function renderRows() {
     }
   }
   $("rows").replaceChildren(frag);
+  wantPeek(peekTarget(t));
+}
+
+/** The video to play in its box: the only selected item, in a box view, if it is a video. */
+function peekTarget(t) {
+  if (!isGrid() || t.selected.size !== 1) return null;
+  const e = t.view[t.cursor];
+  return e && t.selected.has(e.path) && e.kind === "file" && VIDEO_EXTS.has(extOf(e.name)) ? e : null;
 }
 
 function renderStatus() {
@@ -420,17 +470,31 @@ function refreshAll() {
 
 function setMode(m) {
   const t = tab();
+  if (m === mode()) return;
   settings.view.mode = m;
   saveSettings();
+  $("list").scrollLeft = 0;
   renderAll();
   ensureVisible(t, t.cursor);
+}
+
+function toggleInfo() {
+  settings.view.info = !settings.view.info;
+  saveSettings();
+  applyInfo();
+}
+
+function applyInfo() {
+  $("main").classList.toggle("with-info", !!settings.view.info);
+  resetInfo();
+  renderInfo(tab(), sizeCache);
 }
 
 // ---------- zoom (Ctrl + wheel, Ctrl+- / Ctrl+= / Ctrl+0) ----------
 function applyZoomStyle() {
   const m = mode();
   const view = $("view");
-  view.style.setProperty("--row", rowH() + "px");
+  view.style.setProperty("--row", (m === "list" ? metrics("list", zoomOf("list")).row : rowH()) + "px");
   view.style.setProperty("--zt", textScale(m, zoomOf(m)));
 }
 
@@ -464,16 +528,30 @@ function setZoom(z, y = null) {
   if (next === prev) return;
   const list = $("list");
   const at = y ?? list.clientHeight / 2;
-  const before = layoutShape();
-  settings.view.zoom = { ...settings.view.zoom, [m]: next };
-  renderList();
-  list.scrollTop = anchoredScrollTop(list.scrollTop, at, before, layoutShape());
+  if (m === "list") {
+    const b = listMetrics();
+    settings.view.zoom = { ...settings.view.zoom, [m]: next };
+    renderList();
+    const a = listMetrics();
+    list.scrollLeft = anchoredScrollLeft(list.scrollLeft, { perCol: b.perCol, colW: b.w }, { perCol: a.perCol, colW: a.w });
+  } else {
+    const before = layoutShape();
+    settings.view.zoom = { ...settings.view.zoom, [m]: next };
+    renderList();
+    list.scrollTop = anchoredScrollTop(list.scrollTop, at, before, layoutShape());
+  }
   renderRows();
   saveSettings();
   if (Math.round(next * 100) !== Math.round(prev * 100)) toast(`大きさ ${Math.round(next * 100)}%`);
 }
 
 $("view").addEventListener("wheel", (ev) => {
+  if (!ev.ctrlKey && mode() === "list" && Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+    // The list view scrolls sideways: let the plain wheel do that.
+    ev.preventDefault();
+    $("list").scrollLeft += ev.deltaY * (ev.deltaMode === 1 ? 40 : ev.deltaMode === 2 ? $("list").clientWidth : 1);
+    return;
+  }
   if (!ev.ctrlKey) return;
   // Without this the browser would scroll (or zoom the whole page).
   ev.preventDefault();
@@ -487,6 +565,13 @@ $("view").addEventListener("wheel", (ev) => {
 function ensureVisible(t, i) {
   const list = $("list");
   let top, bottom;
+  if (mode() === "list") {
+    const { w, perCol } = listMetrics();
+    const left = Math.floor(i / perCol) * w, right = left + w + 2 * LIST_PAD;
+    if (left < list.scrollLeft) list.scrollLeft = left;
+    else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth;
+    return;
+  }
   if (mode() === "details") { const ROW = rowH(); top = i * ROW; bottom = top + ROW; }
   else { const { h, perRow } = gridMetrics(); top = Math.floor(i / perRow) * h; bottom = top + h + 8; }
   if (top < list.scrollTop) list.scrollTop = top;
@@ -541,9 +626,8 @@ function backgroundMenu(ev) {
     { label: "再読み込み", key: "F5", action: refreshAll },
     "-",
     { header: "表示" },
-    { label: (mode() === "details" ? "● " : "　") + "詳細", key: "Ctrl+Shift+1", action: () => setMode("details") },
-    { label: (mode() === "tiles" ? "● " : "　") + "ボックス", key: "Ctrl+Shift+2", action: () => setMode("tiles") },
-    { label: (mode() === "large" ? "● " : "　") + "大きいボックス", key: "Ctrl+Shift+3", action: () => setMode("large") },
+    ...MODES.map((m, i) => ({ label: (mode() === m.id ? "● " : "　") + m.label, key: `Ctrl+Shift+${i + 1}`, action: () => setMode(m.id) })),
+    { label: (settings.view.info ? "✓ " : "　") + "横に詳細", key: "Alt+P", action: toggleInfo },
     { label: `　大きさを戻す（今 ${Math.round(zoomOf() * 100)}%）`, key: "Ctrl+0", action: () => setZoom(1) },
     "-",
     { label: "このフォルダをサイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, t.path) },
@@ -555,7 +639,7 @@ function backgroundMenu(ev) {
 $("list").addEventListener("scroll", scheduleRows, { passive: true });
 new ResizeObserver(() => { if (mode() !== "details") renderList(); else scheduleRows(); }).observe($("list"));
 
-const itemAt = (target) => target.closest(".row, .tile");
+const itemAt = (target) => target.closest(".row, .tile, .item");
 
 $("rows").addEventListener("mousedown", (ev) => {
   const it = itemAt(ev.target);
@@ -643,7 +727,10 @@ $("reload").onclick = refreshAll;
 $("undo").onclick = undo;
 $("theme").onclick = openAppearance;
 $("pin").onclick = (ev) => { const r = ev.currentTarget.getBoundingClientRect(); pinMenu(r.left, r.bottom + 4, tab().path); };
-for (const b of $("viewmodes").children) b.onclick = () => setMode(b.dataset.mode);
+initVideoPeek(() => scheduleRows());
+addEventListener("blur", stopPeek);
+addEventListener("focus", () => scheduleRows());
+initViewMenu({ getMode: mode, setMode, getInfo: () => !!settings.view.info, toggleInfo });
 
 $("address").addEventListener("keydown", (ev) => {
   if (ev.key === "Enter") { navigate(tab(), ev.target.value.trim()); $("list").focus(); }
@@ -668,7 +755,7 @@ $("search").addEventListener("keydown", (ev) => {
 $("search-clear").onclick = () => { clearSearch(tab()); $("list").focus(); };
 
 document.addEventListener("keydown", (ev) => {
-  if (document.querySelector("dialog[open]")) return;
+  if (document.querySelector("dialog[open]") || isViewMenuOpen()) return;
   const typing = ev.target.tagName === "INPUT";
   const t = tab();
   const ctrl = ev.ctrlKey || ev.metaKey;
@@ -679,7 +766,8 @@ document.addEventListener("keydown", (ev) => {
   if (ctrl && key === "Tab") { handled(); return cycleTab(ev.shiftKey ? -1 : 1); }
   if (ctrl && key.toLowerCase() === "t") { handled(); return newTab(t.path); }
   if (ctrl && key.toLowerCase() === "w") { handled(); return closeTab(t.id); }
-  if (ctrl && ev.shiftKey && /^Digit[1-3]$/.test(ev.code)) { handled(); return setMode(["details", "tiles", "large"][+ev.code.slice(5) - 1]); }
+  if (ctrl && ev.shiftKey && /^Digit[1-4]$/.test(ev.code)) { handled(); closeViewMenu(); return setMode(MODES[+ev.code.slice(5) - 1].id); }
+  if (ev.altKey && !ctrl && ev.code === "KeyP") { handled(); return toggleInfo(); }
   if (ctrl && !ev.shiftKey && /^[1-9]$/.test(key)) { handled(); const i = key === "9" ? state.tabs.length - 1 : +key - 1; if (state.tabs[i]) activate(state.tabs[i].id); return; }
   if (ctrl && key.toLowerCase() === "l") { handled(); return $("address").focus(); }
   if (ctrl && key.toLowerCase() === "f") { handled(); return $("search").focus(); }
@@ -689,21 +777,24 @@ document.addEventListener("keydown", (ev) => {
   if (ctrl && !typing && (key === "0" || ev.code === "Numpad0")) { handled(); return setZoom(1); }
   if (typing) return;
 
-  const grid = mode() !== "details";
+  const grid = isGrid();
+  const flow = mode() === "list";
   const perRow = grid ? gridMetrics().perRow : 1;
+  const perCol = flow ? listMetrics().perCol : 0;
   if (ev.altKey && key === "ArrowLeft") { handled(); return $("back").onclick(); }
   if (ev.altKey && key === "ArrowRight") { handled(); return $("forward").onclick(); }
   if ((ev.altKey && key === "ArrowUp") || key === "Backspace") { handled(); return $("up").onclick(); }
   if (key === "Escape" && (t.filter || t.search)) { handled(); return clearSearch(t); }
   if (key === "ArrowDown") { handled(); return setCursor(t, t.cursor + perRow, { extend: ev.shiftKey }); }
   if (key === "ArrowUp") { handled(); return setCursor(t, t.cursor - perRow, { extend: ev.shiftKey }); }
-  if (grid && key === "ArrowRight") { handled(); return setCursor(t, t.cursor + 1, { extend: ev.shiftKey }); }
-  if (grid && key === "ArrowLeft") { handled(); return setCursor(t, t.cursor - 1, { extend: ev.shiftKey }); }
+  if ((grid || flow) && key === "ArrowRight") { handled(); return setCursor(t, t.cursor + (flow ? perCol : 1), { extend: ev.shiftKey }); }
+  if ((grid || flow) && key === "ArrowLeft") { handled(); return setCursor(t, t.cursor - (flow ? perCol : 1), { extend: ev.shiftKey }); }
   if (key === "Home") { handled(); return setCursor(t, 0, { extend: ev.shiftKey }); }
   if (key === "End") { handled(); return setCursor(t, t.view.length - 1, { extend: ev.shiftKey }); }
   if (key === "PageDown" || key === "PageUp") {
     handled();
-    const page = grid ? perRow * Math.max(1, Math.floor($("list").clientHeight / gridMetrics().h)) : Math.max(1, Math.floor($("list").clientHeight / rowH()) - 1);
+    const page = flow ? perCol * Math.max(1, Math.floor($("list").clientWidth / listMetrics().w))
+      : grid ? perRow * Math.max(1, Math.floor($("list").clientHeight / gridMetrics().h)) : Math.max(1, Math.floor($("list").clientHeight / rowH()) - 1);
     return setCursor(t, t.cursor + (key === "PageDown" ? page : -page), { extend: ev.shiftKey });
   }
   if (key === "Enter") { handled(); return openEntry(t, cursorEntry(t)); }
@@ -718,6 +809,7 @@ document.addEventListener("keydown", (ev) => {
 (async () => {
   await loadSettings();
   applyLook();
+  $("main").classList.toggle("with-info", !!settings.view.info);
   const places = await invoke("places");
   initSidebar(places, {
     navigate: (p) => navigate(tab(), p),

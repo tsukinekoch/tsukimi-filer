@@ -26,11 +26,7 @@
     <button id="reload" title="再読み込み (F5)">⟳</button>
     <input id="address" spellcheck="false" autocomplete="off" title="アドレス (Ctrl+L)">
     <button id="pin" title="このフォルダをサイドバーに追加">☆</button>
-    <div id="viewmodes" role="radiogroup" title="表示の切り替え (Ctrl+Shift+1〜3)">
-      <button data-mode="details" title="詳細 (Ctrl+Shift+1)">☰</button>
-      <button data-mode="tiles" title="ボックス (Ctrl+Shift+2)">▦</button>
-      <button data-mode="large" title="大きいボックス (Ctrl+Shift+3)">⬚</button>
-    </div>
+    <button id="viewmode" aria-haspopup="menu" title="表示"><span class="pic"></span><span class="caret">▾</span></button>
     <div id="searchbox">
       <input id="search" spellcheck="false" autocomplete="off" placeholder="検索（Enterでサブフォルダも）" title="検索 (Ctrl+F)">
       <button id="search-clear" title="検索をやめる (Esc)" hidden>✕</button>
@@ -49,10 +45,12 @@
       <div id="list" tabindex="0"><div id="spacer"></div><div id="rows"></div></div>
       <div id="message" hidden></div>
     </section>
+    <aside id="info"></aside>
   </div>
   <div id="status"></div>
   <div id="toast" hidden></div>
   <div id="menu" hidden></div>
+  <div id="viewpop" role="menu" hidden></div>
   <dialog id="ask">
     <form method="dialog">
       <label id="ask-label"></label>
