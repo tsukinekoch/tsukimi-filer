@@ -48,7 +48,14 @@ const sizeCache = new Map(); // folder path -> DirSize | null
 const sizeQueue = [];
 let sizeRunning = 0;
 
-const tab = () => state.tabs.find((t) => t.id === state.active);
+// The tab on screen. If the one marked current is gone (closed while a
+// late click or callback still named it), the first tab takes its place.
+const tab = () => {
+  const t = state.tabs.find((x) => x.id === state.active);
+  if (t || !state.tabs.length) return t;
+  state.active = state.tabs[0].id;
+  return state.tabs[0];
+};
 // Each tab (and so each board panel) keeps its own look: view mode, zoom,
 // sort and grouping. A change also becomes the default for new tabs.
 // `lookTab` lets the still pictures of board panels draw with their tab's look.
@@ -107,6 +114,7 @@ function closeTab(id) {
 }
 
 function activate(id) {
+  if (!state.tabs.some((t) => t.id === id)) return; // closed in the meantime
   const cur = tab();
   if (cur) cur.scrollTop = $("list").scrollTop;
   state.active = id;
@@ -377,6 +385,7 @@ function gridMetrics(width = $("list").clientWidth) {
 
 // ---------- rendering ----------
 function renderAll() {
+  if (!tab()) return; // before the first tab exists
   renderTabs(); renderToolbar(); renderSidebar(); renderList(); renderStatus();
   updatePreview(cursorEntry(tab()));
 }
@@ -573,7 +582,7 @@ let rowsScheduled = false;
 function scheduleRows() {
   if (rowsScheduled) return;
   rowsScheduled = true;
-  requestAnimationFrame(() => { rowsScheduled = false; renderRows(); renderStatus(); updatePreview(cursorEntry(tab())); });
+  requestAnimationFrame(() => { rowsScheduled = false; if (!tab()) return; renderRows(); renderStatus(); updatePreview(cursorEntry(tab())); });
 }
 
 function nameCell(e, cls) {

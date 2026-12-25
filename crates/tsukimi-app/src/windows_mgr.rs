@@ -78,8 +78,27 @@ pub fn open_window(app: &AppHandle, path: Option<&str>) -> tauri::Result<()> {
         b = b.additional_browser_args(&args);
     }
     let w = b.build()?;
+    fit_to_work_area(&w);
     let _ = w.set_focus();
     Ok(())
+}
+
+/// Keep the whole window off the taskbar: with display scaling the default
+/// size, placed where Windows cascades it, can run past the screen's bottom.
+fn fit_to_work_area(w: &tauri::WebviewWindow) {
+    let (Ok(Some(m)), Ok(pos), Ok(outer), Ok(inner)) = (w.current_monitor(), w.outer_position(), w.outer_size(), w.inner_size()) else { return };
+    let a = m.work_area();
+    let (ax, ay, aw, ah) = (a.position.x, a.position.y, a.size.width as i32, a.size.height as i32);
+    let (ow, oh) = (outer.width as i32, outer.height as i32);
+    let (nw, nh) = (ow.min(aw), oh.min(ah));
+    let nx = pos.x.min(ax + aw - nw).max(ax);
+    let ny = pos.y.min(ay + ah - nh).max(ay);
+    if (nw, nh) != (ow, oh) {
+        let _ = w.set_size(tauri::PhysicalSize::new((inner.width as i32 - (ow - nw)).max(1) as u32, (inner.height as i32 - (oh - nh)).max(1) as u32));
+    }
+    if (nx, ny) != (pos.x, pos.y) {
+        let _ = w.set_position(tauri::PhysicalPosition::new(nx, ny));
+    }
 }
 
 /// settings.json `system.gpu` (on unless set to false). Read when a window
