@@ -208,7 +208,7 @@ mod imp {
                 // of the name and does not take WM_SETTEXT.
                 "type" => match name_box(d) {
                     Some(e) => unsafe {
-                        SendMessageW(e, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+                        SendMessageW(e, 0x00B1 /* EM_SETSEL */, Some(WPARAM(0)), Some(LPARAM(-1)));
                         SendMessageW(e, WM_CLEAR, None, None);
                         for ch in arg.encode_utf16() { SendMessageW(e, WM_CHAR, Some(WPARAM(ch as usize)), Some(LPARAM(1))); }
                         println!("TYPE {arg:?}");
