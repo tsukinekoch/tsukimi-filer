@@ -691,8 +691,10 @@ dialog::-webkit-scrollbar-track { margin: var(--r-l) 0; }
 .panel.locked .panel-grip { display: none; }
 .panel-lock.nudge { animation: lock-nudge .45s ease; }
 @keyframes lock-nudge { 0%, 100% { transform: none; } 25% { transform: translateX(-2px); color: var(--accent); } 75% { transform: translateX(2px); color: var(--accent); } }
-.sub-cards { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; color: var(--muted); }
-.sub-cards .ti { width: 14px; height: 14px; }
+/* A board card in the second row: a tab with its file's icon. */
+.sub-tabs .card-tab { flex-basis: 170px; width: 170px; }
+.sub-tabs .card-tab > svg, .sub-tabs .card-tab > .ficon, .sub-tabs .card-tab > img { flex: none; width: 16px; height: 16px; }
+.card.flash { box-shadow: 0 0 0 3px var(--accent); transition: box-shadow .2s; }
 /* 重ねる: the box sits on the text's middle. */
 .sub-tools label.check { display: inline-flex; align-items: center; gap: 4px; }
 .sub-tools label.check input { margin: 0; }

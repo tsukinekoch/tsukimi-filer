@@ -82,9 +82,7 @@ export function subStrip(tabEl) {
   row.style.setProperty("--g", g.color);
   const saved = g.savedId && savedList().some((x) => x.id === g.savedId);
   row.replaceChildren(
-    el("div", { class: "sub-tabs" }, ...membersOf(g).map((t) => decorate(tabEl(t), t)),
-      // Cards live on the board; in the tabs view they are one button away.
-      g.mode !== "board" && g.cards.length ? el("button", { class: "sub-cards", title: "札", onclick: (ev) => cardsMenu(ev, g) }, uiIcon("board"), `札 ${g.cards.length}`) : null),
+    el("div", { class: "sub-tabs" }, ...membersOf(g).map((t) => decorate(tabEl(t), t)), ...g.cards.map((c) => cardTab(g, c))),
     el("div", { class: "sub-tools" },
       g.mode === "board" ? el("label", { class: "check", title: "オフにすると、動かした窓がぶつかった窓を押しのける" }, el("input", { type: "checkbox", checked: g.overlap, onchange: (ev) => {
         g.overlap = ev.target.checked;
@@ -95,6 +93,44 @@ export function subStrip(tabEl) {
         uiIcon(g.mode === "board" ? "tabs" : "board"), g.mode === "board" ? "タブで表示" : "ボードで表示"),
       el("button", { class: saved && unsaved(g) ? "save-dirty" : "", title: saved ? "保存したグループを今の形で上書き" : "このグループを保存", onclick: () => (saved ? overwrite(g) : saveGroup(g)) },
         saved ? "上書き保存" : "保存")));
+}
+
+/**
+ * A card in the second row, after the tabs, so the count matches. On the
+ * board a press brings the card to the front and into view; in the tabs
+ * view it opens the file (a folder as a tab). × takes the card off the
+ * board; the file stays.
+ */
+function cardTab(g, c) {
+  const name = h.baseName(c.path) || c.path;
+  const isFile = cardKind(c) === "file";
+  const e = el("div", { class: "tab card-tab" + (c.locked ? " locked" : ""), title: c.path },
+    isFile ? iconFor({ kind: "file", name, path: c.path }) : folderIcon(),
+    el("span", { class: "title" }, name),
+    c.locked ? el("span", { class: "lock" }, uiIcon("lock"))
+      : el("button", { class: "close", title: "はがす", onclick: (ev) => { ev.stopPropagation(); unpin(g, c); } }, uiIcon("close")));
+  e.onclick = () => (g.mode === "board" ? showCard(g, c) : openCard(g, c));
+  return e;
+}
+
+function unpin(g, c) {
+  g.cards = g.cards.filter((x) => x !== c);
+  delete g.layout[c.id];
+  if (g.mode === "board") drawBoard(g);
+  h.renderAll();
+}
+
+function showCard(g, c) {
+  const r = g.layout[c.id];
+  if (!r) return;
+  r.z = g.z++;
+  const sc = scroller();
+  sc.scrollLeft = r.w <= sc.clientWidth ? r.x + r.w / 2 - sc.clientWidth / 2 : r.x - GAP;
+  sc.scrollTop = r.h <= sc.clientHeight ? r.y + r.h / 2 - sc.clientHeight / 2 : r.y - GAP;
+  drawBoard(g);
+  const n = $("board")?.querySelector(`.card[data-key="${c.id}"]`);
+  n?.classList.add("flash");
+  setTimeout(() => n?.classList.remove("flash"), 600);
 }
 
 function decorate(e, t) {
@@ -525,7 +561,7 @@ function card(g, c) {
     isFile && dot > 0 ? el("span", { class: "panel-title card-name" }, el("span", { class: "stem" }, name.slice(0, dot)), el("span", { class: "ext" }, name.slice(dot)))
       : el("span", { class: "panel-title card-name" }, name),
     el("button", { class: "panel-lock" + (c.locked ? " on" : ""), title: c.locked ? "ロックを外す" : "ロック", onclick: (ev) => { ev.stopPropagation(); c.locked = !c.locked; drawBoard(g); h.renderAll(); } }, uiIcon(c.locked ? "lock" : "unlock")),
-    el("button", { class: "panel-close", title: c.locked ? "ロック中" : "はがす", disabled: !!c.locked, onclick: (ev) => { ev.stopPropagation(); g.cards = g.cards.filter((x) => x !== c); delete g.layout[c.id]; drawBoard(g); h.renderAll(); } }, uiIcon("close")));
+    el("button", { class: "panel-close", title: c.locked ? "ロック中" : "はがす", disabled: !!c.locked, onclick: (ev) => { ev.stopPropagation(); unpin(g, c); } }, uiIcon("close")));
   const node = el("div", { class: "card" + (isFile ? " file" : "") + (isImage ? " image" : "") + (c.locked ? " locked" : ""), dataset: { key: c.id }, title: c.path },
     head, cardBody(c));
   place(node, r);
@@ -534,11 +570,6 @@ function card(g, c) {
   head.onpointerdown = (ev) => { if (!ev.target.closest("button")) moveStart(ev, g, c.id, node, "move"); };
   node.ondblclick = (ev) => { if (!ev.target.closest("button")) openCard(g, c); };
   return node;
-}
-
-function cardsMenu(ev, g) {
-  const r = ev.currentTarget.getBoundingClientRect();
-  showMenu(r.left, r.bottom + 4, g.cards.map((c) => ({ label: h.baseName(c.path) || c.path, action: () => openCard(g, c) })));
 }
 
 function openCard(g, c) {
