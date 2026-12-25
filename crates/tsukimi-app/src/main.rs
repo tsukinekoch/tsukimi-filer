@@ -521,6 +521,22 @@ async fn path_kinds(paths: Vec<PathBuf>) -> Vec<PathKind> {
         .unwrap_or_else(|| (0..n).map(|_| PathKind { kind: None, target: None }).collect())
 }
 
+#[derive(serde::Serialize)]
+struct LinkInfo {
+    target: PathBuf,
+    dir: bool,
+}
+
+/// Where shortcuts point, from the shortcut files alone (never the target).
+#[tauri::command]
+async fn link_info(paths: Vec<PathBuf>) -> Vec<Option<LinkInfo>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        winplaces::link_details(paths).into_iter().map(|x| x.map(|(target, dir)| LinkInfo { target, dir })).collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
 #[tauri::command]
 fn running_jobs(state: State<'_, AppState>) -> usize {
     state.jobs.running()
@@ -889,6 +905,7 @@ fn main() {
             redo_entry,
             paths_exist,
             ai_clients,
+            link_info,
             history,
             delete_permanently,
             recycle,

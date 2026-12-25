@@ -256,6 +256,20 @@ try {
     if (hidden) throw new Error(`${hidden} of 4 points of the menu are covered`);
   });
 
+  await check("a board panel follows the pointer while it is dragged", async () => {
+    const panel = page.locator("#board .board-canvas > .panel").first();
+    const head = await panel.locator(".panel-title").boundingBox();
+    const at = () => panel.evaluate((n) => n.getBoundingClientRect().left);
+    const x0 = await at();
+    await page.mouse.move(head.x + 20, head.y + head.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(head.x + 20 + i * 15, head.y + head.height / 2 + i * 6);
+    const mid = await at();
+    await page.keyboard.press("Escape"); // back to where it was
+    await page.mouse.up();
+    if (mid - x0 < 60) throw new Error(`panel drawn at ${x0} -> ${mid} while dragged 120px`);
+  });
+
   await check("a group can be saved", async () => {
     await page.locator("#subtabs button", { hasText: "保存" }).click();
     await page.locator("#ask[open] #ask-input").fill("e2e group");

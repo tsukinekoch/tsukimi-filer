@@ -33,10 +33,19 @@ function svg(markup) {
   return s;
 }
 
-export function folderIcon() {
+export function folderIcon({ link = false } = {}) {
   return svg(`<path class="folder-back" d="M3 8.5A2.5 2.5 0 0 1 5.5 6h6.2l2.6 2.6H26.5A2.5 2.5 0 0 1 29 11.1V24a2.5 2.5 0 0 1-2.5 2.5h-21A2.5 2.5 0 0 1 3 24z"/>
-    <path class="folder-front" d="M3 12.5A2 2 0 0 1 5 10.5h22a2 2 0 0 1 2 2V24a2.5 2.5 0 0 1-2.5 2.5h-21A2.5 2.5 0 0 1 3 24z"/>`);
+    <path class="folder-front" d="M3 12.5A2 2 0 0 1 5 10.5h22a2 2 0 0 1 2 2V24a2.5 2.5 0 0 1-2.5 2.5h-21A2.5 2.5 0 0 1 3 24z"/>
+    ${link ? `<rect class="link-bg" x="17" y="15" width="11" height="10" rx="2"/><path class="link" d="M20 22l5-5m0 0h-4m4 0v4"/>` : ""}`);
 }
+
+// ---------- shortcuts (.lnk / .url) ----------
+// Where each shortcut points, read from the shortcut file (see link_info).
+// undefined: not asked yet, null: could not be read.
+const links = new Map();
+export const isLink = (e) => e?.kind === "file" && /\.(lnk|url)$/i.test(e.name ?? e.path ?? "");
+export const linkInfo = (path) => links.get(path);
+export function setLinkInfo(path, info) { links.set(path, info); }
 
 export function fileIcon(ext, { link = false } = {}) {
   const group = groupOf(ext);
@@ -51,6 +60,13 @@ export function fileIcon(ext, { link = false } = {}) {
 
 export function iconFor(entry) {
   if (entry.kind === "dir") return folderIcon();
+  if (isLink(entry)) {
+    // The icon of what it points to, with the shortcut arrow.
+    const info = entry.path ? links.get(entry.path) : undefined;
+    if (info?.dir) return folderIcon({ link: true });
+    if (info?.target) return fileIcon(extOf(info.target.split(/[\\/]/).pop()), { link: true });
+    return fileIcon(extOf(entry.name ?? ""), { link: true });
+  }
   return fileIcon(entry.kind === "symlink" ? "" : extOf(entry.name), { link: entry.kind === "symlink" });
 }
 

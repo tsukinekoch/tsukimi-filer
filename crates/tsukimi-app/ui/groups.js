@@ -430,6 +430,8 @@ function card(g, c) {
   const dot = name.lastIndexOf(".");
   const isFile = cardKind(c) === "file";
   const isImage = isFile && IMAGE_EXTS.has(extOf(name));
+  // Image cards pinned before they had thumbnails were one line high.
+  if (isImage && r.h < 100) { r.h = 120; r.w = Math.max(r.w, 200); }
   const node = el("div", { class: "card" + (isFile ? " file" : "") + (isImage ? " image" : "") + (c.locked ? " locked" : ""), dataset: { key: c.id }, title: c.path },
     cardFace(c),
     // The extension stays visible when a long name is cut.
@@ -510,7 +512,7 @@ function moveStart(ev, g, key, node, kind) {
   const start = { x: ev.clientX, y: ev.clientY };
   const before = structuredClone(g.layout);
   const r0 = { ...g.layout[key] };
-  const nodes = () => Object.fromEntries([...$("board").querySelectorAll("[data-key]")].map((n) => [n.dataset.key, n]));
+  const nodes = () => Object.fromEntries([...$("board").querySelectorAll(".board-canvas > [data-key]")].map((n) => [n.dataset.key, n]));
   const move = (e) => {
     const dx = e.clientX - start.x, dy = e.clientY - start.y;
     const card = key.startsWith("c");

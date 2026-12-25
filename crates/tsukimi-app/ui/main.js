@@ -13,7 +13,7 @@ import {
   $, el, invoke, convertFileSrc, parentOf, join, baseName, crumbsOf, isVirtual, VIRTUAL, homeCategory, fmtSize, fmtDate, toast, ask,
   showMenu, settings, loadSettings, saveSettings, followSettings,
 } from "./common.js";
-import { iconFor, extOf, IMAGE_EXTS, uiIcon } from "./icons.js";
+import { iconFor, extOf, IMAGE_EXTS, uiIcon, isLink, linkInfo, setLinkInfo } from "./icons.js";
 import { initSidebar, renderSidebar, pinMenu, setPlaces, mapNetworkDrive } from "./sidebar.js";
 import { beginDrag, registerDropZone, dropMode, modeLabel, initExternalDrops } from "./dnd.js";
 import { applyLook, setBackgroundImage } from "./appearance.js";
@@ -534,6 +534,8 @@ function nameCell(e, cls) {
   // Extension in its own span so it can have its own color.
   if (e.kind === "dir") return el("div", { class: cls }, el("span", { class: "stem" }, e.name));
   const dot = e.name.lastIndexOf(".");
+  // Like Explorer, shortcuts show without .lnk / .url.
+  if (isLink(e)) return el("div", { class: cls }, el("span", { class: "stem" }, e.name.slice(0, dot)));
   return el("div", { class: cls },
     el("span", { class: "stem" }, dot > 0 ? e.name.slice(0, dot) : e.name),
     dot > 0 ? el("span", { class: "ext" }, e.name.slice(dot)) : null);
@@ -571,7 +573,7 @@ function thumbFor(e) {
   const ext = extOf(e.name);
   const isImage = e.kind === "file" && IMAGE_EXTS.has(ext);
   const size = mode() === "large" ? 256 : 128;
-  const src = e.kind !== "file" ? null
+  const src = e.kind !== "file" || isLink(e) ? null
     : SHELL_THUMBS ? convertFileSrc(e.path, "thumb") + "?s=" + Math.round(size * devicePixelRatio)
     : isImage ? convertFileSrc(e.path) : null;
   if (!src) return el("div", { class: "thumb" }, iconFor(e));
@@ -597,6 +599,19 @@ function renderRows() {
   const cols = mode() === "details" ? columns(t).map((c) => c[0]) : null;
   for (let i = first; i < last; i++) frag.append(itemNode(t, t.view[i], i, L, cols));
   $("rows").replaceChildren(frag);
+  askLinks(t.view.slice(first, last));
+}
+
+// Shortcuts on screen: where they point is read from the files in one go,
+// then the rows are drawn again with the target's icon.
+let linkAsk = null;
+function askLinks(entries) {
+  const want = entries.filter((e) => isLink(e) && /\.lnk$/i.test(e.name) && linkInfo(e.path) === undefined).map((e) => e.path);
+  if (!want.length || linkAsk) return;
+  for (const p of want) setLinkInfo(p, null);
+  linkAsk = invoke("link_info", { paths: want }).then((r) => {
+    want.forEach((p, i) => setLinkInfo(p, r?.[i] ?? null));
+  }).catch(() => {}).finally(() => { linkAsk = null; scheduleRows(); });
 }
 
 function renderStatus() {
@@ -629,6 +644,7 @@ function targets(t) {
 function openEntry(t, e) {
   if (!e) return;
   if (e.kind === "dir") navigate(t, e.path);
+  else if (isLink(e) && linkInfo(e.path)?.dir) navigate(t, linkInfo(e.path).target);
   else invoke("open_path", { path: e.path }).catch((err) => toast("開けなかった: " + err));
 }
 
@@ -649,7 +665,10 @@ async function renameItems() {
     return openBatchRename(items, t.search ? items : t.entries, [...parents][0], refreshAll);
   }
   const e = items[0];
-  const name = await ask("新しい名前", e.name, "変更");
+  // A shortcut is renamed without its hidden .lnk / .url, which is kept.
+  const hiddenExt = isLink(e) ? e.name.slice(e.name.lastIndexOf(".")) : "";
+  const typed = await ask("新しい名前", hiddenExt ? e.name.slice(0, -hiddenExt.length) : e.name, "変更");
+  const name = typed && hiddenExt && !typed.toLowerCase().endsWith(hiddenExt.toLowerCase()) ? typed + hiddenExt : typed;
   if (!name || name === e.name) return;
   try { await invoke("rename", { path: e.path, newName: name }); }
   catch (err) {
@@ -1561,6 +1580,7 @@ function showTip(e, x, y) {
   tipEl.replaceChildren(...[
     el("div", { class: "tip-name" }, e.name),
     line("種類", typeName(e)),
+    isLink(e) && linkInfo(e.path)?.target ? line("リンク先", linkInfo(e.path).target) : null,
     e.kind === "dir" && sizeCache.get(e.path) === undefined ? null : line("サイズ", sizeText(e).text),
     isImage ? dims : null,
     line("更新日時", fmtDate(e.modified_unix_ms)),

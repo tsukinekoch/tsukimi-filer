@@ -673,8 +673,8 @@ dialog::-webkit-scrollbar-track { margin: var(--r-l) 0; }
 .size-edge.ne { top: -3px; right: -3px; cursor: nesw-resize; } .size-edge.sw { bottom: -3px; left: -3px; cursor: nesw-resize; }
 .size-edge.nw { top: -3px; left: -3px; cursor: nwse-resize; } .size-edge.se { bottom: -3px; right: -3px; cursor: nwse-resize; }
 .panel.locked .size-edge, .card.locked .size-edge { display: none; }
-.snap-guide { position: absolute; z-index: 9999; pointer-events: none; background: var(--accent); opacity: .7; }
-.snap-guide.x { width: 1px; } .snap-guide.y { height: 1px; }
+.snap-guide { position: absolute; z-index: 9999; pointer-events: none; background: var(--accent); }
+.snap-guide.x { width: 2px; margin-left: -1px; } .snap-guide.y { height: 2px; margin-top: -1px; }
 /* Overview map of a board bigger than the view. Faint until pointed at. */
 .board-map { position: absolute; right: 22px; bottom: 22px; z-index: 20; background: color-mix(in srgb, var(--panel-bg) 85%, transparent); border: 1px solid var(--border); border-radius: var(--r-s); box-shadow: 0 4px 12px rgb(0 0 0 / .25); opacity: .6; transition: opacity .15s; cursor: pointer; overflow: hidden; }
 .board-map:hover { opacity: 1; }
@@ -797,3 +797,4 @@ dialog.tour { width: min(460px, 92vw); }
 .tour-copy { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: var(--r-m); background: var(--bg); border: 1px solid var(--border); margin: 8px 0; }
 .tour-copy span { flex: 1; }
 .tour-wait { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-cap); margin: 10px 0 4px; }
+.icon .link-bg { fill: var(--bg); stroke: var(--accent); stroke-width: 1.2; }

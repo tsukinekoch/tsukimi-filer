@@ -212,6 +212,49 @@ mod imp {
         out
     }
 
+    /// Where each .lnk points and whether that was a folder, read from the
+    /// shortcut itself: the target is not touched, so a sleeping network
+    /// drive cannot hold the caller.
+    pub fn link_details(links: Vec<PathBuf>) -> Vec<Option<(PathBuf, bool)>> {
+        use windows::core::Interface;
+        use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, WIN32_FIND_DATAW};
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ,
+        };
+        use windows::Win32::UI::Shell::{IShellLinkW, ShellLink, SLGP_RAWPATH};
+        let n = links.len();
+        std::thread::spawn(move || unsafe {
+            let mut out = vec![None; links.len()];
+            if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
+                return out;
+            }
+            if let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER) {
+                if let Ok(file) = link.cast::<IPersistFile>() {
+                    for (i, p) in links.iter().enumerate() {
+                        let w: Vec<u16> = p.as_os_str().encode_wide().chain(Some(0)).collect();
+                        if file.Load(PCWSTR(w.as_ptr()), STGM_READ).is_err() {
+                            continue;
+                        }
+                        let mut buf = [0u16; 1024];
+                        let mut fd = WIN32_FIND_DATAW::default();
+                        if link.GetPath(&mut buf, &mut fd, SLGP_RAWPATH.0 as u32).is_err() {
+                            continue;
+                        }
+                        let n = buf.iter().position(|&c| c == 0).unwrap_or(0);
+                        if n > 0 {
+                            let dir = fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
+                            out[i] = Some((PathBuf::from(String::from_utf16_lossy(&buf[..n])), dir));
+                        }
+                    }
+                }
+            }
+            CoUninitialize();
+            out
+        })
+        .join()
+        .unwrap_or_else(|_| vec![None; n])
+    }
+
     /// Where each .lnk points (None when it cannot be read). Runs on its
     /// own COM thread.
     pub fn link_targets(links: Vec<PathBuf>) -> Vec<Option<PathBuf>> {
@@ -278,6 +321,10 @@ mod imp {
     pub fn recent(_: usize) -> Vec<PathBuf> {
         Vec::new()
     }
+    pub fn link_details(links: Vec<PathBuf>) -> Vec<Option<(PathBuf, bool)>> {
+        links.iter().map(|p| std::fs::read_link(p).ok().map(|t| { let d = t.is_dir(); (t, d) })).collect()
+    }
+
     pub fn link_targets(links: Vec<PathBuf>) -> Vec<Option<PathBuf>> {
         vec![None; links.len()]
     }

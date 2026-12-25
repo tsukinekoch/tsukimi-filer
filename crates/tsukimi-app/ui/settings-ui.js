@@ -10,12 +10,14 @@ import { renderAbout } from "./update-ui.js";
 import { renderAi, openTour } from "./ai-ui.js";
 
 const IS_WINDOWS = navigator.userAgent.includes("Windows");
+const AI_PAGE = localStorage.getItem("tsukimi.dev.aiPage") === "1";
 
 const SECTIONS = [
   ["look", "見た目"],
   ["files", "ファイルの操作"],
   ["keys", "ショートカット"],
-  ["ai", "AI 連携"],
+  // Not finished yet: shown only in development builds.
+  ...(AI_PAGE ? [["ai", "AI 連携"]] : []),
   ...(IS_WINDOWS ? [["system", "Windows との連携"]] : [["system", "常駐と起動"]]),
   ["about", "バージョンと更新"],
 ];
