@@ -704,7 +704,9 @@ dialog.history .ld-body { padding: 0; display: flex; }
 .h-time { width: 44px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; font-size: var(--fs-cap); }
 .ld-body .h-btn { height: 26px; padding: 0 10px; width: 176px; flex: none; opacity: 0; }
 .h-btn-space { width: 176px; flex: none; }
-.h-row:hover .h-btn, .h-row.picked .h-btn { opacity: 1; }
+.h-row:hover .h-btn { opacity: 1; }
+/* The picked row's button lives in the details. */
+.h-row.picked .h-btn { visibility: hidden; }
 .hd { width: 360px; flex: none; border-left: 1px solid var(--border); overflow: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
 .hd-title { display: flex; gap: 8px; align-items: flex-start; font-size: var(--fs-title); font-weight: 600; line-height: 1.4; word-break: break-all; }
 .hd-title .ti { width: 20px; height: 20px; flex: none; margin-top: 2px; color: var(--muted); }
@@ -724,9 +726,10 @@ dialog.history .ld-body { padding: 0; display: flex; }
 .hd-t { display: inline-block; width: 92px; font-variant-numeric: tabular-nums; }
 .hd-more { color: var(--muted); font-size: var(--fs-cap); }
 .hd-act { margin-top: auto; display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
-.hd-why { color: var(--muted); font-size: var(--fs-cap); }
+.hd-why { display: flex; gap: 6px; align-items: flex-start; padding: 8px 10px; border-radius: var(--r-m); background: color-mix(in srgb, var(--danger, #e5484d) 14%, transparent); color: var(--text); font-weight: 600; }
+.hd-why .ti { width: 16px; height: 16px; flex: none; color: var(--danger, #e5484d); margin-top: 1px; }
 .hd-why:empty { display: none; }
-.ld-body .hd-act button.primary:disabled { opacity: .45; cursor: default; }
+.ld-body .hd-act button.primary:disabled { background: var(--bg); color: var(--muted); border: 1px dashed var(--border); font-weight: 400; cursor: not-allowed; }
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--r-m); overflow: hidden; }
 .ld-tools .seg button { border: 0; border-radius: 0; height: 26px; background: none; color: var(--muted); }
 .ld-tools .seg button.on { background: var(--sel); color: var(--sel-text); }

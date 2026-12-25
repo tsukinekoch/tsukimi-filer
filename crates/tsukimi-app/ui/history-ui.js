@@ -224,7 +224,7 @@ export async function openHistory({ onChange, navigate }) {
       size.textContent = got.length ? fmtSize(got.reduce((n, x) => n + x.bytes, 0)) + (now.length > 50 ? " 以上" : "") : "—";
     });
     blocker(c).then((reason) => {
-      why.textContent = reason ?? "";
+      why.replaceChildren(...(reason ? [uiIcon("erase"), el("span", {}, reason)] : []));
       if (btn) btn.disabled = !!reason;
     });
     return pane;
