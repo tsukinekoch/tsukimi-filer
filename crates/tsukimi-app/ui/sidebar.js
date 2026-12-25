@@ -170,6 +170,8 @@ function networkMenu(ev, p) {
 
 export function renderSidebar() {
   queueMicrotask(() => hooks.sidebarChanged?.());
+  // Heading style being chosen (A text, B band, C box); B until decided.
+  document.body.dataset.sbhead = settings.view.sbHead ?? "b";
   const current = hooks.currentPath();
   $("categories").replaceChildren(...allCats().map((cat) => {
     const isLoose = cat.id === LOOSE;

@@ -849,3 +849,13 @@ dialog.tour { width: min(460px, 92vw); }
 #new-tab, #tabbar > button { margin-left: 4px; }
 .tab.join-group { border: 2.5px solid var(--g); background: color-mix(in srgb, var(--g) 18%, transparent); color: var(--text); }
 .tab.join-group .gcount { background: var(--g); color: #1d1f27; }
+/* Sidebar strength: headings strong, entries middle, add buttons weak. */
+.category-head { color: var(--text); font-size: 13px; font-weight: 700; }
+.category-head .tw { color: var(--muted); }
+.add-row, #add-category { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-cap); height: 26px; padding: 0 8px; }
+.add-row .ti, #add-category .ti { width: 12px; height: 12px; }
+/* B: a faint band under the heading, with an accent edge (selection is a full fill, no edge). */
+body[data-sbhead="b"] .category-head { background: color-mix(in srgb, var(--accent) 9%, transparent); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 70%, transparent); border-radius: var(--r-s); margin-bottom: 2px; }
+body[data-sbhead="b"] .category-head:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+/* C: each category with its entries in one box. */
+body[data-sbhead="c"] .category { background: color-mix(in srgb, var(--panel) 55%, transparent); border: 1px solid var(--border); border-radius: var(--r-l); padding: 2px 2px 4px; margin-bottom: 10px; }
