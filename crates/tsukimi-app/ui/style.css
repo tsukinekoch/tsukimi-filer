@@ -213,7 +213,7 @@ dialog input:focus, dialog select:focus { outline: 2px solid var(--accent); outl
 .row .location { color: var(--muted); }
 
 /* ---- context menu ---- */
-#menu { position: fixed; z-index: 10; min-width: 200px; padding: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-l); box-shadow: 0 8px 24px #0005; }
+#menu { position: fixed; z-index: 1000; min-width: 200px; padding: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-l); box-shadow: 0 8px 24px #0005; }
 #menu[hidden] { display: none; }
 #menu button { display: flex; justify-content: space-between; gap: 20px; width: 100%; text-align: left; padding: 0 10px; }
 #menu button .key { color: var(--muted); font-size: var(--fs-cap); }
@@ -382,7 +382,7 @@ button.primary.danger:hover { background: color-mix(in srgb, var(--danger) 85%, 
 dialog menu button.primary:disabled { background: var(--accent); }
 
 /* ---- drag and drop ---- */
-#drag-ghost { position: fixed; left: 0; top: 0; z-index: 20; pointer-events: none; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+#drag-ghost { position: fixed; left: 0; top: 0; z-index: 1300; pointer-events: none; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .dg-label { padding: 5px 10px; border-radius: var(--r-l); background: var(--accent); color: #1d1f27; font-size: var(--fs-body); font-weight: 600; white-space: nowrap; box-shadow: 0 4px 14px #0005; }
 #drag-ghost.nodrop .dg-label { background: var(--panel); color: var(--muted); border: 1px solid var(--border); }
 /* What is being dragged follows the pointer, like in Explorer. */
@@ -503,7 +503,7 @@ dialog.keys .ld-body button.key-chip, .key-chip { height: 24px; padding: 0 10px;
 dialog.keys td.keys-reset button { height: 24px; padding: 0 8px; font-size: var(--fs-cap); }
 dialog.keys td.keys-reset { width: 64px; min-width: 64px; padding-left: 0; }
 dialog:focus, dialog:focus-visible { outline: none; }
-#toast { display: flex; align-items: center; gap: 12px; z-index: 30; }
+#toast { display: flex; align-items: center; gap: 12px; z-index: 1100; }
 #toast[hidden] { display: none; }
 #toast button { height: 24px; min-width: 0; padding: 0 10px; color: var(--bg); border: 1px solid color-mix(in srgb, var(--bg) 50%, transparent); font-weight: 600; }
 #toast button:hover { background: color-mix(in srgb, var(--bg) 18%, transparent); }
@@ -575,12 +575,12 @@ dialog::-webkit-scrollbar-track { margin: var(--r-l) 0; }
 .sub-tabs .tab.in-group { box-shadow: inset 0 -2px 0 var(--g); }
 .tab .lock { width: 18px; height: 18px; display: grid; place-items: center; color: var(--muted); }
 .tab .lock .ti { width: 13px; height: 13px; }
-#board { grid-column: 2; position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#board { grid-column: 2; position: relative; isolation: isolate; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .board-bar { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-bottom: 1px solid var(--border); background: var(--panel-bg); flex: none; }
 .board-name { margin-right: auto; font-weight: 600; padding-left: 10px; border-left: 4px solid var(--g); }
 .board-bar button { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); color: var(--text); cursor: pointer; }
 .board-bar .ti { width: 14px; height: 14px; }
-.board-scroll { flex: 1; position: relative; isolation: isolate; overflow: auto; min-height: 0; background: color-mix(in srgb, var(--panel-bg) 70%, var(--bg)); background-image: radial-gradient(color-mix(in srgb, var(--muted) 28%, transparent) 1px, transparent 1px); background-size: 18px 18px; }
+.board-scroll { flex: 1; position: relative; isolation: isolate; /* panels' z-order stays inside the board */ overflow: auto; min-height: 0; background: color-mix(in srgb, var(--panel-bg) 70%, var(--bg)); background-image: radial-gradient(color-mix(in srgb, var(--muted) 28%, transparent) 1px, transparent 1px); background-size: 18px 18px; }
 #board[hidden] { display: none; }
 #board:not([hidden]) ~ #view { display: none; }
 .board-canvas { position: relative; min-width: 100%; min-height: 100%; }
@@ -610,7 +610,7 @@ dialog::-webkit-scrollbar-track { margin: var(--r-l) 0; }
 .card .panel-close { opacity: 0; } .card:hover .panel-close { opacity: 1; }
 
 /* Hover card with an item's details. */
-#tip { position: fixed; z-index: 60; max-width: 360px; padding: 8px 10px; border-radius: var(--r-m); background: var(--panel-bg); color: var(--text); border: 1px solid var(--border); box-shadow: 0 6px 18px rgb(0 0 0 / .25); font-size: var(--fs-body); pointer-events: none; }
+#tip { position: fixed; z-index: 1200; max-width: 360px; padding: 8px 10px; border-radius: var(--r-m); background: var(--panel-bg); color: var(--text); border: 1px solid var(--border); box-shadow: 0 6px 18px rgb(0 0 0 / .25); font-size: var(--fs-body); pointer-events: none; }
 #tip[hidden] { display: none; }
 .tip-name { font-weight: 600; margin-bottom: 4px; word-break: break-all; }
 .tip-line { display: flex; gap: 10px; line-height: 1.6; }

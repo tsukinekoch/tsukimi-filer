@@ -235,6 +235,27 @@ try {
     if ((await places()) !== before) throw new Error(`moved after tabs view: ${before} -> ${await places()}`);
   });
 
+  await check("menus stay above board panels brought to the front many times", async () => {
+    const titles = page.locator("#board .panel .panel-title");
+    for (let i = 0; i < 60; i++) await titles.nth(i % 2).click();
+    const head = await page.locator("#sidebar .category-head").first().boundingBox();
+    const side = await page.locator("#sidebar").boundingBox();
+    await page.mouse.click(side.x + side.width - 6, head.y + head.height / 2, { button: "right" });
+    await until(async () => page.locator("#menu:not([hidden])").count(), 3000, "menu open");
+    const hidden = await page.evaluate(() => {
+      const m = document.getElementById("menu").getBoundingClientRect();
+      const pts = [[m.left + 4, m.top + 4], [m.right - 4, m.top + 4], [m.right - 4, m.bottom - 4], [(m.left + m.right) / 2, (m.top + m.bottom) / 2]];
+      return pts.filter(([x, y]) => !document.elementFromPoint(x, y)?.closest("#menu")).length;
+    });
+    const over = await page.evaluate(() => {
+      const m = document.getElementById("menu").getBoundingClientRect(), b = document.querySelector("#board").getBoundingClientRect();
+      return m.right > b.left;
+    });
+    await page.keyboard.press("Escape");
+    if (!over) results.push("info menu did not reach the board here");
+    if (hidden) throw new Error(`${hidden} of 4 points of the menu are covered`);
+  });
+
   await check("a group can be saved", async () => {
     await page.locator("#subtabs button", { hasText: "保存" }).click();
     await page.locator("#ask[open] #ask-input").fill("e2e group");
