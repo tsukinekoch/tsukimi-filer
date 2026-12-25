@@ -1579,6 +1579,8 @@ function typeAhead(t, ch) {
   placesList = places;
   initSidebar(places, {
     navigate: (p) => navigate(tab(), p),
+    openTrash: () => openTrash({ onChange: refreshAll }),
+    deletePaths: (paths) => deleteItems(paths),
     openInNewTab: (p) => newTab(p, false),
     openAsGroup,
     // New-tab lists follow the sidebar.

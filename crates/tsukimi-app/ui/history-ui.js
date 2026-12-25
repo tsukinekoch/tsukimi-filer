@@ -248,7 +248,7 @@ export async function openHistory({ onChange, navigate, folder = null }) {
       if (c.undone) { await invoke("redo_entry", { id: c.redoFrom.id }); toast("もう一度行った"); }
       else { await invoke("undo_entry", { id: c.last.id }); toast("元に戻した"); }
     } catch (e) { toast((c.undone ? "やり直せなかった: " : "戻せなかった: ") + e); }
-    onChange(); refresh();
+    onChange(); refresh(); trashChanged();
   };
   const actionOf = (c) => {
     if (c.undone) return c.redoFrom ? "もう一度行う" : null;
@@ -408,12 +408,12 @@ export async function openHistory({ onChange, navigate, folder = null }) {
 }
 
 export async function undoLast() {
-  try { await invoke("undo_last"); toast("元に戻した"); }
+  try { await invoke("undo_last"); toast("元に戻した"); trashChanged(); }
   catch (err) { toast("戻せなかった: " + err); }
 }
 
 export async function redoLast() {
-  try { await invoke("redo_last"); toast("やり直した"); }
+  try { await invoke("redo_last"); toast("やり直した"); trashChanged(); }
   catch (err) { toast(String(err).includes("nothing to redo") ? "やり直せるものがない" : "やり直せなかった: " + err); }
 }
 
@@ -453,7 +453,7 @@ export async function openTrash({ onChange }) {
   const restore = async (ids) => {
     try { await invoke("trash_restore", { ids }); toast(`${ids.length} 個を元の場所に戻した`); }
     catch (e) { toast("戻せなかった: " + e); }
-    onChange(); refresh();
+    onChange(); refresh(); trashChanged();
   };
   const purge = async (ids) => {
     const n = ids ? ids.length : items.length;
@@ -497,11 +497,22 @@ export async function deleteItems(paths, { permanent = false } = {}) {
     return true;
   }
   try {
-    await invoke("trash", { paths });
-    toast(`${label}をゴミ箱へ移した`);
+    const entries = await invoke("trash", { paths });
+    trashChanged();
+    // Undo takes back this delete only, even after other changes.
+    toast(`${label}をゴミ箱へ移した`, { label: "元に戻す", run: async () => {
+      try {
+        for (const en of [...entries].reverse()) await invoke("undo_entry", { id: en.id });
+        toast(`${label}を元に戻した`);
+      } catch (e) { toast("元に戻せなかった: " + e); }
+      trashChanged();
+    } });
   } catch (e) { if (!(isDenied(e) && (await retryElevated({ op: "delete", paths }, "削除")))) toast("ゴミ箱へ移せなかった: " + e); }
   return true;
 }
+
+/** The trash's count in the sidebar is updated only when something changes it. */
+export function trashChanged() { dispatchEvent(new Event("tsukimi-trash")); }
 
 export function setDeleteTarget(target) {
   settings.delete = { ...(settings.delete ?? {}), target };

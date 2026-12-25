@@ -12,12 +12,20 @@ const parentOfPath = (p) => p.replace(/[\\/][^\\/]+[\\/]?$/, "") || p;
 let drives = [];
 let specials = [];
 const spaces = new Map(); // drive path -> { free, total }
+// Items in Tsukimi's trash, counted when something changes it (never on a timer).
+let trashCount = 0;
+async function countTrash() {
+  try { trashCount = (await invoke("trash_list")).length; } catch { trashCount = 0; }
+  renderSidebar();
+}
+addEventListener("tsukimi-trash", countTrash);
 
 let defaultFolders = [];
 export function initSidebar(places, h) {
   hooks = h;
   defaultFolders = places.filter((p) => p.kind === "folder");
   setPlaces(places);
+  countTrash();
   if (!Array.isArray(settings.sidebar)) {
     settings.sidebar = [{
       id: uid(), name: "お気に入り", collapsed: false,
@@ -233,7 +241,28 @@ export function renderSidebar() {
       b.oncontextmenu = (ev) => { ev.preventDefault(); driveMenu(ev, d); };
       return b;
     }),
-    ...specials.filter((p) => p.kind === "network").map(special));
+    ...specials.filter((p) => p.kind === "network").map(special),
+    ...trashPlaces());
+}
+
+// The trash is always in view, under the network. Where Delete sends things
+// to Windows' recycle bin, that is shown too (and Tsukimi's while it still
+// holds something), so where things went and where to find them agree.
+function trashPlaces() {
+  const recycle = settings.delete?.target === "recycle" && navigator.userAgent.includes("Windows");
+  const out = [];
+  if (!recycle || trashCount) {
+    const b = el("button", { class: "place trash-place", dataset: { trash: "tsukimi" } }, uiIcon("trash"), " ",
+      el("span", { class: "drive-name" }, "ゴミ箱"), trashCount ? el("span", { class: "count" }, String(trashCount)) : null);
+    b.onclick = () => hooks.openTrash?.();
+    out.push(b);
+  }
+  if (recycle) {
+    const b = el("button", { class: "place trash-place", dataset: { trash: "recycle" } }, uiIcon("trash"), " ", el("span", { class: "drive-name" }, "Windows のごみ箱"));
+    b.onclick = () => invoke("open_path", { path: "shell:RecycleBinFolder" }).catch((e) => toast("開けなかった: " + e));
+    out.push(b);
+  }
+  return out;
 }
 
 // ---------- drag and drop ----------
@@ -285,6 +314,10 @@ const done = () => { saveSettings(); renderSidebar(); };
 registerDropZone((pt, payload, mods) => {
   const hit = document.elementFromPoint(pt.x, pt.y);
   if (!hit?.closest("#sidebar")) return null;
+
+  // The trash: files dropped on it are deleted (as the Delete key would).
+  const bin = hit.closest("[data-trash]");
+  if (bin && payload.kind === "files") return { el: bin, cls: "drop-into", label: "ゴミ箱へ", drop: () => hooks.deletePaths?.(payload.paths) };
 
   // A drive: files go into it.
   const drive = hit.closest("[data-drive]");

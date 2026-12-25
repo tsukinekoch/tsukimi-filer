@@ -859,3 +859,6 @@ body[data-sbhead="b"] .category-head { background: color-mix(in srgb, var(--acce
 body[data-sbhead="b"] .category-head:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 /* C: each category with its entries in one box. */
 body[data-sbhead="c"] .category { background: color-mix(in srgb, var(--panel) 55%, transparent); border: 1px solid var(--border); border-radius: var(--r-l); padding: 2px 2px 4px; margin-bottom: 10px; }
+.trash-place { display: grid !important; grid-template-columns: auto auto minmax(0, 1fr) 36px; align-items: center; }
+.trash-place .count { grid-column: 4; justify-self: end; color: var(--muted); font-size: var(--fs-cap); font-variant-numeric: tabular-nums; }
+.trash-place .ti { width: 15px; height: 15px; }
