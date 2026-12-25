@@ -250,13 +250,15 @@ function trashPlaces() {
   const recycle = settings.delete?.target === "recycle" && navigator.userAgent.includes("Windows");
   const out = [];
   if (!recycle || trashCount) {
-    const b = el("button", { class: "place trash-place", dataset: { trash: "tsukimi" } }, uiIcon("trash"), " ",
-      el("span", { class: "drive-name" }, "ゴミ箱"), trashCount ? el("span", { class: "count" }, String(trashCount)) : null);
+    const b = el("button", { class: "place trash-place", dataset: { trash: "tsukimi" } },
+      el("span", { class: "drive-line" }, glyph("trash"), " ", el("span", { class: "drive-name" }, "ゴミ箱")),
+      trashCount ? el("span", { class: "count" }, String(trashCount)) : null);
     b.onclick = () => hooks.openTrash?.();
     out.push(b);
   }
   if (recycle) {
-    const b = el("button", { class: "place trash-place", dataset: { trash: "recycle" } }, uiIcon("trash"), " ", el("span", { class: "drive-name" }, "Windows のごみ箱"));
+    const b = el("button", { class: "place trash-place", dataset: { trash: "recycle" } },
+      el("span", { class: "drive-line" }, glyph("trash"), " ", el("span", { class: "drive-name" }, "Windows のごみ箱")));
     b.onclick = () => invoke("open_path", { path: "shell:RecycleBinFolder" }).catch((e) => toast("開けなかった: " + e));
     out.push(b);
   }

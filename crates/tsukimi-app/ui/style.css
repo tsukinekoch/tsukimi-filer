@@ -854,9 +854,9 @@ dialog.tour { width: min(460px, 92vw); }
 .category-head .tw { color: var(--muted); }
 .add-row, #add-category { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-cap); height: 26px; padding: 0 8px; }
 .add-row .ti, #add-category .ti { width: 12px; height: 12px; }
-.trash-place { display: grid !important; grid-template-columns: 16px minmax(0, 1fr) 36px; column-gap: 6px; align-items: center; }
-.trash-place .count { grid-column: 3; justify-self: end; color: var(--muted); font-size: var(--fs-cap); font-variant-numeric: tabular-nums; }
-.trash-place .ti { width: 15px; height: 15px; }
+.trash-place { display: flex !important; align-items: center; }
+.trash-place .drive-line { flex: 1; min-width: 0; }
+.trash-place .count { flex: 0 0 36px; text-align: right; color: var(--muted); font-size: var(--fs-cap); font-variant-numeric: tabular-nums; }
 /* Typing a name in the list: the box lies over the item's name. */
 .name-edit { position: absolute; z-index: 5; box-sizing: border-box; padding: 0 3px; font: inherit; font-size: calc(13px * var(--zt, 1)); color: var(--text); background: var(--bg); border: 1px solid var(--accent); border-radius: var(--r-s); outline: none; }
 .name-edit.bad { border-color: var(--danger, #e5484d); box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger, #e5484d) 30%, transparent); }

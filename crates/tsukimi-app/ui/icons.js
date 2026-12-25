@@ -119,6 +119,7 @@ const PLACE = {
   cdrom: '<circle class="page" cx="16" cy="16" r="11"/><circle class="fold" cx="16" cy="16" r="3"/><path class="accent-line" d="M16 8a8 8 0 0 1 8 8"/>',
   network: '<rect class="page" x="5" y="5" width="22" height="14" rx="2"/><path class="fold" d="M16 19v4M9 26h14"/><circle class="accent-dot" cx="16" cy="12" r="1.8"/>',
   recent: '<circle class="page" cx="16" cy="16" r="11"/><path class="accent-line" d="M16 10v6l4 2.5"/>',
+  trash: '<path class="page" d="M8 10h16l-1.4 15.2a2 2 0 0 1-2 1.8h-9.2a2 2 0 0 1-2-1.8z"/><path class="fold" d="M5 10h22M13 10V7h6v3M14 15v7M18 15v7"/>',
 };
 export function placeIcon(kind) {
   return svg(PLACE[kind] ?? PLACE.fixed);

@@ -67,9 +67,14 @@ export function editName({ host, find, gone, value, selectStem = true, check, co
       if (!target) { input.style.visibility = "hidden"; return; }
       target.classList.add("name-hidden");
       const h = host.getBoundingClientRect(), r = target.getBoundingClientRect();
+      // In icon views the box stays inside the item's square; in a row it
+      // starts at the name and is at least wide enough to type in.
+      const tile = target.closest(".tile")?.getBoundingClientRect();
+      const left = tile ? tile.left + 4 : r.left - 4;
+      const width = tile ? tile.width - 8 : Math.max(r.width + 8, 120);
       Object.assign(input.style, {
-        visibility: "", left: r.left - h.left + host.scrollLeft - 4 + "px", top: r.top - h.top + host.scrollTop + "px",
-        width: Math.max(r.width + 8, 120) + "px", height: r.height + "px",
+        visibility: "", left: left - h.left + host.scrollLeft + "px", top: r.top - h.top + host.scrollTop + "px",
+        width: width + "px", height: (tile ? Math.min(r.height, 22) : r.height) + "px",
       });
     },
   };
