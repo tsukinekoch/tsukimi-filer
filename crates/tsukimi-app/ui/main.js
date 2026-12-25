@@ -16,7 +16,7 @@ import {
   showMenu, settings, loadSettings, saveSettings, followSettings,
 } from "./common.js";
 import { iconFor, extOf, IMAGE_EXTS, uiIcon, isLink, linkInfo, setLinkInfo } from "./icons.js";
-import { initSidebar, renderSidebar, pinMenu, pinItems, setPlaces, mapNetworkDrive } from "./sidebar.js";
+import { initSidebar, renderSidebar, pinMenu, pinItems, setPlaces, mapNetworkDrive, toggleSidebar } from "./sidebar.js";
 import { beginDrag, registerDropZone, dropMode, modeLabel, initExternalDrops, springOpen } from "./dnd.js";
 import { applyLook, setBackgroundImage } from "./appearance.js";
 import { openSettings, initSettings } from "./settings-ui.js";
@@ -1531,6 +1531,7 @@ function commandActions(t) {
     cut: () => (isHome(t) ? null : copyToClipboard(targets(t), true)),
     paste: () => (t.search ? toast("検索結果には貼り付けられない") : paste(t.path)),
     rename: () => renameItems(),
+    sidebar: () => toggleSidebar(),
     trash: () => trashSelected(false),
     deleteForever: () => trashSelected(true),
     newFolder: () => newFolder(),

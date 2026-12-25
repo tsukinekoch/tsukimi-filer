@@ -31,6 +31,7 @@ export const COMMANDS = [
   { id: "undo", group: "ファイル", label: "元に戻す", keys: ["Ctrl+Z"] },
   { id: "redo", group: "ファイル", label: "やり直す", keys: ["Ctrl+Y", "Ctrl+Shift+Z"] },
 
+  { id: "sidebar", group: "表示", label: "サイドバーの開閉", keys: ["Ctrl+B"], typing: true },
   { id: "details", group: "表示", label: "詳細", keys: ["Ctrl+Shift+1"], typing: true },
   { id: "tiles", group: "表示", label: "ボックス", keys: ["Ctrl+Shift+2"], typing: true },
   { id: "large", group: "表示", label: "大きいボックス", keys: ["Ctrl+Shift+3"], typing: true },

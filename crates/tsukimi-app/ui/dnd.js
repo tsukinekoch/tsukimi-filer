@@ -129,6 +129,7 @@ export function beginDrag(ev, payload) {
   const key = (e) => { if (e.key === "Escape") end(true); };
   function end(wasDrag) {
     springStop();
+    if (started) queueMicrotask(() => dispatchEvent(new Event("tsukimi-dragend")));
     removeEventListener("pointermove", move, true);
     removeEventListener("pointerup", up, true);
     removeEventListener("keydown", key, true);

@@ -890,3 +890,18 @@ dialog.tour { width: min(460px, 92vw); }
 #searchbox.compact:not(:focus-within):not(.used) #search { border-color: transparent; background: transparent; }
 #searchbox.compact:not(:focus-within):not(.used):hover #search { background: var(--hover); }
 #viewmodes, #searchbox, #undo, #history-btn { margin-left: 8px; }
+/* Sidebar open / close: a small button on the edge, shown on hover; when
+   closed, a thin rail on the left keeps it in view. */
+.sb-toggle { position: absolute; z-index: 4; top: 50%; left: calc(var(--sw, 220px) - 9px); width: 18px; height: 36px; margin-top: -18px; padding: 0; display: grid; place-items: center; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--panel); color: var(--muted); opacity: 0; transition: opacity .12s; }
+.sb-toggle .ti { width: 12px; height: 12px; }
+.sb-grip:hover + .sb-toggle, .sb-toggle:hover, .sb-toggle:focus-visible, .sb-grip.on + .sb-toggle { opacity: 1; }
+.sb-toggle:hover { color: var(--text); background: var(--hover); }
+#main.sb-hidden #sidebar { display: none; }
+#main.sb-hidden .sb-grip { display: none; }
+#main.sb-hidden .sb-toggle { left: 0; width: 14px; height: 48px; margin-top: -24px; border-left: 0; border-radius: 0 var(--r-m) var(--r-m) 0; opacity: .7; }
+#main.sb-hidden .sb-toggle:hover, #main.sb-hidden .sb-toggle.drop-into { opacity: 1; }
+#main.sb-hidden::before { content: ""; grid-column: 1; grid-row: 1; background: var(--panel2-bg); border-right: 1px solid var(--border); }
+#main.sb-closing #sidebar { opacity: .45; }
+@media (prefers-reduced-motion: reduce) { .sb-toggle { transition: none; } }
+#main.sb-hidden > #view { grid-column: 2; grid-row: 1; }
+#main.sb-hidden > #preview { grid-column: 3; grid-row: 1; }

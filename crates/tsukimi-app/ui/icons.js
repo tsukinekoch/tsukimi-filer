@@ -76,6 +76,7 @@ const UI = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   down: '<path d="M6 9.5l6 6 6-6"/>',
   right: '<path d="M9.5 6l6 6-6 6"/>',
+  left: '<path d="M14.5 6l-6 6 6 6"/>',
   history: '<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/><path d="M12 8v4.5l3 2"/>',
   lock: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
   unlock: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 6.8-1.2"/>',
