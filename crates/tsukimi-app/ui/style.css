@@ -873,3 +873,20 @@ dialog.tour { width: min(460px, 92vw); }
 .name-edit.bad { border-color: var(--danger, #e5484d); box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger, #e5484d) 30%, transparent); }
 .name-hidden { visibility: hidden; }
 .sys-controls { display: inline-flex; align-items: center; gap: 10px; }
+/* Toolbar: lighter lines and ink than the rest; full ink on hover and
+   for the chosen view. Friends sit together (view + sort, undo + redo,
+   history + settings) with a little more room between the groups. */
+#toolbar { --tb-sw: 1.9; --tb-ink: color-mix(in srgb, var(--text) 68%, transparent); }
+#toolbar svg.ti { stroke-width: var(--tb-sw); }
+#theme .gear circle:nth-child(2) { stroke-width: var(--tb-sw); }
+#theme .gear circle:nth-child(3) { stroke-width: calc(var(--tb-sw) * .85); }
+#theme .gear circle:nth-child(1) { stroke-width: 2.8; }
+#toolbar > button, #viewmodes button, #search-icon { color: var(--tb-ink); }
+#toolbar > button:hover:not(:disabled), #viewmodes button:hover, #viewmodes button.on { color: var(--text); }
+#toolbar > button:disabled { opacity: .35; }
+#viewmodes { border: 0; gap: 2px; overflow: visible; }
+#viewmodes button { border-radius: var(--r-m); }
+#viewmodes button.on { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); }
+#searchbox.compact:not(:focus-within):not(.used) #search { border-color: transparent; background: transparent; }
+#searchbox.compact:not(:focus-within):not(.used):hover #search { background: var(--hover); }
+#viewmodes, #searchbox, #undo, #history-btn { margin-left: 8px; }
