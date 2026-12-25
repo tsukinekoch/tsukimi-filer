@@ -34,7 +34,9 @@ const COMMAND_BY_ID = new Map(COMMANDS.map((c) => [c.id, c]));
 const K = (id) => keyText(settings.keys, id);
 import { clampZoom, wheelFactor, metrics, textScale, anchoredScrollTop } from "./zoom.js";
 
-const GRID_PAD = 4;
+const GRID_PAD = 12;
+// Room around the details list so rows and the selection do not touch the edges.
+const LIST_PAD_X = 10, LIST_PAD_Y = 6;
 const SIZE_WORKERS = 2;
 
 const state = { tabs: [], active: null, nextId: 1 };
@@ -243,19 +245,17 @@ function columns(t) {
   return cols;
 }
 
-/** The column the list is sorted by. A saved key whose column is not shown
- * here (such as 場所 outside a search) sorts by name, and the arrow says so. */
+/** What the list is sorted by. Any of SORTS works whether or not its column
+ * is shown; 場所 only where that column is (search results, recent files). */
+const SORTS = [["name", "名前"], ["modified", "更新日時"], ["created", "作成日時"], ["type", "種類"], ["size", "サイズ"]];
 function sortKey(t) {
   const k = settings.sort?.key;
-  return columns(t).some(([c]) => c === k) ? k : "name";
+  return SORTS.some(([c]) => c === k) || columns(t).some(([c]) => c === k) ? k : "name";
 }
 
 const NAME_MIN = 120;
 /** Sorting by a hidden column would leave the order unexplained: go back to names. */
-function sortByShownColumn() {
-  const k = settings.sort?.key;
-  if ((k === "type" || k === "created") && !settings.view.show?.[k]) settings.sort = { key: "name", desc: false };
-}
+function sortByShownColumn() {}
 function applyColumns(t) {
   const { cols, roww } = columnWidths(t, $("list").clientWidth);
   $("view").style.setProperty("--cols", cols);
@@ -273,7 +273,7 @@ function columnWidths(t, width) {
   // other columns stay in view; it scrolls sideways only below NAME_MIN.
   const others = cols.reduce((n, c) => n + (c[0] === "name" ? 0 : scaled(c)), 0);
   // clientWidth is rounded; keep 2px spare so a fractional width does not scroll.
-  const room = width - others - 2;
+  const room = width - others - 2 - 2 * LIST_PAD_X;
   const px = (c) => (c[0] === "name" && room > 0 ? Math.max(Math.min(scaled(c), room), Math.min(NAME_MIN, scaled(c))) : scaled(c));
   return { cols: cols.map((c) => px(c) + "px").join(" ") + " 1fr", roww: cols.reduce((n, c) => n + px(c), 0) + "px" };
 }
@@ -283,7 +283,7 @@ function columnWidths(t, width) {
 function layout(t, width = $("list").clientWidth) {
   const grid = mode() !== "details";
   const g = grid ? gridMetrics(width) : { w: 0, h: rowH(), perRow: 1 };
-  const pad = grid ? GRID_PAD : 0;
+  const pad = grid ? GRID_PAD : LIST_PAD_Y;
   const grouped = (t.groups ?? []).some((x) => x.label !== null);
   const headH = grouped ? Math.round(30 * textScale(mode(), zoomOf())) : 0;
   const blocks = [];
@@ -403,7 +403,7 @@ function itemNode(t, e, i, L, cols) {
     row.style.top = p.y + "px";
     return row;
   }
-  const tile = el("div", { class: "tile " + cls, dataset: { index: i }, title: e.path },
+  const tile = el("div", { class: "tile " + cls, dataset: { index: i } },
     thumbFor(e), nameCell(e, "label"),
     mode() === "large" ? el("div", { class: "meta" }, sizeText(e).text) : null);
   tile.style.left = p.x + Math.round((L.w - L.tw) / 2) + "px";
@@ -697,7 +697,7 @@ function applyZoomStyle() {
 // Item height, items per row and top padding of the current layout, for
 // keeping the item under the pointer in place while zooming.
 function layoutShape() {
-  if (mode() === "details") return { itemH: rowH(), perRow: 1, pad: 0 };
+  if (mode() === "details") return { itemH: rowH(), perRow: 1, pad: LIST_PAD_Y };
   const { h, perRow } = gridMetrics();
   return { itemH: h, perRow, pad: GRID_PAD };
 }
@@ -845,8 +845,7 @@ function backgroundMenu(ev) {
     { label: (mode() === "tiles" ? "● " : "　") + "ボックス", key: K("tiles"), action: () => setMode("tiles") },
     { label: (mode() === "large" ? "● " : "　") + "大きいボックス", key: K("large"), action: () => setMode("large") },
     { label: `　大きさを戻す（今 ${Math.round(zoomOf() * 100)}%）`, key: K("zoomReset"), action: () => setZoom(1) },
-    "-",
-    ...groupItems(),
+    { label: "　並べ替え・グループ分け…", action: () => showMenu(ev.clientX, ev.clientY, sortItems(ev.clientX, ev.clientY)) },
     "-",
     { label: "このフォルダをサイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, t.path) },
     { label: "新しいウィンドウ", key: K("newWindow"), action: () => newWindow(t.path) },
@@ -1119,16 +1118,43 @@ $("header").addEventListener("contextmenu", (ev) => {
   ]);
 });
 
+function setSort(key, desc) {
+  settings.sort = { key, desc };
+  tab().sorted = true;
+  saveSettings();
+  for (const t of state.tabs) rebuildView(t);
+  renderAll();
+}
 $("header").addEventListener("click", (ev) => {
   if (ev.target.classList.contains("grip")) return;
   const key = ev.target.closest("[data-sort]")?.dataset.sort;
   if (!key) return;
-  settings.sort = { key, desc: sortKey(tab()) === key ? !settings.sort.desc : false };
-  tab().sorted = true;
-  saveSettings();
-  for (const t of state.tabs) rebuildView(t);
-  renderList();
+  // Dates and sizes start with the newest / largest, like Explorer.
+  setSort(key, sortKey(tab()) === key ? !settings.sort.desc : key === "modified" || key === "created" || key === "size");
 });
+
+// The sort button works in every view, including the boxes that have no
+// column header. Shaped like Explorer's: the main keys, その他, order, groups.
+const firstDesc = (c) => c === "modified" || c === "created" || c === "size";
+function sortItems(x, y) {
+  const t = tab(), k = sortKey(t), desc = !!settings.sort?.desc;
+  const pick = (c, label) => ({ label: (k === c ? "● " : "　") + label, action: () => setSort(c, k === c ? desc : firstDesc(c)) });
+  const more = [pick("size", "サイズ"), pick("created", "作成日時"), ...columns(t).filter(([c]) => c === "location").map(([c, l]) => pick(c, l))];
+  const moreOn = more.some((m) => m.label.startsWith("●"));
+  const g = settings.view.group ?? "none";
+  const ff = settings.view.foldersFirst !== false;
+  return [
+    pick("name", "名前"), pick("modified", "更新日時"), pick("type", "種類"),
+    { label: (moreOn ? "● " : "　") + "その他 ›", action: () => showMenu(x, y, more) },
+    "-",
+    { label: (!desc ? "● " : "　") + "昇順", action: () => setSort(k, false) },
+    { label: (desc ? "● " : "　") + "降順", action: () => setSort(k, true) },
+    "-",
+    { label: (ff ? "✓ " : "　") + "フォルダを先に並べる", action: () => setFoldersFirst(!ff) },
+    { label: (g !== "none" ? "● " : "　") + "グループ化 ›", action: () => showMenu(x, y, GROUPS.map(([gk, label]) => ({ label: (g === gk ? "● " : "　") + label, action: () => setGroup(gk) }))) },
+  ];
+}
+$("sortbtn").onclick = (ev) => { const r = ev.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, sortItems(r.left, r.bottom + 4)); };
 $("header").addEventListener("pointerdown", (ev) => {
   const grip = ev.target.closest(".grip");
   if (!grip) return;
@@ -1385,3 +1411,73 @@ function typeAhead(t, ch) {
   followSettings(() => { applyLook(); applyZoomStyle(); renderSidebar(); applyKeyHints(); renderAll(); });
   addEventListener("tsukimi-layout", () => { applyZoomStyle(); renderAll(); });
 })();
+
+// ---------- hover card ----------
+// Resting the pointer on an item for a moment shows its details, like
+// Explorer. Works in the list, the boxes and the board's still panels.
+const TIP_DELAY = 700;
+const tipEl = el("div", { id: "tip", hidden: true });
+document.body.append(tipEl);
+let tipTimer = 0, tipNode = null, tipSeq = 0;
+
+function hideTip() {
+  clearTimeout(tipTimer);
+  tipTimer = 0; tipNode = null; tipSeq++;
+  tipEl.hidden = true;
+}
+
+/** The entry under a node: a row or box of the list, or of a still panel. */
+function entryAt(node) {
+  if (node.closest("#rows")) return tab().view[+node.dataset.index];
+  const p = node.closest(".panel");
+  const t = p && state.tabs.find((x) => "t" + x.id === p.dataset.key);
+  return t?.view?.[+node.dataset.index];
+}
+
+function placeTip(x, y) {
+  const r = tipEl.getBoundingClientRect();
+  tipEl.style.left = Math.max(4, Math.min(x + 14, innerWidth - r.width - 4)) + "px";
+  tipEl.style.top = (y + 20 + r.height > innerHeight ? y - r.height - 8 : y + 20) + "px";
+}
+
+function showTip(e, x, y) {
+  const seq = ++tipSeq;
+  const line = (k, v) => (v ? el("div", { class: "tip-line" }, el("span", { class: "tip-key" }, k), el("span", {}, v)) : null);
+  const dims = line("大きさ", "…");
+  const isImage = e.kind === "file" && IMAGE_EXTS.has(extOf(e.name));
+  tipEl.replaceChildren(...[
+    el("div", { class: "tip-name" }, e.name),
+    line("種類", typeName(e)),
+    e.kind === "dir" && sizeCache.get(e.path) === undefined ? null : line("サイズ", sizeText(e).text),
+    isImage ? dims : null,
+    line("更新日時", fmtDate(e.modified_unix_ms)),
+    line("作成日時", fmtDate(e.created_unix_ms)),
+  ].filter(Boolean));
+  tipEl.hidden = false;
+  placeTip(x, y);
+  if (isImage) {
+    invoke("image_size", { path: e.path }).then((s) => {
+      if (seq !== tipSeq) return;
+      if (s) dims.lastChild.textContent = `${s[0]} × ${s[1]}`; else dims.remove();
+      placeTip(x, y);
+    }).catch(() => dims.remove());
+  }
+}
+
+document.addEventListener("pointermove", (ev) => {
+  const node = ev.target.closest?.("#rows .row, #rows .tile, .still [data-index]");
+  if (node === tipNode) return;
+  hideTip();
+  if (!node || ev.buttons) return;
+  tipNode = node;
+  const x = ev.clientX, y = ev.clientY;
+  tipTimer = setTimeout(() => {
+    // Not while something else has the user's attention.
+    if (document.body.classList.contains("dragging") || !$("menu").hidden || document.querySelector("dialog[open]") || document.activeElement?.matches("input, textarea")) return;
+    const e = entryAt(node);
+    if (e && node.isConnected) showTip(e, x, y);
+  }, TIP_DELAY);
+}, { passive: true });
+for (const type of ["pointerdown", "wheel", "keydown", "contextmenu", "blur"]) addEventListener(type, hideTip, { capture: true, passive: true });
+$("list").addEventListener("scroll", hideTip, { passive: true });
+document.addEventListener("pointerleave", hideTip);

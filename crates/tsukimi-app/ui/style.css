@@ -2,7 +2,7 @@
   --chrome: #d9dce6; --ext: #b07a12; --folder: #e8b84a;
   --bg: #f7f7fa; --panel: #ffffff; --panel2: #eef0f5; --text: #1d1f27; --muted: #6b7080;
   --accent: #c8962e; --sel: #f3e3bd; --sel-text: #1d1f27; --border: #dcdfe8; --hover: #f0f1f6;
-  --danger: #c0392b; --row: 26px; --zt: 1;
+  --danger: #c0392b; --row: 26px; --zt: 1; --padx: 10px;
   /* One scale for the whole UI: small parts, controls, and panels. */
   --r-s: 4px; --r-m: 6px; --r-l: 10px;
   --fs-cap: 11px; --fs-body: 12px; --fs-title: 15px;
@@ -84,6 +84,7 @@ button:disabled { opacity: .35; cursor: default; background: transparent; }
 .sb-grip:hover, .sb-grip.on { background: color-mix(in srgb, var(--accent) 35%, transparent); }
 #sidebar { background: var(--panel2-bg); padding: 8px 6px; overflow-y: auto; border-right: 1px solid var(--border); }
 #sidebar .place { display: block; width: 100%; text-align: left; padding: 0 10px 0 16px; height: 30px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#sidebar .place, #sidebar .place:hover { border-radius: 0; }
 #sidebar .place.active { background: var(--sel); color: var(--sel-text); }
 #drives .place { padding-left: 10px; }
 #drives { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
@@ -118,7 +119,7 @@ button:disabled { opacity: .35; cursor: default; background: transparent; }
 
 #view { display: grid; grid-template-rows: auto 1fr; min-height: 0; position: relative; background: var(--panel-bg); }
 #header, .still-head, .row { display: grid; grid-template-columns: var(--cols); align-items: center; }
-#header, .still-head { height: 30px; border-bottom: 1px solid var(--border); color: var(--muted); flex: none; overflow: hidden; }
+#header, .still-head { padding-left: var(--padx); height: 30px; border-bottom: 1px solid var(--border); color: var(--muted); flex: none; overflow: hidden; }
 #header > div, .still-head > div { position: relative; padding: 0 10px; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #header .grip, .still-head .grip { position: absolute; top: 4px; right: 0; bottom: 4px; width: 7px; cursor: col-resize; border-right: 1px solid var(--border); }
 #header .grip:hover, body.resizing #header .grip { border-right: 2px solid var(--accent); }
@@ -130,12 +131,13 @@ body.resizing, body.resizing * { cursor: col-resize !important; }
 #list { position: relative; overflow-y: auto; outline: none; }
 #spacer { width: 1px; }
 #rows { position: absolute; inset: 0 0 auto 0; }
-.row { position: absolute; left: 0; width: var(--roww, 100%); height: var(--row); grid-template-columns: var(--cols-rows, var(--cols)); padding: 0; cursor: default; font-size: calc(13px * var(--zt)); }
+.row { position: absolute; left: var(--padx); width: var(--roww, 100%); height: var(--row); grid-template-columns: var(--cols-rows, var(--cols)); padding: 0; cursor: default; font-size: calc(13px * var(--zt)); }
 .row > div { padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row:hover { background: var(--hover); }
-.row:hover, .row.selected, .row.drop-into { border-radius: var(--r-m); }
+/* Square selection, so a run of selected rows reads as one block (like Explorer). */
+.row:hover, .row.selected, .row.drop-into { border-radius: 0; }
 .row.selected { background: var(--sel); color: var(--sel-text); }
-.row.cursor { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent); border-radius: var(--r-m); }
+.row.cursor { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent); border-radius: 0; }
 .row > .namecell { display: flex; align-items: center; gap: 6px; padding-left: 8px; min-width: 0; }
 .row .namecell .name { flex: 0 1 auto; min-width: 0; }
 .row .namecell .icon { flex: none; width: calc(18px * var(--zt)); height: calc(18px * var(--zt)); }
@@ -196,7 +198,7 @@ dialog input[type=number] { padding: 0 4px 0 8px; }
 dialog input:focus, dialog select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 
 /* ---- box views ---- */
-#rows.grid .tile, .still-rows.grid .tile { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px; border-radius: var(--r-m); cursor: default; }
+#rows.grid .tile, .still-rows.grid .tile { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px; border-radius: 0; cursor: default; }
 #rows.grid .tile:hover, .still-rows.grid .tile:hover { background: var(--hover); }
 #rows.grid .tile.selected, .still-rows.grid .tile.selected { background: var(--sel); color: var(--sel-text); }
 #rows.grid .tile.cursor, .still-rows.grid .tile.cursor { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent); }
@@ -606,3 +608,13 @@ dialog::-webkit-scrollbar-track { margin: var(--r-l) 0; }
 .card .icon { width: 20px; height: 20px; flex: none; }
 .card-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .card .panel-close { opacity: 0; } .card:hover .panel-close { opacity: 1; }
+
+/* Hover card with an item's details. */
+#tip { position: fixed; z-index: 60; max-width: 360px; padding: 8px 10px; border-radius: var(--r-m); background: var(--panel-bg); color: var(--text); border: 1px solid var(--border); box-shadow: 0 6px 18px rgb(0 0 0 / .25); font-size: var(--fs-body); pointer-events: none; }
+#tip[hidden] { display: none; }
+.tip-name { font-weight: 600; margin-bottom: 4px; word-break: break-all; }
+.tip-line { display: flex; gap: 10px; line-height: 1.6; }
+.tip-key { color: var(--muted); min-width: 4.5em; flex: none; }
+
+/* Column titles line up with the row content (the icon of the name column). */
+#header > div:first-child, .still-head > div:first-child { padding-left: 8px; }

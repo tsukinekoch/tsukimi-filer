@@ -761,6 +761,15 @@ async fn watch_dirs(window: tauri::Window, paths: Vec<String>) -> CmdResult<()> 
         .map_err(|e| e.to_string())
 }
 
+/// Width and height of an image, read from its header only. Off the main
+/// thread, so a share that does not answer only delays the hover card.
+#[tauri::command]
+async fn image_size(path: String) -> CmdResult<Option<(usize, usize)>> {
+    tauri::async_runtime::spawn_blocking(move || imagesize::size(&path).ok().map(|s| (s.width, s.height)))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 fn main() {
     let launch = windows_mgr::parse_args(std::env::args());
     tauri::Builder::default()
@@ -827,6 +836,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            image_size,
             places,
             list_dir,
             folder_size,

@@ -42,7 +42,7 @@ export function previewKind(e) {
 
 // ---------- grouping ----------
 export const GROUPS = [
-  ["none", "なし"], ["type", "種類"], ["modified", "更新日"], ["created", "作成日"], ["size", "サイズ"],
+  ["name", "名前"], ["modified", "更新日時"], ["type", "種類"], ["size", "サイズ"], ["created", "作成日時"], ["none", "（なし）"],
 ];
 
 function dayStart(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime(); }
@@ -76,8 +76,29 @@ function sizeGroup(e, sizeOf) {
 }
 
 /** [rank, label] of the group `e` falls in. Lower rank comes first. */
+// Explorer-like name groups: 0–9, A–H, I–P, Q–Z, the kana rows, then the rest.
+const KANA_ROWS = ["あ", "か", "さ", "た", "な", "は", "ま", "や", "ら", "わ"];
+function nameGroup(name) {
+  const c = (name.normalize("NFKC")[0] ?? "").toUpperCase();
+  if (c >= "0" && c <= "9") return [0, "0–9"];
+  if (c >= "A" && c <= "H") return [1, "A–H"];
+  if (c >= "I" && c <= "P") return [2, "I–P"];
+  if (c >= "Q" && c <= "Z") return [3, "Q–Z"];
+  let k = c.charCodeAt(0);
+  if (k >= 0x30a1 && k <= 0x30f6) k -= 0x60; // katakana to hiragana
+  if (k >= 0x3041 && k <= 0x3096) {
+    const h = String.fromCharCode(k);
+    let row = 0;
+    for (let i = KANA_ROWS.length - 1; i >= 0; i--) if (h.localeCompare(KANA_ROWS[i], "ja") >= 0) { row = i; break; }
+    return [4 + row, KANA_ROWS[row] + "行"];
+  }
+  if (/\p{Script=Han}/u.test(c)) return [20, "漢字"];
+  return [30, "その他"];
+}
+
 export function groupOf(key, e, sizeOf) {
   switch (key) {
+    case "name": return nameGroup(e.name);
     case "type": return e.kind === "dir" ? [0, "フォルダ"] : [1, typeName(e)];
     case "modified": return dateGroup(e.modified_unix_ms);
     case "created": return dateGroup(e.created_unix_ms);
