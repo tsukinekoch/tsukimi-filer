@@ -682,7 +682,12 @@ export function chipDrop(pt, payload) {
   if (payload.kind === "tab") {
     const t = h.state.tabs.find((x) => x.id === payload.id);
     if (!t || t.group === g.id) return { el: hit, cls: "drop-into", label: `「${g.name}」を開く`, hover: open, drop: () => openGroup(g) };
-    return { el: hit, cls: "drop-into", label: `「${g.name}」に入れる`, hover: open, drop: () => { clearTimeout(hover.timer); joinGroup(t, g); h.renderAll(); } };
+    // Joining shows the result: the group ringed in its colour, one more in its count.
+    const count = hit.querySelector(".gcount");
+    return { el: hit, cls: "join-group", key: "join:" + g.id, hover: open,
+      enter: () => { if (count) { count.dataset.was = count.textContent; count.textContent = String(+count.textContent + 1); } },
+      leave: () => { if (count?.dataset.was) { count.textContent = count.dataset.was; delete count.dataset.was; } },
+      drop: () => { clearTimeout(hover.timer); joinGroup(t, g); h.renderAll(); } };
   }
   if (payload.kind === "files") return { el: hit, cls: "drop-into", label: `「${g.name}」を開く`, hover: open, drop: () => openGroup(g) };
   return null;

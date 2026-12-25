@@ -397,6 +397,13 @@ function onDirChanged(dir) {
   }
 }
 
+function markTabOverflow() {
+  const r = $("tabs");
+  r.classList.toggle("overflow", r.scrollWidth > r.clientWidth + 1 && r.scrollLeft + r.clientWidth < r.scrollWidth - 1);
+}
+addEventListener("resize", () => markTabOverflow());
+$("tabs").addEventListener("scroll", () => markTabOverflow(), { passive: true });
+
 // Every tab in a row has the same width. While tabs are closed one after
 // another with the pointer on the tab bar, the width stays as it was, so
 // the next × stays under the pointer; it settles when the pointer leaves.
@@ -430,6 +437,7 @@ function renderTabs() {
     return e;
   };
   $("tabs").replaceChildren(...tabStrip(tabEl));
+  markTabOverflow();
   subStrip(tabEl);
   renderSaved();
   syncBoard();
@@ -1092,14 +1100,32 @@ function gapTarget(hit, payload, after, drop, row) {
   };
   return tgt;
 }
-function stackTarget(hit, drop) {
-  return { el: hit, cls: "drop-group", key: "stack:" + hit.dataset.tab, drop,
-    enter: () => hit.append(el("span", { class: "stack-hint" })),
-    leave: () => hit.querySelectorAll(".stack-hint").forEach((x) => x.remove()) };
+// Grouping looks like the result: the dragged tab (with its name) sits
+// right beside the tab, and one thick ring in the group colour with the
+// group icon holds both.
+let joinEl = null;
+function stackTarget(hit, payload, drop, groupColor) {
+  const tgt = { el: hit, cls: "drop-group", key: "stack:" + hit.dataset.tab, drop,
+    enter: () => {
+      joinEl ??= el("div", { class: "tab-join" });
+      joinEl.style.width = (payload.w ?? 120) + "px";
+      joinEl.replaceChildren(...(payload.look ? [payload.look.cloneNode(true)] : []));
+      joinEl.target = tgt;
+      hit.style.setProperty("--jg", groupColor ?? "var(--accent)");
+      joinEl.style.setProperty("--jg", groupColor ?? "var(--accent)");
+      hit.prepend(el("span", { class: "join-icon" }, uiIcon("tabs")));
+      hit.after(joinEl);
+    },
+    leave: () => {
+      if (joinEl?.target === tgt) { joinEl.remove(); joinEl.target = null; }
+      hit.querySelectorAll(".join-icon").forEach((x) => x.remove());
+    } };
+  return tgt;
 }
 registerDropZone((pt, payload, mods) => {
   const under = document.elementFromPoint(pt.x, pt.y);
   if (under?.closest(".tab-slot") && slot?.target) return slot.target;
+  if (under?.closest(".tab-join") && joinEl?.target) return joinEl.target;
   const hit = under?.closest(".tab");
   if (!hit) { clearTimeout(tabHover.timer); tabHover.id = null; return null; }
   const t = state.tabs.find((x) => x.id === +hit.dataset.tab);
@@ -1116,7 +1142,7 @@ registerDropZone((pt, payload, mods) => {
     const r = hit.getBoundingClientRect();
     // The middle of a tab groups the two; its ends reorder.
     if (pt.x > r.left + r.width * 0.28 && pt.x < r.right - r.width * 0.28) {
-      return stackTarget(hit, () => groupTabs(payload.id, t));
+      return stackTarget(hit, payload, () => groupTabs(payload.id, t), groupOfTab(t)?.color);
     }
     const after = pt.x > r.left + r.width / 2;
     return gapTarget(hit, payload, after, () => {
