@@ -588,6 +588,43 @@ fn running_jobs(state: State<'_, AppState>) -> usize {
     state.jobs.running()
 }
 
+/// Start Tsukimi again (for settings read only at start, like the GPU).
+/// The new one waits until this one is gone, so it does not hand itself
+/// over to this one as a second start.
+#[tauri::command]
+fn relaunch(app: AppHandle) -> CmdResult<()> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    std::process::Command::new(exe)
+        .env("TSUKIMI_WAIT_PID", std::process::id().to_string())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    app.exit(0);
+    Ok(())
+}
+
+/// The other side of `relaunch`: wait (at most 10 s) for the old one to end.
+fn wait_for_previous() {
+    let Some(pid) = std::env::var("TSUKIMI_WAIT_PID").ok().and_then(|v| v.parse::<u32>().ok()) else { return };
+    std::env::remove_var("TSUKIMI_WAIT_PID");
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+        if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            WaitForSingleObject(h, 10_000);
+            let _ = CloseHandle(h);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let started = std::time::Instant::now();
+        let proc = PathBuf::from(format!("/proc/{pid}"));
+        while proc.exists() && started.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+}
+
 /// Download and start the installer, then quit so it can replace the app.
 #[tauri::command]
 async fn update_install(app: AppHandle) -> CmdResult<()> {
@@ -870,6 +907,7 @@ async fn image_size(path: String) -> CmdResult<Option<(usize, usize)>> {
 }
 
 fn main() {
+    wait_for_previous();
     let launch = windows_mgr::parse_args(std::env::args());
     tauri::Builder::default()
         // Must come first: a second start hands its arguments to the
@@ -939,6 +977,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            relaunch,
             image_size,
             places,
             list_dir,

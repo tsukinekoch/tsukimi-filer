@@ -88,8 +88,8 @@ function toggle(on, onchange) {
 }
 
 function renderFiles(pane) {
-  pane.replaceChildren(
-    IS_WINDOWS ? row("Delete キーで送る先", choice([["tsukimi", "Tsukimi のゴミ箱"], ["recycle", "Windows のごみ箱"]],
+  pane.replaceChildren(...[
+    IS_WINDOWS ? row("Delete の送り先", choice([["tsukimi", "Tsukimi のゴミ箱"], ["recycle", "Windows のごみ箱"]],
       settings.delete?.target === "recycle" ? "recycle" : "tsukimi",
       (k) => { settings.delete = { ...(settings.delete ?? {}), target: k }; saveSettings(); })) : null,
     row("隠しファイルを表示", toggle(!!settings.view.showHidden, (on) => { settings.view.showHidden = on; saveSettings(); hooks.onChange(); })),
@@ -99,7 +99,7 @@ function renderFiles(pane) {
       const cur = () => settings.transfer?.duplicateTemplate ?? "{name} ({n})";
       const sample = el("span", { class: "dup-sample" });
       const show = (v) => { sample.textContent = v.replace(/\{ext\}/g, "").replace("{name}", "写真").replace("{n}", "1") + ".jpg"; };
-      const input = el("input", { value: cur(), spellcheck: "false", "aria-label": "重複時の名前（{name} 元の名前、{n} 番号）" });
+      const input = el("input", { value: cur(), spellcheck: "false", "aria-label": "重複時の名前" });
       input.oninput = () => show(input.value);
       input.onchange = () => {
         const v = input.value.replace(/\{ext\}/g, "").trim();
@@ -111,5 +111,6 @@ function renderFiles(pane) {
       show(cur());
       return el("span", { class: "dup-row" }, input, sample);
     })()),
-    row("Tsukimi のゴミ箱", el("button", { onclick: () => { $("settings").close(); hooks.openTrash(); } }, "中身を見る")));
+    row("Tsukimi のゴミ箱", el("button", { onclick: () => { $("settings").close(); hooks.openTrash(); } }, "開く")),
+  ].filter(Boolean));
 }

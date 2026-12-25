@@ -31,27 +31,31 @@ export async function renderSystem(pane) {
   let st;
   try { st = await invoke("system_status"); } catch (e) { pane.replaceChildren(el("p", { class: "ld-empty" }, "状態を読めなかった: " + e)); return; }
   const setSystem = (k, v) => { settings.system = { ...(settings.system ?? {}), [k]: v }; saveSettings(); };
-  pane.replaceChildren(
+  // Read only at start: a restart button shows once it was changed.
+  const gpuAtStart = settings.system?.gpu !== false;
+  const restart = el("button", { hidden: true, onclick: () => invoke("relaunch").catch((e) => toast("再起動できなかった: " + e)) }, "再起動");
+  pane.replaceChildren(...[
     IS_WINDOWS ? defaultAppRow(st.default_app) : null,
-    row("ウィンドウを閉じても常駐する", null,
+    row("常駐", null,
       toggle(st.resident, (on) => { setSystem("resident", on); invoke("set_resident", { on }); })),
-    row("Windows の起動時に常駐を始める", null,
+    row("自動起動", null,
       toggle(st.autostart, async (on, input) => {
         try { await invoke("set_autostart", { on }); }
         catch (e) { input.checked = !on; toast("変えられなかった: " + e); }
       })),
-    row("外から開いたフォルダはタブで開く", null,
+    row("外部のフォルダをタブで開く", null,
       toggle(settings.system?.openInTab !== false, (on) => setSystem("openInTab", on))),
-    IS_WINDOWS ? row("起動時に、Tsukimi で開くか確認する", null,
+    IS_WINDOWS ? row("起動時の確認", null,
       toggle(settings.system?.askDefaultApp !== false, (on) => setSystem("askDefaultApp", on))) : null,
-    IS_WINDOWS ? row("描画に GPU を使う", "Tsukimi を終了して開き直すと変わる",
-      toggle(settings.system?.gpu !== false, (on) => setSystem("gpu", on))) : null);
+    IS_WINDOWS ? row("GPU 描画", null, el("span", { class: "sys-controls" }, restart,
+      toggle(gpuAtStart, (on) => { setSystem("gpu", on); restart.hidden = on === gpuAtStart; }))) : null,
+  ].filter(Boolean));
 }
 
 function defaultAppRow(status) {
   const box = el("div", { class: "sys-row" });
   const draw = (s) => {
-    const detail = !s.enabled && s.other ? `今は ${s.other} が設定されている` : null;
+    const detail = !s.enabled && s.other ? `今は ${s.other}` : null;
     const btn = el("button", { class: s.enabled ? "" : "primary", onclick: async () => {
       if (!s.enabled && !(await confirmDialog("フォルダを開くアプリを Tsukimi にする？", "Tsukimi を消す前には「エクスプローラーに戻す」で戻してください。", "Tsukimi にする"))) return;
       btn.disabled = true;
@@ -61,7 +65,7 @@ function defaultAppRow(status) {
         draw(next);
       } catch (e) { toast("変えられなかった: " + e); btn.disabled = false; }
     } }, s.enabled ? "エクスプローラーに戻す" : "Tsukimi にする");
-    box.replaceChildren(el("div", {}, el("div", { class: "sys-label" }, "フォルダと Win+E を Tsukimi で開く" + (s.enabled ? "（設定中）" : "")), detail ? el("div", { class: "sys-detail" }, detail) : null), btn);
+    box.replaceChildren(el("div", {}, el("div", { class: "sys-label" }, s.enabled ? "フォルダと Win+E は Tsukimi" : "フォルダと Win+E"), detail ? el("div", { class: "sys-detail" }, detail) : null), btn);
   };
   draw(status);
   return box;
