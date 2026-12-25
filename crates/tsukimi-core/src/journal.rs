@@ -30,7 +30,12 @@ pub enum Op {
     Transfer { mode: TransferMode, items: Vec<TransferRecord> },
     /// A new file, shortcut, zip or extracted folder. Undo sends it to the
     /// trash (its contents may have been edited since).
-    Create { path: PathBuf },
+    Create {
+        path: PathBuf,
+        /// Set when the new thing came from making or unpacking an archive.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        how: Option<CreateHow>,
+    },
     /// Something taken back out of Tsukimi's trash from the trash screen.
     Restore { path: PathBuf, trash_id: String },
     /// Deleted for good (Shift+Delete, or emptied from the trash). Cannot
@@ -48,6 +53,13 @@ pub enum Op {
     /// The change undone by `undo`, made again. `op` is what was done this
     /// time (with fresh trash ids).
     Redo { undo: String, op: Box<Op> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CreateHow {
+    Compress,
+    Extract,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -9,7 +9,7 @@ use crate::dirsize::{dir_size, DirSize};
 use crate::error::{Error, IoContext, Result};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::journal::{Actor, Journal, JournalEntry, Op, RenamePair};
+use crate::journal::{Actor, Journal, JournalEntry, CreateHow, Op, RenamePair};
 use crate::rename::{apply_batch, check_batch, validate_name};
 use crate::search::{self, SearchResult};
 use crate::scope::Scope;
@@ -223,7 +223,7 @@ impl Engine {
         let _lock = self.lock()?;
         let path = self.writable_target(path)?;
         make(&path).at(&path)?;
-        self.journal.record(actor, Op::Create { path: display(&path) })
+        self.journal.record(actor, Op::Create { path: display(&path), how: None })
     }
 
     /// A new empty file.
@@ -281,7 +281,7 @@ impl Engine {
         }
         rep.tick(true);
         let _lock = self.lock()?;
-        let entry = self.journal.record(actor, Op::Create { path: display(&out) })?;
+        let entry = self.journal.record(actor, Op::Create { path: display(&out), how: Some(CreateHow::Compress) })?;
         Ok(ArchiveOutcome { entry: Some(entry), output: display(&out), cancelled: false, skipped: vec![] })
     }
 
@@ -314,7 +314,7 @@ impl Engine {
         };
         rep.tick(true);
         let _lock = self.lock()?;
-        let entry = self.journal.record(actor, Op::Create { path: display(&out) })?;
+        let entry = self.journal.record(actor, Op::Create { path: display(&out), how: Some(CreateHow::Extract) })?;
         Ok(ArchiveOutcome { entry: Some(entry), output: display(&out), cancelled: false, skipped })
     }
 
@@ -518,7 +518,7 @@ impl Engine {
             }
             // Undoing a copy sends the copy to the trash, so even the undo
             // can be taken back by hand.
-            Op::Copy { to: path, .. } | Op::Create { path } | Op::Restore { path, .. } => {
+            Op::Copy { to: path, .. } | Op::Create { path, .. } | Op::Restore { path, .. } => {
                 trashed.push(self.trash.put(path)?);
             }
             Op::Trash { trash_id, .. } => {

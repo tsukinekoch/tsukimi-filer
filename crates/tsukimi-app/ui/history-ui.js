@@ -19,7 +19,7 @@ export function describe(op) {
     case "trash": return `「${base(op.path)}」をゴミ箱へ`;
     case "rename_batch": return `${op.pairs.length} 個の名前を一括変更`;
     case "transfer": return `${many(op.items, (x) => base(x.from))}を「${base(dirOf(op.items[0]?.to ?? ""))}」へ${op.mode === "copy" ? "コピー" : "移動"}`;
-    case "create": return `「${base(op.path)}」を作成`;
+    case "create": return op.how === "extract" ? `「${base(op.path)}」に展開` : op.how === "compress" ? `「${base(op.path)}」に圧縮` : `「${base(op.path)}」を作成`;
     case "restore": return `「${base(op.path)}」をゴミ箱から戻した`;
     case "delete": return `${many(op.paths, base)}を完全に削除`;
     case "recycle": return `${many(op.paths, base)}を Windows のごみ箱へ`;
@@ -174,7 +174,10 @@ async function blocker(c) {
   return bad < 0 ? null : checks[bad][2];
 }
 
-const KINDS = [["move", "移動"], ["copy", "コピー"], ["rename", "名前の変更"], ["trash", "ゴミ箱"], ["create", "作成"], ["delete", "削除"]];
+const KINDS = [["move", "移動"], ["copy", "コピー"], ["rename", "名前の変更"], ["trash", "ゴミ箱"], ["create", "作成"], ["archive", "圧縮・展開"], ["delete", "削除"]];
+const ARCHIVE_EXTS = ["zip", "7z", "rar", "tar", "gz", "tgz"];
+// Entries from before "how" was recorded: a new archive file was a compress.
+const isArchiveOp = (op) => op.type === "create" && (!!op.how || ARCHIVE_EXTS.includes(String(op.path).split(".").pop().toLowerCase()));
 function kindOf(op) {
   switch (op.type) {
     case "move": return isRename(op) ? "rename" : "move";
@@ -183,7 +186,7 @@ function kindOf(op) {
     case "transfer": return op.mode === "copy" ? "copy" : "move";
     case "trash": case "restore": return "trash";
     case "delete": case "recycle": return "delete";
-    default: return "create";
+    default: return isArchiveOp(op) ? "archive" : "create";
   }
 }
 const PERIODS = [["today", "今日"], ["yesterday", "昨日"], ["7", "7日以内"], ["30", "30日以内"]];
