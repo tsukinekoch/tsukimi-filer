@@ -21,8 +21,13 @@ export const uid = () => Math.random().toString(36).slice(2, 10);
 // ---------- paths ----------
 export const sepOf = (p) => (p.includes("\\") ? "\\" : "/");
 /** Lists that are not folders: network computers, recent files. */
-export const VIRTUAL = { network: "network:", recent: "recent:" };
-export const isVirtual = (p) => p === VIRTUAL.network || p === VIRTUAL.recent;
+export const VIRTUAL = { network: "network:", recent: "recent:", home: "home:" };
+export const isVirtual = (p) => p === VIRTUAL.network || p === VIRTUAL.recent || p === VIRTUAL.home;
+/** The sidebar category a new tab lists: the first one with entries, or null (then drives). */
+export function homeCategory() {
+  const cats = [...(settings.sidebarLoose?.items?.length ? [settings.sidebarLoose] : []), ...(settings.sidebar ?? [])];
+  return cats.find((c) => c.items?.length) ?? null;
+}
 const isServer = (p) => /^\\\\[^\\]+\\?$/.test(p);
 
 export function parentOf(p) {
@@ -42,6 +47,7 @@ export function join(dir, name) {
   return dir.endsWith(sep) ? dir + name : dir + sep + name;
 }
 export function baseName(p) {
+  if (isVirtual(p)) return crumbsOf(p)[0].label;
   const sep = sepOf(p);
   const s = p.endsWith(sep) && p.length > 3 ? p.slice(0, -1) : p;
   return s.slice(s.lastIndexOf(sep) + 1) || s;
@@ -51,6 +57,7 @@ export function baseName(p) {
 export function crumbsOf(p) {
   if (p === VIRTUAL.network) return [{ label: "ネットワーク", path: p }];
   if (p === VIRTUAL.recent) return [{ label: "最近使ったファイル", path: p }];
+  if (p === VIRTUAL.home) return [{ label: homeCategory()?.name ?? "ドライブ", path: p }];
   const server = /^\\\\([^\\]+)/.exec(p);
   if (server && isServer(p)) return [{ label: "ネットワーク", path: VIRTUAL.network }, { label: server[1], path: server[0] }];
   const unc = /^\\\\[^\\]+\\[^\\]+/.exec(p); // \\server\share

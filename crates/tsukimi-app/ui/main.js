@@ -10,7 +10,7 @@
 // 4. Large folders are rendered virtually: only visible rows exist in the DOM.
 
 import {
-  $, el, invoke, convertFileSrc, parentOf, join, baseName, crumbsOf, isVirtual, VIRTUAL, fmtSize, fmtDate, toast, ask,
+  $, el, invoke, convertFileSrc, parentOf, join, baseName, crumbsOf, isVirtual, VIRTUAL, homeCategory, fmtSize, fmtDate, toast, ask,
   showMenu, settings, loadSettings, saveSettings, followSettings,
 } from "./common.js";
 import { iconFor, extOf, IMAGE_EXTS, uiIcon } from "./icons.js";
@@ -18,7 +18,7 @@ import { initSidebar, renderSidebar, pinMenu, setPlaces, mapNetworkDrive } from 
 import { beginDrag, registerDropZone, dropMode, modeLabel, initExternalDrops } from "./dnd.js";
 import { applyLook, setBackgroundImage } from "./appearance.js";
 import { openSettings, initSettings } from "./settings-ui.js";
-import { initGroups, tabStrip, subStrip, renderSaved, syncBoard, chipDrop, boardDrop, panelDrop, afterReorder, keepOpenGroups, restoreOpenGroups, refreshStills } from "./groups.js";
+import { initGroups, newGroup, joinGroup, groupOfTab, tabStrip, subStrip, renderSaved, syncBoard, chipDrop, boardDrop, panelDrop, afterReorder, keepOpenGroups, restoreOpenGroups, refreshStills } from "./groups.js";
 import { openBatchRename } from "./rename-dialog.js";
 import { initTransfers, copyToClipboard, paste, transfer, cutPaths } from "./transfer-ui.js";
 import { openHistory, openTrash, undoLast, redoLast, deleteItems } from "./history-ui.js";
@@ -100,6 +100,16 @@ function navigate(t, path, { push = true } = {}) {
   if (t.id === state.active) { $("list").scrollTop = 0; renderAll(); }
 }
 
+// A new tab lists the first sidebar category (or the drives): shortcuts, not
+// a folder, so nothing is pasted, dropped, renamed or deleted here.
+let placesList = [], homeKey = "";
+function homeEntries() {
+  const cat = homeCategory();
+  if (cat) return cat.items.map((it) => ({ name: it.name, path: it.path, kind: it.kind === "file" ? "file" : "dir", hidden: false }));
+  return placesList.filter((p) => p.kind !== "folder").map((p) => ({ name: p.name ?? p.path, path: p.path, kind: "dir", hidden: false }));
+}
+const isHome = (t) => t.path === VIRTUAL.home;
+
 async function load(t, { keepSelection = false, quiet = false } = {}) {
   const seq = ++t.seq;
   const path = t.path;
@@ -108,7 +118,7 @@ async function load(t, { keepSelection = false, quiet = false } = {}) {
     if (t.id === state.active) renderTabs();
   }
   try {
-    const entries = await invoke("list_dir", { path });
+    const entries = path === VIRTUAL.home ? homeEntries() : await invoke("list_dir", { path });
     if (seq !== t.seq || !state.tabs.includes(t)) return; // stale (rule 2)
     t.entries = entries;
     t.status = "ok";
@@ -157,7 +167,7 @@ function rebuildView(t) {
   const gOf = new Map();
   if (gkey !== "none") for (const e of items) gOf.set(e, groupOf(gkey, e, size));
   // Recent files keep their order (newest first) unless sorted by a column.
-  if (t.path === VIRTUAL.recent && !t.sorted) { t.view = items; t.groups = [{ start: 0, end: items.length, label: null }]; t.cursor = Math.min(t.cursor, Math.max(0, items.length - 1)); return; }
+  if ((t.path === VIRTUAL.recent || isHome(t)) && !t.sorted) { t.view = items; t.groups = [{ start: 0, end: items.length, label: null }]; t.cursor = Math.min(t.cursor, Math.max(0, items.length - 1)); return; }
   t.view = [...items].sort((a, b) => {
     if (gkey !== "none") {
       const [ra, la] = gOf.get(a), [rb, lb] = gOf.get(b);
@@ -339,7 +349,7 @@ function renderAll() {
 // The backend watches the folders the tabs show and says when one changed.
 let watchedKey = "";
 function syncWatches() {
-  const paths = [...new Set(state.tabs.map((t) => t.path).filter(Boolean))];
+  const paths = [...new Set(state.tabs.map((t) => t.path).filter((p) => p && !isVirtual(p)))];
   const key = paths.join("\n");
   if (key === watchedKey) return;
   watchedKey = key;
@@ -366,7 +376,7 @@ function renderTabs() {
       if (ev.button === 1) { ev.preventDefault(); closeTab(t.id); }
       else if (ev.button === 0 && !ev.target.closest(".close")) activate(t.id);
     };
-    e.onpointerdown = (ev) => { if (!ev.target.closest(".close")) beginDrag(ev, { kind: "tab", id: t.id, label: baseName(t.path), icons: [iconFor({ kind: "dir", name: baseName(t.path) })] }); };
+    e.onpointerdown = (ev) => { if (!ev.target.closest(".close")) beginDrag(ev, { kind: "tab", id: t.id, label: "タブ「" + baseName(t.path) + "」", icons: [uiIcon("tabs")] }); };
     return e;
   };
   $("tabs").replaceChildren(...tabStrip(tabEl));
@@ -591,12 +601,14 @@ function openEntry(t, e) {
 }
 
 async function trashSelected(permanent = false) {
+  if (isHome(tab())) return toast("ここは一覧なので、消すならサイドバーで登録を解除してください");
   const items = targets(tab());
   if (await deleteItems(items.map((e) => e.path), { permanent })) refreshAll();
 }
 
 async function renameItems() {
   const t = tab();
+  if (isHome(t)) return;
   const items = targets(t);
   if (!items.length) return;
   if (items.length > 1) {
@@ -792,6 +804,13 @@ async function shellMenu(paths, { verb = null, extended = false } = {}) {
 
 function itemMenu(ev, e) {
   const t = tab();
+  if (isHome(t)) {
+    return showMenu(ev.clientX, ev.clientY, [
+      { label: "開く", key: "Enter", action: () => openEntry(t, e) },
+      e.kind === "dir" ? { label: "新しいタブで開く", key: "中クリック", action: () => newTab(e.path, false) } : null,
+      { label: "コピー", key: K("copy"), action: () => copyToClipboard(targets(t), false) },
+    ].filter(Boolean));
+  }
   const items = targets(t);
   const many = items.length > 1;
   const isImage = e.kind === "file" && IMAGE_EXTS.has(extOf(e.name));
@@ -947,7 +966,7 @@ registerDropZone((pt, payload, mods) => {
     return { el: it, cls: "drop-into", label: modeLabel(dropMode(payload.paths, dest, mods), dest),
       drop: (m) => transfer(payload.paths, dest, dropMode(payload.paths, dest, m)) };
   }
-  if (t.search) return null;
+  if (t.search || isVirtual(t.path)) return null;
   const dest = t.path;
   if (payload.paths.every((p) => parentOf(p) === dest) && !(mods.ctrl)) return null;
   return { el: $("list"), cls: "drop-into", label: modeLabel(dropMode(payload.paths, dest, mods), dest),
@@ -969,8 +988,13 @@ registerDropZone((pt, payload, mods) => {
   if (payload.kind === "tab") {
     if (payload.id === t.id) return null;
     const r = hit.getBoundingClientRect();
+    // The middle of a tab groups the two; its ends reorder.
+    if (pt.x > r.left + r.width * 0.28 && pt.x < r.right - r.width * 0.28) {
+      const g = groupOfTab(t);
+      return { el: hit, cls: "drop-group", label: g ? `「${g.name}」に入れる` : "グループにする", drop: () => groupTabs(payload.id, t) };
+    }
     const after = pt.x > r.left + r.width / 2;
-    return { el: hit, cls: after ? "drop-after" : "drop-before", label: "ここへ", drop: () => {
+    return { el: hit, cls: after ? "drop-after" : "drop-before", label: "ここに並べる", drop: () => {
       const from = state.tabs.findIndex((x) => x.id === payload.id);
       const [moving] = state.tabs.splice(from, 1);
       const to = state.tabs.indexOf(t) + (after ? 1 : 0);
@@ -990,6 +1014,21 @@ registerDropZone((pt, payload, mods) => {
     },
     drop: (m) => { clearTimeout(tabHover.timer); tabHover.id = null; transfer(payload.paths, dest, dropMode(payload.paths, dest, m)); } };
 });
+
+/** Drop a tab on another: join its group, or make a new group of the two. Undo puts both back. */
+function groupTabs(movingId, target) {
+  const moving = state.tabs.find((x) => x.id === movingId);
+  if (!moving) return;
+  const before = [[moving, moving.group], [target, target.group]];
+  const g = groupOfTab(target);
+  if (g) joinGroup(moving, g);
+  else newGroup([target, moving]);
+  // Keep the dropped tab next to the one it was dropped on.
+  state.tabs.splice(state.tabs.indexOf(moving), 1);
+  state.tabs.splice(state.tabs.indexOf(target) + 1, 0, moving);
+  renderAll();
+  toast(g ? `「${g.name}」に入れた` : "グループにした", { label: "元に戻す", run: () => { for (const [t, id] of before) t.group = id; renderAll(); } });
+}
 
 $("list").addEventListener("contextmenu", (ev) => {
   ev.preventDefault();
@@ -1180,7 +1219,7 @@ $("header").addEventListener("pointerdown", (ev) => {
   grip.addEventListener("pointercancel", up, { once: true });
 });
 
-$("new-tab").onclick = () => newTab(tab().path);
+$("new-tab").onclick = () => newTab(VIRTUAL.home);
 $("back").onclick = () => { const t = tab(); if (t.back.length) { t.fwd.push(t.path); navigate(t, t.back.pop(), { push: false }); } };
 $("forward").onclick = () => { const t = tab(); if (t.fwd.length) { t.back.push(t.path); navigate(t, t.fwd.pop(), { push: false }); } };
 $("up").onclick = () => navigate(tab(), parentOf(tab().path));
@@ -1221,7 +1260,7 @@ function renderCrumbs(t) {
         onclick: (ev) => { ev.stopPropagation(); navigate(tab(), c.path); },
         onauxclick: (ev) => { if (ev.button === 1) { ev.stopPropagation(); newTab(c.path, false); } } }, c.label));
     }
-    if (i < parts.length - 1 || parts.length === 1) {
+    if ((i < parts.length - 1 || parts.length === 1) && !isVirtual(c.path)) {
       inner.append(el("button", { class: "sep", onclick: (ev) => { ev.stopPropagation(); childMenu(ev, c.path); } }, "›"));
     }
   });
@@ -1278,7 +1317,7 @@ $("search-clear").onclick = () => { clearSearch(tab()); $("list").focus(); };
 function commandActions(t) {
   const targetsOrHere = () => { const items = targets(t); return items.length ? items.map((x) => x.path) : [t.path]; };
   return {
-    newTab: () => newTab(t.path),
+    newTab: () => newTab(VIRTUAL.home),
     closeTab: () => closeTab(t.id),
     nextTab: () => cycleTab(1),
     prevTab: () => cycleTab(-1),
@@ -1290,7 +1329,7 @@ function commandActions(t) {
     search: () => $("search").focus(),
     refresh: () => refreshAll(),
     copy: () => copyToClipboard(targets(t), false),
-    cut: () => copyToClipboard(targets(t), true),
+    cut: () => (isHome(t) ? null : copyToClipboard(targets(t), true)),
     paste: () => (t.search ? toast("検索結果には貼り付けられない") : paste(t.path)),
     rename: () => renameItems(),
     trash: () => trashSelected(false),
@@ -1376,9 +1415,17 @@ function typeAhead(t, ch) {
   initPreview({ sizeOf: (e) => sizeCache.get(e.path) });
   initExternalDrops({});
   const places = await invoke("places");
+  placesList = places;
   initSidebar(places, {
     navigate: (p) => navigate(tab(), p),
     openInNewTab: (p) => newTab(p, false),
+    // New-tab lists follow the sidebar.
+    sidebarChanged: () => {
+      const key = JSON.stringify([homeCategory()?.name, homeEntries()]);
+      if (key === homeKey) return;
+      homeKey = key;
+      for (const t of state.tabs) if (isHome(t)) load(t, { keepSelection: true, quiet: true });
+    },
     currentPath: () => tab()?.path ?? "",
     transferInto: (paths, dest, mode) => transfer(paths, dest, mode),
     shellVerb: (path, verb) => shellMenu([path], { verb }),

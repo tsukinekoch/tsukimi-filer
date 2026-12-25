@@ -163,6 +163,7 @@ function networkMenu(ev, p) {
 }
 
 export function renderSidebar() {
+  queueMicrotask(() => hooks.sidebarChanged?.());
   const current = hooks.currentPath();
   $("categories").replaceChildren(...allCats().map((cat) => {
     const isLoose = cat.id === LOOSE;

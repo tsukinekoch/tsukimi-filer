@@ -50,6 +50,8 @@ export function newGroup(tabs, name) {
   return g;
 }
 
+/** The group a tab is in, or null. */
+export function groupOfTab(t) { return groupOf(t) ?? null; }
 export function joinGroup(t, g) { t.group = g?.id ?? null; normalize(); }
 
 /** The top row: ungrouped tabs, and one tab-sized entry per group. */
@@ -132,6 +134,7 @@ function tabMenu(ev, t) {
     ...others.map((o) => ({ label: `「${o.name}」に入れる`, action: () => { joinGroup(t, o); h.renderAll(); } })),
     g ? { label: "グループから出す", action: () => { joinGroup(t, null); h.renderAll(); } } : null,
     "-",
+    { label: "タブを複製", action: () => h.newTab(t.path, true) },
     { label: "ほかのタブを閉じる", action: () => closeOthers(t) },
     { label: t.locked ? "閉じる（ロック中）" : "閉じる", disabled: t.locked, action: () => h.closeTab(t.id) },
   ].filter(Boolean));
