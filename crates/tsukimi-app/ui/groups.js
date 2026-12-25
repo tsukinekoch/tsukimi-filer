@@ -9,7 +9,7 @@
 
 import { $, el, toast, showMenu, settings, saveSettings, uid, editInPlace } from "./common.js";
 import { uiIcon, iconFor, folderIcon, IMAGE_EXTS, extOf } from "./icons.js";
-import { beginDrag, dropMode, modeLabel } from "./dnd.js";
+import { beginDrag, dropMode, modeLabel, dragOut } from "./dnd.js";
 import { snapRect, snapResize, guides, pushApart, settle, freeSpot, keepInside, overlaps, GAP, MIN_W, MIN_H } from "./board.js";
 import { freshName } from "./inline-name.js";
 
@@ -625,10 +625,30 @@ function drawGuides(lines) {
   }
 }
 
+/** A card's file, when the pointer leaves the window while the card is held: handed to Windows so it can go into another app. */
+const outside = (e) => e.clientX < 0 || e.clientY < 0 || e.clientX >= innerWidth || e.clientY >= innerHeight;
+function handOut(g, key) {
+  const c = key.startsWith("c") && g.cards.find((x) => x.id === key);
+  if (!c) return false;
+  dragOut([c.path]);
+  return true;
+}
+
 function moveStart(ev, g, key, node, kind) {
   if (ev.button !== 0) return;
   ev.preventDefault();
-  if (isPinned(g, key)) return nudgeLock(node);
+  // Keep the pointer's moves coming when it leaves the window.
+  try { ev.target.setPointerCapture(ev.pointerId); } catch { /* not capturable */ }
+  if (isPinned(g, key)) {
+    // A locked card does not move, but its file can still be dragged out.
+    if (kind !== "move" || !key.startsWith("c")) return nudgeLock(node);
+    const mv = (e) => { if (outside(e) && handOut(g, key)) stop(); };
+    const stop = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", upL); };
+    const upL = () => { stop(); nudgeLock(node); };
+    addEventListener("pointermove", mv);
+    addEventListener("pointerup", upL);
+    return;
+  }
   const pinned = pinnedOf(g);
   let last = { ...g.layout[key] };
   const start = { x: ev.clientX, y: ev.clientY };
@@ -636,6 +656,8 @@ function moveStart(ev, g, key, node, kind) {
   const r0 = { ...g.layout[key] };
   const nodes = () => Object.fromEntries([...$("board").querySelectorAll(".board-canvas > [data-key]")].map((n) => [n.dataset.key, n]));
   const move = (e) => {
+    // Out of the window: the card goes back to its place and its file is dragged on.
+    if (kind === "move" && outside(e) && key.startsWith("c")) { end(false); handOut(g, key); return; }
     const dx = e.clientX - start.x, dy = e.clientY - start.y;
     const card = key.startsWith("c");
     const minW = card ? 140 : MIN_W, minH = card ? CARD_MIN_H : MIN_H;

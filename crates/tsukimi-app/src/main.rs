@@ -22,6 +22,7 @@ mod update;
 mod watch;
 mod winplaces;
 mod elevated;
+mod os_drag;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -795,26 +796,16 @@ async fn shell_menu(paths: Vec<PathBuf>, verb: Option<String>, extended: bool) -
 /// into Explorer, a browser, a chat app… Runs on the main thread, where the
 /// window's OLE drag-and-drop lives.
 #[tauri::command]
-async fn start_os_drag(window: tauri::WebviewWindow, paths: Vec<PathBuf>, move_mode: bool) -> CmdResult<()> {
-    #[cfg(windows)]
-    {
-        let w = window.clone();
-        window
-            .run_on_main_thread(move || {
-                let options = drag::Options {
-                    mode: if move_mode { drag::DragMode::Move } else { drag::DragMode::Copy },
-                    ..Default::default()
-                };
-                let image = drag::Image::Raw(include_bytes!("../icons/32x32.png").to_vec());
-                let _ = drag::start_drag(&w, drag::DragItem::Files(paths), image, |_, _| {}, options);
-            })
-            .map_err(|e| e.to_string())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (window, paths, move_mode);
-        Err("この OS では他のアプリへのドラッグに未対応".into())
-    }
+async fn start_os_drag(window: tauri::WebviewWindow, paths: Vec<PathBuf>, move_mode: bool) -> CmdResult<os_drag::Outcome> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    window
+        .run_on_main_thread(move || {
+            let _ = tx.send(os_drag::run(paths, move_mode));
+        })
+        .map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|e| e.to_string())?)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Let the person choose an image for the background. `None` when they

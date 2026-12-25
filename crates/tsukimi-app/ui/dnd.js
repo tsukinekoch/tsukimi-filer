@@ -6,7 +6,7 @@
 // Tauri's drag-drop event, and a drag that leaves the window is handed to
 // the OS so files can be dropped into Explorer, a browser, chat apps…
 
-import { el, invoke, baseName } from "./common.js";
+import { el, invoke, baseName, toast } from "./common.js";
 
 const THRESHOLD = 5;
 const zones = [];
@@ -107,7 +107,7 @@ export function beginDrag(ev, payload) {
       const paths = payload.paths;
       const moveMode = e.shiftKey;
       end(false);
-      invoke("start_os_drag", { paths, moveMode }).catch(() => {});
+      dragOut(paths, moveMode);
       return;
     }
     const target = outside ? null : findTarget(pt, payload, mods(e));
@@ -189,3 +189,14 @@ export function initExternalDrops({ onDrop }) {
   });
 }
 let hlPaths = [];
+
+/**
+ * Go on dragging files outside Tsukimi (Windows takes the drag): into
+ * Explorer, a browser, a chat app… Says so when the place they were
+ * released over did not take them.
+ */
+export function dragOut(paths, moveMode = false) {
+  invoke("start_os_drag", { paths, moveMode })
+    .then((r) => { if (r === "refused") toast("そこには入れられなかった"); })
+    .catch((e) => toast(`ドラッグできなかった: ${e}`));
+}

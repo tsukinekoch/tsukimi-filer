@@ -29,6 +29,9 @@ jobs:
           npm install --no-save --no-package-lock playwright-core@1
           node crates/tsukimi-app/e2e/windows.mjs target/release/tsukimi-app.exe
       - if: runner.os == 'Windows'
+        name: Drag files out to a web page (real mouse)
+        run: node crates/tsukimi-app/e2e/drag-out.mjs target/release/tsukimi-app.exe
+      - if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
           name: tsukimi-windows

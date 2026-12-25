@@ -26,7 +26,6 @@ tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
 windows = "0.62"
-drag = "2"
 rmcp = { version = "3.16", default-features = false, features = ["macros", "server", "transport-io"] }
 schemars = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std"] }
