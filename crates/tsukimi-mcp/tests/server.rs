@@ -301,7 +301,10 @@ async fn every_change_an_agent_makes_can_be_undone() {
     let r = f.call("undo", json!({})).await; assert_ne!(r.is_error, Some(true), "undo zip: {:?}", r.structured_content);
     f.ok("trash", json!({ "path": f.path("work/c.txt") })).await;
     let items = f.ok("list_trash", json!({})).await;
-    let id = items["items"][0]["id"].as_str().unwrap().to_owned();
+    // The trash also holds what earlier undos took away; pick c.txt by name.
+    let id = items["items"].as_array().unwrap().iter()
+        .find(|i| i["name"] == "c.txt")
+        .and_then(|i| i["id"].as_str()).unwrap().to_owned();
     f.ok("restore_from_trash", json!({ "ids": [id] })).await;
     assert_eq!(snapshot(&work), before);
 }
