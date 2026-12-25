@@ -2,7 +2,8 @@
 # page, but a drag to another app must go through Windows.
 #   mouse.ps1 place <pid> <x> <y> <w> <h>   move a process's window; prints its client origin
 #   mouse.ps1 drag <x1> <y1> <x2> <y2>      press, move, rest, release
-param([string]$cmd, [string[]]$a)
+param([string]$cmd)
+$a = @($args | ForEach-Object { "$_" })
 $n = $a | ForEach-Object { $v = 0; if ([int]::TryParse($_, [ref]$v)) { $v } else { 0 } }
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Threading;
