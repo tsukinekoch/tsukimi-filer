@@ -109,6 +109,7 @@ function groupTab(g, on) {
   const n = membersOf(g).length + g.cards.length;
   const e = el("div", { class: "tab group-tab" + (on ? " active" : ""), style: `--g:${g.color}`, dataset: { group: g.id }, title: g.name },
     uiIcon(g.mode === "board" ? "board" : "tabs"), el("span", { class: "title" }, g.name), el("span", { class: "gcount" }, String(n)));
+  e.onpointerdown = (ev) => { if (ev.detail < 2) beginDrag(ev, { kind: "group", id: g.id, label: `グループ「${g.name}」`, icons: [uiIcon("tabs")] }); };
   e.onmousedown = (ev) => {
     if (ev.button !== 0) return;
     if (ev.detail === 2) { ev.preventDefault(); renameGroup(g); return; }
@@ -570,6 +571,27 @@ export function chipDrop(pt, payload) {
     hover.id = g.id;
     hover.timer = setTimeout(() => openGroup(g), 600);
   };
+  const box = hit.getBoundingClientRect();
+  const after = pt.x > box.left + box.width / 2;
+  const atEnd = pt.x < box.left + box.width * 0.28 || pt.x > box.right - box.width * 0.28;
+  if (payload.kind === "group") {
+    // Groups only line up side by side; one never goes inside another.
+    if (payload.id === g.id) return null;
+    return { el: hit, cls: after ? "drop-after" : "drop-before", label: "ここに並べる", drop: () => placeGroup(payload.id, membersOf(g), after) };
+  }
+  if (payload.kind === "tab" && atEnd && !membersOf(g).some((x) => x.id === payload.id)) {
+    // The ends of a group's tab put the tab next to the group, outside it.
+    return { el: hit, cls: after ? "drop-after" : "drop-before", label: "ここに並べる", drop: () => {
+      const tabs = h.state.tabs, t = tabs.find((x) => x.id === payload.id);
+      if (!t) return;
+      tabs.splice(tabs.indexOf(t), 1);
+      const ms = membersOf(g);
+      tabs.splice(after ? tabs.indexOf(ms[ms.length - 1]) + 1 : tabs.indexOf(ms[0]), 0, t);
+      t.group = null;
+      normalize();
+      h.renderAll();
+    } };
+  }
   if (payload.kind === "tab") {
     const t = h.state.tabs.find((x) => x.id === payload.id);
     if (!t || t.group === g.id) return { el: hit, cls: "drop-into", label: `「${g.name}」を開く`, hover: open, drop: () => openGroup(g) };
@@ -577,6 +599,41 @@ export function chipDrop(pt, payload) {
   }
   if (payload.kind === "files") return { el: hit, cls: "drop-into", label: `「${g.name}」を開く`, hover: open, drop: () => openGroup(g) };
   return null;
+}
+
+/** Move a whole group's tabs before or after `target` (a tab or another group's tabs). */
+export function placeGroup(id, target, after) {
+  const g = groups().find((x) => x.id === id);
+  if (!g) return;
+  const tabs = h.state.tabs;
+  const ms = membersOf(g);
+  const rest = tabs.filter((t) => !ms.includes(t));
+  const anchor = after ? target[target.length - 1] : target[0];
+  let at = rest.indexOf(anchor);
+  if (at < 0) return;
+  if (after) at++;
+  tabs.splice(0, tabs.length, ...rest.slice(0, at), ...ms, ...rest.slice(at));
+  normalize();
+  h.renderAll();
+}
+
+/** Saved groups are reordered by dragging them in the sidebar. */
+export function savedDrop(pt, payload) {
+  if (payload.kind !== "saved") return null;
+  const hit = document.elementFromPoint(pt.x, pt.y)?.closest(".saved-group");
+  if (!hit || hit.dataset.saved === payload.id) return null;
+  const r = hit.getBoundingClientRect();
+  const after = pt.y > r.top + r.height / 2;
+  return { el: hit, cls: after ? "drop-after-v" : "drop-before-v", label: "ここに並べる", drop: () => {
+    const list = savedList();
+    const from = list.findIndex((x) => x.id === payload.id);
+    if (from < 0) return;
+    const [m] = list.splice(from, 1);
+    const to = list.findIndex((x) => x.id === hit.dataset.saved) + (after ? 1 : 0);
+    list.splice(to, 0, m);
+    saveSettings();
+    renderSaved();
+  } };
 }
 
 /** Keep group membership when tabs are reordered: a tab dropped next to a group's tab joins it. */
@@ -743,6 +800,7 @@ export function renderSaved() {
       openSaved(s);
     };
     b.oncontextmenu = (ev) => { ev.preventDefault(); savedMenu(ev, s); };
+    b.onpointerdown = (ev) => { if (ev.detail < 2 && !ev.target.closest(".twisty")) beginDrag(ev, { kind: "saved", id: s.id, label: `グループ「${s.name}」`, icons: [uiIcon("tabs")] }); };
     if (!s.open) return [b];
     // Unfolded: the folders it holds, like the entries of a category.
     return [b, ...s.tabs.map((x) => {

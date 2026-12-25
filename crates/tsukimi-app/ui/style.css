@@ -683,3 +683,5 @@ dialog::-webkit-scrollbar-track { margin: var(--r-l) 0; }
 .map-item.card { background: color-mix(in srgb, var(--muted) 30%, transparent); }
 .map-item.active { background: var(--accent); }
 .map-view { position: absolute; border: 1.5px solid var(--text); border-radius: 1px; pointer-events: none; }
+.saved-group.drop-before-v { box-shadow: inset 0 2px 0 var(--accent); }
+.saved-group.drop-after-v { box-shadow: inset 0 -2px 0 var(--accent); }

@@ -18,7 +18,7 @@ import { initSidebar, renderSidebar, pinMenu, setPlaces, mapNetworkDrive } from 
 import { beginDrag, registerDropZone, dropMode, modeLabel, initExternalDrops } from "./dnd.js";
 import { applyLook, setBackgroundImage } from "./appearance.js";
 import { openSettings, initSettings } from "./settings-ui.js";
-import { initGroups, openAsGroup, newGroup, joinGroup, groupOfTab, tabStrip, subStrip, renderSaved, syncBoard, chipDrop, boardDrop, panelDrop, afterReorder, keepOpenGroups, restoreOpenGroups, refreshStills } from "./groups.js";
+import { initGroups, openAsGroup, newGroup, joinGroup, groupOfTab, tabStrip, subStrip, renderSaved, syncBoard, chipDrop, savedDrop, placeGroup, boardDrop, panelDrop, afterReorder, keepOpenGroups, restoreOpenGroups, refreshStills } from "./groups.js";
 import { openBatchRename } from "./rename-dialog.js";
 import { initTransfers, copyToClipboard, paste, transfer, cutPaths } from "./transfer-ui.js";
 import { openHistory, openTrash, undoLast, redoLast, deleteItems } from "./history-ui.js";
@@ -1018,6 +1018,7 @@ registerDropZone((pt, payload, mods) => {
 });
 
 registerDropZone(chipDrop);
+registerDropZone(savedDrop);
 registerDropZone(boardDrop);
 registerDropZone(panelDrop);
 
@@ -1029,6 +1030,13 @@ registerDropZone((pt, payload, mods) => {
   if (!hit) { clearTimeout(tabHover.timer); tabHover.id = null; return null; }
   const t = state.tabs.find((x) => x.id === +hit.dataset.tab);
   if (!t) return null;
+  if (payload.kind === "group") {
+    // A group lines up next to a top-row tab; the second row is not for groups.
+    if (hit.closest(".sub-tabs") || groupOfTab(t)) return null;
+    const r = hit.getBoundingClientRect();
+    const after = pt.x > r.left + r.width / 2;
+    return { el: hit, cls: after ? "drop-after" : "drop-before", label: "ここに並べる", drop: () => placeGroup(payload.id, [t], after) };
+  }
   if (payload.kind === "tab") {
     if (payload.id === t.id) return null;
     const r = hit.getBoundingClientRect();
