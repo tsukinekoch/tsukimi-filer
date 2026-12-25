@@ -1,0 +1,10 @@
+name: net-probe
+on:
+  push:
+    branches: [wip/net-probe]
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo run -q --manifest-path proto/net-probe/Cargo.toml
