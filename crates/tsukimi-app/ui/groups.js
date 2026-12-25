@@ -898,7 +898,7 @@ export function renderSaved() {
       f.onclick = () => (isFile ? h.openPath(c.path) : h.navigate(c.path));
       return f;
     })];
-  })), folded ? null : el("button", { class: "add-row", onclick: createSavedGroup }, "＋ 新規グループを作成"));
+  })), folded ? null : el("button", { class: "add-row", onclick: createSavedGroup }, uiIcon("plus"), "新規グループを作成"));
 }
 
 function renameSaved(s, n) {
