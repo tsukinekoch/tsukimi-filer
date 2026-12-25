@@ -1504,7 +1504,7 @@ function typeAhead(t, ch) {
   initGroups({ state, tab, activate, stillView, openPath: (path) => openEntry(tab(), { kind: "file", path }),
     thumbSrc: (path, size) => (SHELL_THUMBS ? convertFileSrc(path, "thumb") + "?s=" + Math.round(size * devicePixelRatio) : convertFileSrc(path)), navigate: (p) => navigate(tab(), p), newTab, closeTab, renderAll, baseName, transfer, afterMove: () => requestAnimationFrame(renderList),
     isFirstWindow: () => soloWindow });
-  initSettings({ onChange: () => { applyKeyHints(); renderSidebar(); renderAll(); }, setFoldersFirst, openTrash: () => openTrash({ onChange: refreshAll }) });
+  initSettings({ onChange: () => { applyKeyHints(); renderSidebar(); renderAll(); }, setFoldersFirst, openTrash: () => openTrash({ onChange: refreshAll }), openHistory: () => openHistory({ onChange: refreshAll, navigate: (p) => navigate(tab(), p) }) });
   applyKeyHints();
   initUpdates();
   setTimeout(maybeAskDefaultApp, 800);

@@ -765,3 +765,35 @@ dialog.history .ld-body { flex-direction: column; }
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--r-m); overflow: hidden; }
 .ld-tools .seg button { border: 0; border-radius: 0; height: 26px; background: none; color: var(--muted); }
 .ld-tools .seg button.on { background: var(--sel); color: var(--sel-text); }
+/* Settings > AI 連携 */
+.ai-sec { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 18px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
+.ai-sec h4 { margin: 0 0 4px; font-size: var(--fs-cap); color: var(--muted); font-weight: 600; }
+.ai-k { color: var(--muted); font-size: var(--fs-cap); margin-right: 10px; }
+.ai-k2 { margin-top: 6px; }
+.ai-guard { font-size: var(--fs-body); }
+.ai-list { display: flex; flex-direction: column; gap: 4px; }
+.ai-path { display: flex; align-items: center; gap: 6px; height: 28px; }
+.ai-path .ti { width: 15px; height: 15px; color: var(--muted); }
+.ai-path span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-row { display: grid; grid-template-columns: 1fr 230px 90px; align-items: center; gap: 12px; height: 40px; padding: 0 4px; }
+.ai-row.missing .ai-name { color: var(--muted); }
+.ai-name { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.ai-sub { font-weight: 400; font-size: var(--fs-cap); color: var(--muted); }
+.ai-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border); }
+.ai-dot.on { background: #3fb950; }
+.ai-only { display: flex; align-items: center; gap: 6px; font-size: var(--fs-body); }
+.ai-only input { margin: 0; width: auto; height: auto; }
+.ai-only.off { color: var(--muted); font-size: var(--fs-cap); }
+.ai-row button { height: 28px; }
+.ai-row button:disabled { opacity: .4; }
+.ai-foot { flex-direction: row; flex-wrap: wrap; border: 0; }
+.ai-foot button { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; }
+.ai-foot .ti { width: 16px; height: 16px; }
+dialog.tour { width: min(460px, 92vw); }
+.tour-steps { display: flex; gap: 8px; margin-bottom: 12px; }
+.tour-dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: var(--fs-cap); border: 1px solid var(--border); color: var(--muted); }
+.tour-dot.on { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.tour-dot.done { background: color-mix(in srgb, var(--accent) 30%, transparent); color: var(--text); border-color: transparent; }
+.tour-copy { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: var(--r-m); background: var(--bg); border: 1px solid var(--border); margin: 8px 0; }
+.tour-copy span { flex: 1; }
+.tour-wait { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-cap); margin: 10px 0 4px; }

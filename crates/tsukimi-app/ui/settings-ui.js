@@ -7,6 +7,7 @@ import { buildLookPane, startLookPane, revertLook, closeLookPane } from "./appea
 import { renderSystem } from "./system-ui.js";
 import { renderShortcuts } from "./shortcuts-ui.js";
 import { renderAbout } from "./update-ui.js";
+import { renderAi, openTour } from "./ai-ui.js";
 
 const IS_WINDOWS = navigator.userAgent.includes("Windows");
 
@@ -14,6 +15,7 @@ const SECTIONS = [
   ["look", "見た目"],
   ["files", "ファイルの操作"],
   ["keys", "ショートカット"],
+  ["ai", "AI 連携"],
   ...(IS_WINDOWS ? [["system", "Windows との連携"]] : [["system", "常駐と起動"]]),
   ["about", "バージョンと更新"],
 ];
@@ -53,6 +55,7 @@ export function openSettings(section = "look") {
     else if (id === "keys") keys = renderShortcuts(pane, tools);
     else if (id === "system") await renderSystem(pane);
     else if (id === "about") await renderAbout(pane);
+    else if (id === "ai") await renderAi(pane, { openTour: () => openTour({ openHistory: hooks.openHistory }) });
   };
   let current = null;
   nav.append(...SECTIONS.map(([id, label]) => el("button", { dataset: { id }, onclick: () => show(id) }, label)));

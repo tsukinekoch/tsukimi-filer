@@ -8,6 +8,7 @@
 //! slow network drive or a huge folder can delay one tab's contents but
 //! can never freeze the window or the other tabs.
 
+mod ai_clients;
 mod clipboard;
 mod jobs;
 mod shell_menu;
@@ -352,6 +353,12 @@ async fn redo_last(state: State<'_, AppState>) -> CmdResult<JournalEntry> {
 #[tauri::command]
 async fn undo_entry(state: State<'_, AppState>, id: String) -> CmdResult<JournalEntry> {
     blocking(&state, move |e| e.undo(&id, Actor::Human)).await
+}
+
+#[tauri::command]
+async fn ai_clients() -> Vec<ai_clients::AiClient> {
+    let home = home_dir().unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || ai_clients::list(&home)).await.unwrap_or_default()
 }
 
 /// Which of `paths` exist now (links count as there). For the history
@@ -881,6 +888,7 @@ fn main() {
             undo_entry,
             redo_entry,
             paths_exist,
+            ai_clients,
             history,
             delete_permanently,
             recycle,
