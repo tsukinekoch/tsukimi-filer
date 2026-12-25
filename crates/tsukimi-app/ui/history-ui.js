@@ -238,9 +238,9 @@ function matches(c, f) {
   return true;
 }
 
-export async function openHistory({ onChange, navigate, folder = null }) {
+export async function openHistory({ onChange, navigate, folder = null, pick = null }) {
   const { d, body, tools } = dialog("history", "履歴", "history");
-  let list = [], picked = null, chains = [], shownMax = 300;
+  let list = [], picked = pick, chains = [], shownMax = 300;
   const f = emptyFilter();
   f.folder = folder;
   const run = async (c) => {

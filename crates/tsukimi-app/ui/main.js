@@ -13,7 +13,7 @@ import "./dom-safe.js";
 
 import {
   $, el, invoke, convertFileSrc, parentOf, join, baseName, crumbsOf, isVirtual, VIRTUAL, homeCategory, fmtSize, fmtDate, toast, ask,
-  showMenu, settings, loadSettings, saveSettings, followSettings,
+  showMenu, hideMenu, settings, loadSettings, saveSettings, followSettings,
 } from "./common.js";
 import { iconFor, extOf, IMAGE_EXTS, uiIcon, isLink, linkInfo, setLinkInfo } from "./icons.js";
 import { initSidebar, renderSidebar, pinMenu, pinItems, setPlaces, mapNetworkDrive, toggleSidebar } from "./sidebar.js";
@@ -23,7 +23,7 @@ import { openSettings, initSettings } from "./settings-ui.js";
 import { initGroups, openAsGroup, newGroup, joinGroup, groupOfTab, tabStrip, subStrip, renderSaved, syncBoard, chipDrop, savedDrop, placeGroup, boardDrop, panelDrop, afterReorder, keepOpenGroups, restoreOpenGroups, refreshStills } from "./groups.js";
 import { openBatchRename } from "./rename-dialog.js";
 import { initTransfers, copyToClipboard, paste, transfer, cutPaths } from "./transfer-ui.js";
-import { openHistory, openTrash, undoLast, redoLast, deleteItems } from "./history-ui.js";
+import { openHistory, openTrash, undoLast, redoLast, deleteItems, chainsOf, describe } from "./history-ui.js";
 import { typeName, groupOf, GROUPS } from "./types.js";
 import { isDenied, retryElevated } from "./elevate.js";
 import { initPreview, updatePreview, togglePreview } from "./preview.js";
@@ -457,7 +457,20 @@ function renderToolbar() {
   $("back").disabled = !t.back.length;
   $("forward").disabled = !t.fwd.length;
   $("up").disabled = !parentOf(t.path);
-  for (const b of $("viewmodes").children) b.classList.toggle("on", b.dataset.mode === mode());
+  $("viewbtn-icon").replaceChildren(viewIcon(mode()));
+}
+
+const VIEW_ICONS = {
+  details: '<path d="M5 7h14M5 12h14M5 17h14"/>',
+  tiles: '<rect x="4.5" y="4.5" width="6" height="6" rx="1.2"/><rect x="13.5" y="4.5" width="6" height="6" rx="1.2"/><rect x="4.5" y="13.5" width="6" height="6" rx="1.2"/><rect x="13.5" y="13.5" width="6" height="6" rx="1.2"/>',
+  large: '<rect x="4.5" y="4.5" width="15" height="15" rx="2.5"/>',
+};
+function viewIcon(m) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "ti"); s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor");
+  s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round"); s.setAttribute("aria-hidden", "true");
+  s.innerHTML = VIEW_ICONS[m] ?? VIEW_ICONS.details;
+  return s;
 }
 
 function headerCells(t) {
@@ -792,12 +805,71 @@ const isZip = (e) => e.kind === "file" && ARCHIVE.test(e.name) && (IS_WINDOWS ||
 async function undo() { await undoLast(); refreshAll(); }
 async function redo() { await redoLast(); refreshAll(); }
 
-function historyMenu(ev) {
-  const r = ev.currentTarget.getBoundingClientRect();
-  showMenu(r.left, r.bottom + 4, [
-    { label: "履歴…", action: () => openHistory({ onChange: refreshAll, navigate: (p) => navigate(tab(), p) }) },
-    { label: "Tsukimi のゴミ箱の中身…", action: () => openTrash({ onChange: refreshAll }) },
-  ]);
+// ---------- toolbar menus ----------
+// 表示 and 元に戻す open their menu when the pointer rests on them (or on a
+// press of 表示, Enter, or a touch); moving to the other one swaps menus at
+// once. The menu opens below the button, so a press on the button never
+// lands on an item. A menu opened by resting closes again when the pointer
+// has left both the button and the menu for a moment.
+let hoverOwner = null, leaveTimer = 0;
+function toolbarMenu(btn, items, { press = null } = {}) {
+  let timer = 0;
+  const open = async () => {
+    const list = await items();
+    const r = btn.getBoundingClientRect();
+    showMenu(Math.min(r.left, innerWidth - 300), r.bottom + 4, list);
+    hoverOwner?.classList.remove("on");
+    hoverOwner = btn; btn.classList.add("on");
+    clearTimeout(leaveTimer); leaveTimer = 0;
+  };
+  btn.addEventListener("pointerenter", (ev) => {
+    if (ev.pointerType === "touch") return;
+    clearTimeout(timer);
+    const swap = hoverOwner && hoverOwner !== btn && !$("menu").hidden;
+    timer = setTimeout(open, swap ? 0 : 300);
+  });
+  btn.addEventListener("pointerleave", () => clearTimeout(timer));
+  btn.addEventListener("click", (ev) => { clearTimeout(timer); if (press) press(ev); else open(); });
+  btn.addEventListener("keydown", (ev) => { if (ev.key === "ArrowDown" || (!press && ev.key === "Enter")) { ev.preventDefault(); open(); } });
+}
+addEventListener("pointermove", (ev) => {
+  if (!hoverOwner) return;
+  if ($("menu").hidden) { hoverOwner.classList.remove("on"); hoverOwner = null; return; }
+  if (ev.target.closest?.("#menu, .menu-sub") || ev.target.closest?.(".tb-menu") === hoverOwner) { clearTimeout(leaveTimer); leaveTimer = 0; return; }
+  if (!leaveTimer) leaveTimer = setTimeout(() => {
+    leaveTimer = 0;
+    if (!hoverOwner || hoverOwner.matches(":hover") || document.querySelector("#menu:hover, .menu-sub:hover")) return;
+    hoverOwner.classList.remove("on"); hoverOwner = null; hideMenu();
+  }, 450);
+});
+
+const ago = (ms) => {
+  const m = Math.round((Date.now() - ms) / 60000);
+  return m < 1 ? "今" : m < 60 ? `${m}分前` : m < 1440 ? `${Math.round(m / 60)}時間前` : `${Math.round(m / 1440)}日前`;
+};
+const openHistoryAt = (pick = null) => openHistory({ onChange: refreshAll, navigate: (p) => navigate(tab(), p), pick });
+
+/** 元に戻す's menu: redo, the last few changes (each opens its row in the history; none is undone from here), and the history. */
+async function undoMenuItems() {
+  let recent = [];
+  try { recent = chainsOf(await invoke("history", { limit: 40 })).slice(0, 3); } catch { /* the menu still has the rest */ }
+  return [
+    { label: "やり直す", key: K("redo"), action: redo },
+    ...(recent.length ? [{ header: "最近の操作" }, ...recent.map((c) => ({ label: describe(c.op), key: ago(c.at), action: () => openHistoryAt(c.id) }))] : []),
+    "-",
+    { label: "履歴を開く", action: () => openHistoryAt() },
+  ];
+}
+
+/** 表示's menu: the view (one press), then sorting and grouping. */
+function viewMenuItems() {
+  const m = mode();
+  return [
+    { header: "表示" },
+    ...[["details", "詳細"], ["tiles", "ボックス"], ["large", "大きいボックス"]].map(([k, label]) => ({ label, mark: m === k ? "dot" : null, key: K(k), action: () => setMode(k) })),
+    { header: "並べ替え" },
+    ...sortItems(),
+  ];
 }
 
 function refreshAll() {
@@ -1391,7 +1463,7 @@ function sortItems() {
     state.tabs.length > 1 ? { label: "　すべてのタブをこの見た目に", action: lookToAll } : null,
   ].filter(Boolean);
 }
-$("sortbtn").onclick = (ev) => { const r = ev.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, sortItems()); };
+
 $("header").addEventListener("pointerdown", (ev) => {
   const grip = ev.target.closest(".grip");
   if (!grip) return;
@@ -1431,12 +1503,11 @@ addEventListener("error", (ev) => {
 });
 addEventListener("unhandledrejection", (ev) => toast("内部エラー: " + (ev.reason?.message ?? ev.reason)));
 
-$("undo").onclick = undo;
-$("redo").onclick = redo;
-$("history-btn").onclick = historyMenu;
+toolbarMenu($("undo"), undoMenuItems, { press: () => { hideMenu(); undo(); } });
+toolbarMenu($("viewbtn"), viewMenuItems);
 $("theme").onclick = () => openSettings();
 $("pin").onclick = (ev) => { const r = ev.currentTarget.getBoundingClientRect(); pinMenu(r.left, r.bottom + 4, tab().path); };
-for (const b of $("viewmodes").children) b.onclick = () => setMode(b.dataset.mode);
+
 
 $("address").addEventListener("keydown", (ev) => {
   if (ev.key === "Enter") { navigate(tab(), ev.target.value.trim()); $("list").focus(); }

@@ -889,7 +889,7 @@ dialog.tour { width: min(460px, 92vw); }
 #viewmodes button.on { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); }
 #searchbox.compact:not(:focus-within):not(.used) #search { border-color: transparent; background: transparent; }
 #searchbox.compact:not(:focus-within):not(.used):hover #search { background: var(--hover); }
-#viewmodes, #searchbox, #undo, #history-btn { margin-left: 8px; }
+#viewbtn, #searchbox, #undo, #theme { margin-left: 8px; }
 /* Sidebar open / close: a small button on the edge, shown on hover; when
    closed, a thin rail on the left keeps it in view. */
 .sb-toggle { position: absolute; z-index: 4; top: 50%; left: calc(var(--sw, 220px) - 9px); width: 18px; height: 36px; margin-top: -18px; padding: 0; display: grid; place-items: center; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--panel); color: var(--muted); opacity: 0; transition: opacity .12s; }
@@ -905,3 +905,14 @@ dialog.tour { width: min(460px, 92vw); }
 @media (prefers-reduced-motion: reduce) { .sb-toggle { transition: none; } }
 #main.sb-hidden > #view { grid-column: 2; grid-row: 1; }
 #main.sb-hidden > #preview { grid-column: 3; grid-row: 1; }
+/* 表示 and 元に戻す: the button's own icon plus a small chevron for its menu. */
+.tb-menu { display: inline-flex !important; align-items: center; gap: 1px; padding: 0 5px !important; }
+.tb-menu .chev { width: 10px; height: 10px; opacity: .7; }
+.tb-menu.on { background: var(--hover); color: var(--text) !important; }
+#viewbtn-icon { display: inline-flex; }
+/* The star sits at the right end inside the address bar. */
+#addrbox #pin { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); height: 26px; width: 28px; z-index: 1; color: var(--tb-ink); }
+#addrbox #pin:hover { color: var(--text); }
+#addrbox #crumbs { right: 32px; }
+#addrbox #address { padding-right: 34px; }
+#addrbox:focus-within #pin { display: none; }
