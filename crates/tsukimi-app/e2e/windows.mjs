@@ -299,7 +299,8 @@ try {
 
   await check("a group can be saved", async () => {
     await page.locator("#subtabs button", { hasText: "保存" }).click();
-    await page.locator("#ask[open] #ask-input").fill("e2e group");
+    // Saved at once; the name is typed over in the sidebar.
+    await page.locator("#saved-groups input.inline-edit").fill("e2e group");
     await page.keyboard.press("Enter");
     await until(() => (settings().savedGroups ?? []).some((g) => g.name === "e2e group" && g.tabs.length === 2), 5000, "saved group in settings");
     await until(async () => page.locator("#saved-groups .saved-group").count(), 5000, "saved group in the sidebar");
