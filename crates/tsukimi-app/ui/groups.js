@@ -109,7 +109,10 @@ function groupTab(g, on) {
   const n = membersOf(g).length + g.cards.length;
   const e = el("div", { class: "tab group-tab" + (on ? " active" : ""), style: `--g:${g.color}`, dataset: { group: g.id }, title: g.name },
     uiIcon(g.mode === "board" ? "board" : "tabs"), el("span", { class: "title" }, g.name), el("span", { class: "gcount" }, String(n)));
-  e.onpointerdown = (ev) => { if (ev.detail < 2) beginDrag(ev, { kind: "group", id: g.id, label: `グループ「${g.name}」`, icons: [uiIcon("tabs")] }); };
+  e.onpointerdown = (ev) => { if (ev.detail < 2) beginDrag(ev, () => {
+    const now = document.querySelector(`.group-tab[data-group="${g.id}"]`) ?? e;
+    return { kind: "group", id: g.id, label: `グループ「${g.name}」`, look: now, w: now.offsetWidth };
+  }); };
   e.onmousedown = (ev) => {
     if (ev.button !== 0) return;
     if (ev.detail === 2) { ev.preventDefault(); renameGroup(g); return; }
@@ -661,11 +664,11 @@ export function chipDrop(pt, payload) {
   if (payload.kind === "group") {
     // Groups only line up side by side; one never goes inside another.
     if (payload.id === g.id) return null;
-    return { el: hit, cls: after ? "drop-after" : "drop-before", label: "ここに並べる", drop: () => placeGroup(payload.id, membersOf(g), after) };
+    return { el: hit, cls: after ? "drop-after" : "drop-before", drop: () => placeGroup(payload.id, membersOf(g), after) };
   }
   if (payload.kind === "tab" && atEnd && !membersOf(g).some((x) => x.id === payload.id)) {
     // The ends of a group's tab put the tab next to the group, outside it.
-    return { el: hit, cls: after ? "drop-after" : "drop-before", label: "ここに並べる", drop: () => {
+    return { el: hit, cls: after ? "drop-after" : "drop-before", drop: () => {
       const tabs = h.state.tabs, t = tabs.find((x) => x.id === payload.id);
       if (!t) return;
       tabs.splice(tabs.indexOf(t), 1);
@@ -708,7 +711,7 @@ export function savedDrop(pt, payload) {
   if (!hit || hit.dataset.saved === payload.id) return null;
   const r = hit.getBoundingClientRect();
   const after = pt.y > r.top + r.height / 2;
-  return { el: hit, cls: after ? "drop-after-v" : "drop-before-v", label: "ここに並べる", drop: () => {
+  return { el: hit, cls: after ? "drop-after-v" : "drop-before-v", drop: () => {
     const list = savedList();
     const from = list.findIndex((x) => x.id === payload.id);
     if (from < 0) return;

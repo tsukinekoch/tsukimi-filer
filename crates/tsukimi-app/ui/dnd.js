@@ -37,13 +37,21 @@ function findTarget(pt, payload, m) {
   return null;
 }
 
+// A target is { el, cls, label, drop, key?, enter?, leave? }. Two targets
+// with the same key (or the same element and class) are the same place, so
+// moving within it changes nothing on screen. enter/leave draw and take
+// away anything beyond the class (a gap between tabs, for example).
+const same = (a, b) => !!a && !!b && (a.key != null || b.key != null ? a.key === b.key : a.el === b.el && a.cls === b.cls);
 function setHighlight(target) {
-  if (active.hl && active.hl.el !== target?.el) active.hl.el.classList.remove(...active.hl.cls.split(" "));
-  if (target) target.el.classList.add(...target.cls.split(" "));
+  if (same(active.hl, target)) return;
+  if (active.hl) { if (active.hl.cls) active.hl.el.classList.remove(...active.hl.cls.split(" ")); active.hl.leave?.(); }
+  if (target) { if (target.cls) target.el.classList.add(...target.cls.split(" ")); target.enter?.(); }
   active.hl = target;
 }
 
 function ghostText(payload, target) {
+  // A tab or group is shown as itself; where it goes is drawn at the spot.
+  if (payload.look) return "";
   const what = payload.label ?? "";
   return target?.label ? `${what} → ${target.label}` : what;
 }
@@ -72,7 +80,7 @@ export function beginDrag(ev, payload) {
       active = {
         payload, hl: null, label,
         ghost: el("div", { id: "drag-ghost" },
-          icons.length ? el("div", { class: "dg-icons" + (icons.length > 1 ? " many" : "") },
+          payload.look ? el("div", { class: "dg-look" }, payload.look.cloneNode(true)) : icons.length ? el("div", { class: "dg-icons" + (icons.length > 1 ? " many" : "") },
             ...icons.map((n, i) => el("div", { class: "dg-icon", style: `--i:${i}` }, n)),
             count > 1 ? el("span", { class: "dg-badge" }, String(count)) : null) : null,
           label),
@@ -94,8 +102,9 @@ export function beginDrag(ev, payload) {
     }
     const target = outside ? null : findTarget(pt, payload, mods(e));
     setHighlight(target);
-    active.target = target;
+    active.target = active.hl;
     active.label.textContent = ghostText(payload, target);
+    active.label.hidden = !active.label.textContent;
     active.ghost.classList.toggle("nodrop", !target);
     active.ghost.style.transform = `translate(${pt.x + 12}px, ${pt.y + 10}px)`;
     target?.hover?.();

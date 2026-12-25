@@ -409,7 +409,11 @@ function renderTabs() {
       if (ev.button === 1) { ev.preventDefault(); closeTab(t.id); }
       else if (ev.button === 0 && !ev.target.closest(".close")) activate(t.id);
     };
-    e.onpointerdown = (ev) => { if (!ev.target.closest(".close")) beginDrag(ev, { kind: "tab", id: t.id, label: "タブ「" + baseName(t.path) + "」", icons: [uiIcon("tabs")] }); };
+    e.onpointerdown = (ev) => { if (!ev.target.closest(".close")) beginDrag(ev, () => {
+      // The tab may have been drawn again since the press (it became active).
+      const now = document.querySelector(`.tab[data-tab="${t.id}"]`) ?? e;
+      return { kind: "tab", id: t.id, label: "タブ「" + baseName(t.path) + "」", look: now, w: now.offsetWidth };
+    }); };
     return e;
   };
   $("tabs").replaceChildren(...tabStrip(tabEl));
@@ -1051,8 +1055,39 @@ registerDropZone(panelDrop);
 // Tabs: drop files into a tab's folder (hovering switches to it), or drag
 // a tab to reorder.
 let tabHover = { id: null, timer: null };
+// Reordering opens a gap the width of the dragged tab, with its faint shape
+// in it; grouping rings the tab and stacks the dragged one on it. The gap
+// moves the tabs, so a pointer over the gap keeps the same place (no
+// flicker), and a place that would not change the order shows nothing.
+let slot = null;
+function gapTarget(hit, payload, after, drop, row) {
+  const list = [...row.querySelectorAll(":scope > .tab")].filter((x) => x !== slot);
+  const at = list.indexOf(hit) + (after ? 1 : 0);
+  const from = list.findIndex((x) => +x.dataset.tab === payload.id);
+  if (from >= 0 && (at === from || at === from + 1)) return null;
+  const key = `gap:${row.id || row.className}:${at}`;
+  const tgt = { el: hit, cls: "", key, drop,
+    enter: () => {
+      slot ??= el("div", { class: "tab-slot" });
+      slot.style.width = (payload.w ?? 120) + "px";
+      slot.replaceChildren(...(payload.look ? [payload.look.cloneNode(true)] : []));
+      slot.target = tgt;
+      const ref = list[at] ?? null;
+      row.insertBefore(slot, ref);
+    },
+    leave: () => { if (slot?.target === tgt) { slot.remove(); slot.target = null; } },
+  };
+  return tgt;
+}
+function stackTarget(hit, drop) {
+  return { el: hit, cls: "drop-group", key: "stack:" + hit.dataset.tab, drop,
+    enter: () => hit.append(el("span", { class: "stack-hint" })),
+    leave: () => hit.querySelectorAll(".stack-hint").forEach((x) => x.remove()) };
+}
 registerDropZone((pt, payload, mods) => {
-  const hit = document.elementFromPoint(pt.x, pt.y)?.closest(".tab");
+  const under = document.elementFromPoint(pt.x, pt.y);
+  if (under?.closest(".tab-slot") && slot?.target) return slot.target;
+  const hit = under?.closest(".tab");
   if (!hit) { clearTimeout(tabHover.timer); tabHover.id = null; return null; }
   const t = state.tabs.find((x) => x.id === +hit.dataset.tab);
   if (!t) return null;
@@ -1061,25 +1096,24 @@ registerDropZone((pt, payload, mods) => {
     if (hit.closest(".sub-tabs") || groupOfTab(t)) return null;
     const r = hit.getBoundingClientRect();
     const after = pt.x > r.left + r.width / 2;
-    return { el: hit, cls: after ? "drop-after" : "drop-before", label: "ここに並べる", drop: () => placeGroup(payload.id, [t], after) };
+    return gapTarget(hit, payload, after, () => placeGroup(payload.id, [t], after), hit.parentElement);
   }
   if (payload.kind === "tab") {
     if (payload.id === t.id) return null;
     const r = hit.getBoundingClientRect();
     // The middle of a tab groups the two; its ends reorder.
     if (pt.x > r.left + r.width * 0.28 && pt.x < r.right - r.width * 0.28) {
-      const g = groupOfTab(t);
-      return { el: hit, cls: "drop-group", label: g ? `「${g.name}」に入れる` : "グループにする", drop: () => groupTabs(payload.id, t) };
+      return stackTarget(hit, () => groupTabs(payload.id, t));
     }
     const after = pt.x > r.left + r.width / 2;
-    return { el: hit, cls: after ? "drop-after" : "drop-before", label: "ここに並べる", drop: () => {
+    return gapTarget(hit, payload, after, () => {
       const from = state.tabs.findIndex((x) => x.id === payload.id);
       const [moving] = state.tabs.splice(from, 1);
       const to = state.tabs.indexOf(t) + (after ? 1 : 0);
       state.tabs.splice(to, 0, moving);
       afterReorder(moving, t);
       renderAll();
-    } };
+    }, hit.parentElement);
   }
   if (payload.kind !== "files") return null;
   const dest = t.path;

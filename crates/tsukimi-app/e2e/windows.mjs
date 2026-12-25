@@ -279,6 +279,37 @@ try {
     await page.locator("#subtabs button", { hasText: "タブで表示" }).click();
   });
 
+  await check("dragging a tab over another shows one kind of mark at a time", async () => {
+    await page.keyboard.press("Control+t");
+    await page.keyboard.press("Control+t");
+    const tabs = page.locator("#tabs > .tab:not(.group-tab)");
+    await until(async () => (await tabs.count()) >= 3, 5000, "three tabs");
+    const src = await tabs.last().boundingBox();
+    await page.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(src.x + src.width / 2 - 20, src.y + src.height / 2 + 4);
+    const marks = () => page.evaluate(() => ({
+      gap: document.querySelectorAll(".tab-slot").length,
+      group: document.querySelectorAll(".tab.drop-group").length,
+      line: document.querySelectorAll(".tab.drop-before, .tab.drop-after").length,
+    }));
+    const seen = [];
+    for (const f of [0.1, 0.5, 0.9]) {
+      // Each time from a fresh look: the gap moves the tabs.
+      const b = await tabs.first().boundingBox();
+      await page.mouse.move(b.x + b.width * f, b.y + b.height / 2, { steps: 4 });
+      await page.waitForTimeout(80);
+      const m = await marks();
+      seen.push(m);
+      if (m.gap + m.group + m.line !== 1) throw new Error(`at ${f}: ${JSON.stringify(m)}`);
+    }
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    const after = await marks();
+    if (after.gap + after.group + after.line) throw new Error("left behind after Esc: " + JSON.stringify(after));
+    if (!seen.some((m) => m.group) || !seen.some((m) => m.gap)) throw new Error("expected both a gap and a group mark: " + JSON.stringify(seen));
+  });
+
   await check("a folder with 20,000 files opens", async () => {
     const big = path.join(work, "big");
     fs.mkdirSync(big);
