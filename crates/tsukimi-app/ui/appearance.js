@@ -106,6 +106,9 @@ export function applyLook(look = currentLook()) {
   for (const v of ["chrome", "panel", "panel2"]) {
     root.style.setProperty(`--${v}-bg`, hexToRgba(cs.getPropertyValue(`--${v}`), alpha));
   }
+  // Dark tab bars need a stronger shade for an unchosen tab to show (style.css).
+  const [r, g, b] = (cs.getPropertyValue("--chrome").trim().match(/[0-9a-f]{2}/gi) ?? ["ff", "ff", "ff"]).map((x) => parseInt(x, 16));
+  root.toggleAttribute("data-dark-chrome", 0.2126 * r + 0.7152 * g + 0.0722 * b < 90);
   setAmbient(look.themeId ?? settings.appearance.preset, look.base, look.ambient ?? settings.appearance.ambient ?? defaultAmount());
   // Cache for the pre-paint script in index.html (no flash on start).
   localStorage.setItem("look", JSON.stringify({ base: look.base, vars: look.vars ?? {} }));
