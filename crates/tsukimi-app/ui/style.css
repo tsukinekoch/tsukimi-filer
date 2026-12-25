@@ -213,12 +213,19 @@ dialog input:focus, dialog select:focus { outline: 2px solid var(--accent); outl
 .row .location { color: var(--muted); }
 
 /* ---- context menu ---- */
-#menu { position: fixed; z-index: 1000; min-width: 200px; padding: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-l); box-shadow: 0 8px 24px #0005; }
+#menu, .menu-sub { position: fixed; z-index: 1000; min-width: 200px; padding: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-l); box-shadow: 0 8px 24px #0005; }
 #menu[hidden] { display: none; }
-#menu button { display: flex; justify-content: space-between; gap: 20px; width: 100%; text-align: left; padding: 0 10px; }
-#menu button .key { color: var(--muted); font-size: var(--fs-cap); }
-#menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
-#menu .label { padding: 4px 10px; color: var(--muted); font-size: var(--fs-cap); }
+/* Fixed columns: mark, label, key, arrow, so labels start at one line. */
+#menu button, .menu-sub button { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto 16px; align-items: center; gap: 6px; width: 100%; text-align: left; padding: 0 6px 0 4px; }
+#menu .lb, .menu-sub .lb { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#menu .key, .menu-sub .key { color: var(--muted); font-size: var(--fs-cap); padding-left: 14px; }
+#menu .mk, #menu .ar, .menu-sub .mk, .menu-sub .ar { display: grid; place-items: center; color: var(--muted); }
+#menu .mk .ti, #menu .ar .ti, .menu-sub .mk .ti, .menu-sub .ar .ti { width: 14px; height: 14px; }
+#menu .mk .dot, .menu-sub .mk .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+#menu .mk .ti, .menu-sub .mk .ti { color: var(--accent); }
+#menu button.open, .menu-sub button.open { background: var(--hover); }
+#menu hr, .menu-sub hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
+#menu .label, .menu-sub .label { padding: 4px 10px; color: var(--muted); font-size: var(--fs-cap); }
 
 /* ---- batch rename ---- */
 #rename { width: min(900px, 92vw); }

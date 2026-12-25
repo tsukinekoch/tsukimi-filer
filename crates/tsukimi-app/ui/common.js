@@ -119,21 +119,105 @@ export function ask(label, value = "", yes = "保存") {
 
 // ---------- context menu ----------
 // items: [{ label, key?, action }] | "-" | { header: "text" }
-export function showMenu(x, y, items) {
-  const m = $("menu");
-  m.replaceChildren(...items.map((it) => {
-    if (it === "-") return el("hr");
-    if (it.header) return el("div", { class: "label" }, it.header);
-    return el("button", { onclick: () => { hideMenu(); it.action(); }, disabled: it.disabled },
-      el("span", {}, it.label), it.key ? el("span", { class: "key" }, it.key) : null);
+// Menus. An item is "-" (a line), { header }, or { label, action, key,
+// disabled, mark, sub }. mark is "dot" (the one chosen) or "check" (on);
+// a label may also start with "● ", "✓ " or "　" for the same. sub (a list
+// or a function giving one) opens beside the item when the pointer rests on
+// it, or on a click, Enter or the right arrow; the left arrow and Esc go
+// back one level. Only opening a sub happens on hover: every action needs a
+// click (or Enter).
+const OPEN_DELAY = 170;
+const CLOSE_DELAY = 300;
+let levels = []; // [{ el, owner }] root first
+let openTimer = 0, closeTimer = 0;
+
+function itemsOf(sub) { return (typeof sub === "function" ? sub() : sub).filter(Boolean); }
+
+function norm(it) {
+  let { label, mark } = it;
+  const m = /^(● |✓ |　)/.exec(label ?? "");
+  if (m) { mark ??= m[1] === "● " ? "dot" : m[1] === "✓ " ? "check" : null; label = label.slice(m[1].length); }
+  return { ...it, label: label?.replace(/ ›$/, ""), mark };
+}
+
+function build(items, depth) {
+  const m = depth === 0 ? $("menu") : el("div", { class: "menu-sub", role: "menu" });
+  m.replaceChildren(...items.filter(Boolean).map((raw) => {
+    if (raw === "-") return el("hr");
+    if (raw.header) return el("div", { class: "label" }, raw.header);
+    const it = norm(raw);
+    const b = el("button", { role: "menuitem", disabled: it.disabled, class: it.sub ? "has-sub" : "" },
+      el("span", { class: "mk" }, it.mark === "dot" ? el("span", { class: "dot" }) : it.mark === "check" ? uiIconLite("check") : null),
+      el("span", { class: "lb" }, it.label),
+      el("span", { class: "key" }, it.key ?? ""),
+      el("span", { class: "ar" }, it.sub ? uiIconLite("right") : null));
+    if (it.sub) {
+      b.setAttribute("aria-haspopup", "menu");
+      b.onclick = () => openSub(b, it.sub, depth, true);
+      b.onpointerenter = () => { clearTimeout(openTimer); openTimer = setTimeout(() => openSub(b, it.sub, depth, false), OPEN_DELAY); };
+    } else {
+      b.onclick = () => { hideMenu(); it.action?.(); };
+      b.onpointerenter = () => {
+        clearTimeout(openTimer);
+        // Leave a deeper menu open a moment: the pointer may be on its way
+        // to it across this row.
+        if (levels.length > depth + 1) { clearTimeout(closeTimer); closeTimer = setTimeout(() => closeFrom(depth + 1), CLOSE_DELAY); }
+      };
+    }
+    b.onpointerleave = () => clearTimeout(openTimer);
+    return b;
   }));
+  return m;
+}
+
+function place(m, x, y, flipX) {
+  const r = m.getBoundingClientRect();
+  let left = x;
+  if (left + r.width > innerWidth - 4) left = flipX != null ? flipX - r.width : innerWidth - r.width - 4;
+  m.style.left = Math.max(4, left) + "px";
+  m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + "px";
+}
+
+function closeFrom(depth) {
+  clearTimeout(closeTimer);
+  for (const l of levels.splice(depth)) { if (depth > 0) l.el.remove(); l.owner?.classList.remove("open"); }
+}
+
+function openSub(owner, sub, depth, focus) {
+  clearTimeout(openTimer); clearTimeout(closeTimer);
+  if (levels[depth + 1]?.owner === owner) { if (focus) levels[depth + 1].el.querySelector("button:not(:disabled)")?.focus(); return; }
+  closeFrom(depth + 1);
+  const m = build(itemsOf(sub), depth + 1);
+  m.style.zIndex = String(1000 + depth + 1);
+  document.body.append(m);
+  owner.classList.add("open");
+  // Entering the sub keeps it, and cancels a pending close.
+  m.addEventListener("pointerenter", () => clearTimeout(closeTimer));
+  levels.push({ el: m, owner });
+  const r = owner.getBoundingClientRect();
+  place(m, r.right + 2, r.top - 4, r.left - 2);
+  if (focus) m.querySelector("button:not(:disabled)")?.focus();
+}
+
+export function showMenu(x, y, items) {
+  closeFrom(1);
+  const m = build(items, 0);
+  levels = [{ el: m, owner: null }];
   m.hidden = false;
   // A tooltip of the button that opened the menu would sit on top of it.
   muteTooltip([...document.querySelectorAll("[title]:hover")].pop() ?? document.activeElement?.closest?.("[title]"));
-  const r = m.getBoundingClientRect();
-  m.style.left = Math.min(x, innerWidth - r.width - 4) + "px";
-  m.style.top = Math.min(y, innerHeight - r.height - 4) + "px";
+  place(m, x, y);
 }
+
+/** The small icons menus need, without importing icons.js (it imports this file). */
+function uiIconLite(name) {
+  const d = name === "check" ? "M5 12.5l4.5 4.5L19 7.5" : "M9 6l6 6-6 6";
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "ti");
+  s.innerHTML = `<path d="${d}" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`;
+  return s;
+}
+
 let muted = null;
 function muteTooltip(e) {
   if (muted) { muted.e.title = muted.title; muted = null; }
@@ -142,12 +226,32 @@ function muteTooltip(e) {
   e.removeAttribute("title");
 }
 export function hideMenu() {
+  clearTimeout(openTimer);
+  closeFrom(1);
+  levels = [];
   $("menu").hidden = true;
   if (muted) { muted.e.title = muted.title; muted = null; }
 }
-addEventListener("mousedown", (ev) => { if (!ev.target.closest("#menu")) hideMenu(); });
+const inMenu = (t) => t?.closest?.("#menu, .menu-sub");
+addEventListener("mousedown", (ev) => { if (!inMenu(ev.target)) hideMenu(); });
 addEventListener("blur", hideMenu);
-addEventListener("keydown", (ev) => { if (ev.key === "Escape") hideMenu(); }, true);
+addEventListener("keydown", (ev) => {
+  if ($("menu").hidden) return;
+  const deep = levels[levels.length - 1]?.el;
+  if (!deep) return;
+  const btns = [...deep.querySelectorAll("button:not(:disabled)")];
+  const at = btns.indexOf(document.activeElement);
+  if (ev.key === "Escape" || (ev.key === "ArrowLeft" && levels.length > 1)) {
+    ev.preventDefault(); ev.stopPropagation();
+    if (levels.length > 1) { const owner = levels[levels.length - 1].owner; closeFrom(levels.length - 1); owner?.focus(); } else hideMenu();
+  } else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+    ev.preventDefault(); ev.stopPropagation();
+    const n = btns.length; if (!n) return;
+    btns[(at < 0 ? (ev.key === "ArrowDown" ? 0 : n - 1) : (at + (ev.key === "ArrowDown" ? 1 : n - 1)) % n)].focus();
+  } else if (ev.key === "ArrowRight" && document.activeElement?.classList.contains("has-sub")) {
+    ev.preventDefault(); ev.stopPropagation(); document.activeElement.click();
+  }
+}, true);
 
 // ---------- settings ----------
 export const settings = {

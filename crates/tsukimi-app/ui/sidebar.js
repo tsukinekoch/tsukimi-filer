@@ -93,8 +93,13 @@ export function addShortcut(path, catId, kind = "dir") {
 
 /** Menu listing categories to add `path` into. */
 export function pinMenu(x, y, path, kind = "dir") {
-  showMenu(x, y, [
-    { header: "サイドバーのどこに追加する？" },
+  showMenu(x, y, [{ header: "サイドバーのどこに追加する？" }, ...pinItems(path, kind)]);
+}
+
+/** Where in the sidebar to put `path`: one item per category, and a new one. */
+export function pinItems(path, kind = "dir") {
+  return [
+
     ...settings.sidebar.map((c) => ({ label: c.name, action: () => addShortcut(path, c.id, kind) })),
     "-",
     { label: "新しいカテゴリを作って追加", action: async () => {
@@ -104,7 +109,7 @@ export function pinMenu(x, y, path, kind = "dir") {
       settings.sidebar.push(c);
       addShortcut(path, c.id, kind);
     } },
-  ]);
+  ];
 }
 
 /** An item as an entry, for its icon. */
@@ -140,7 +145,7 @@ const glyph = (kind) => placeIcon(kind);
 function driveMenu(ev, d) {
   const items = [
     { label: "新しいタブで開く", action: () => hooks.openInNewTab(d.path) },
-    { label: "サイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, d.path) },
+    { label: "サイドバーに追加", sub: () => pinItems(d.path) },
   ];
   if (d.drive_type === "removable" || d.drive_type === "cdrom") items.push("-", { label: "取り出す", action: () => hooks.shellVerb(d.path, "eject") });
   if (d.drive_type === "network") items.push("-", { label: "切断", action: async () => {

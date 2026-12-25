@@ -14,7 +14,7 @@ import {
   showMenu, settings, loadSettings, saveSettings, followSettings,
 } from "./common.js";
 import { iconFor, extOf, IMAGE_EXTS, uiIcon, isLink, linkInfo, setLinkInfo } from "./icons.js";
-import { initSidebar, renderSidebar, pinMenu, setPlaces, mapNetworkDrive } from "./sidebar.js";
+import { initSidebar, renderSidebar, pinMenu, pinItems, setPlaces, mapNetworkDrive } from "./sidebar.js";
 import { beginDrag, registerDropZone, dropMode, modeLabel, initExternalDrops } from "./dnd.js";
 import { applyLook, setBackgroundImage } from "./appearance.js";
 import { openSettings, initSettings } from "./settings-ui.js";
@@ -156,6 +156,11 @@ async function load(t, { keepSelection = false, quiet = false } = {}) {
     t.entries = []; t.status = "error"; t.error = String(e);
   }
   const atCursor = keepSelection ? t.view?.[t.cursor]?.path : null;
+  // What is gone (deleted, moved away) is no longer selected.
+  if (keepSelection && t.selected.size) {
+    const here = new Set((t.search ? t.search.hits : t.entries).map((e) => e.path));
+    for (const p of t.selected) if (!here.has(p)) t.selected.delete(p);
+  }
   rebuildView(t);
   if (atCursor) { const i = t.view.findIndex((x) => x.path === atCursor); if (i >= 0) t.cursor = i; }
   if (t.id === state.active) { renderAll(); queueSizes(t); }
@@ -894,7 +899,7 @@ function itemMenu(ev, e) {
     { label: settings.delete?.target === "recycle" && IS_WINDOWS ? "Windows のごみ箱へ" : "ゴミ箱へ", key: K("trash"), action: () => trashSelected() },
     { label: "完全に削除…", key: K("deleteForever"), action: () => trashSelected(true) },
     "-",
-    items.length === 1 ? { label: "サイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, e.path, e.kind === "dir" ? "dir" : "file") } : null,
+    items.length === 1 ? { label: "サイドバーに追加", sub: () => pinItems(e.path, e.kind === "dir" ? "dir" : "file") } : null,
     isImage ? { label: "背景画像にする", action: () => setBackgroundImage(e.path) } : null,
     { label: "パスをコピー", action: () => navigator.clipboard.writeText(items.map((x) => x.path).join("\r\n")).then(() => toast("パスをコピーした")) },
     items.length === 1 && e.kind === "dir" ? { label: "このフォルダの履歴…", action: () => openHistory({ onChange: refreshAll, navigate: (p) => navigate(tab(), p), folder: e.path }) } : null,
@@ -928,9 +933,9 @@ function backgroundMenu(ev) {
     { label: (mode() === "tiles" ? "● " : "　") + "ボックス", key: K("tiles"), action: () => setMode("tiles") },
     { label: (mode() === "large" ? "● " : "　") + "大きいボックス", key: K("large"), action: () => setMode("large") },
     { label: `　大きさを戻す（今 ${Math.round(zoomOf() * 100)}%）`, key: K("zoomReset"), action: () => setZoom(1) },
-    { label: "　並べ替え・グループ分け…", action: () => showMenu(ev.clientX, ev.clientY, sortItems(ev.clientX, ev.clientY)) },
+    { label: "並べ替え・グループ分け", sub: () => sortItems() },
     "-",
-    { label: "このフォルダをサイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, t.path) },
+    { label: "このフォルダをサイドバーに追加", sub: () => pinItems(t.path) },
     { label: "新しいウィンドウ", key: K("newWindow"), action: () => newWindow(t.path) },
     { label: "履歴…", action: () => openHistory({ onChange: refreshAll, navigate: (p) => navigate(tab(), p) }) },
     !t.search && !isVirtual(t.path) ? { label: "このフォルダの履歴…", action: () => openHistory({ onChange: refreshAll, navigate: (p) => navigate(tab(), p), folder: t.path }) } : null,
@@ -1255,7 +1260,7 @@ $("header").addEventListener("click", (ev) => {
 // The sort button works in every view, including the boxes that have no
 // column header. Shaped like Explorer's: the main keys, その他, order, groups.
 const firstDesc = (c) => c === "modified" || c === "created" || c === "size";
-function sortItems(x, y) {
+function sortItems() {
   const t = tab(), k = sortKey(t), desc = !!lookOf(t).sort?.desc;
   const pick = (c, label) => ({ label: (k === c ? "● " : "　") + label, action: () => setSort(c, k === c ? desc : firstDesc(c)) });
   const more = [pick("size", "サイズ"), pick("created", "作成日時"), ...columns(t).filter(([c]) => c === "location").map(([c, l]) => pick(c, l))];
@@ -1264,18 +1269,18 @@ function sortItems(x, y) {
   const ff = settings.view.foldersFirst !== false;
   return [
     pick("name", "名前"), pick("modified", "更新日時"), pick("type", "種類"),
-    { label: (moreOn ? "● " : "　") + "その他 ›", action: () => showMenu(x, y, more) },
+    { label: "その他", mark: moreOn ? "dot" : null, sub: more },
     "-",
     { label: (!desc ? "● " : "　") + "昇順", action: () => setSort(k, false) },
     { label: (desc ? "● " : "　") + "降順", action: () => setSort(k, true) },
     "-",
     { label: (ff ? "✓ " : "　") + "フォルダを先に並べる", action: () => setFoldersFirst(!ff) },
-    { label: (g !== "none" ? "● " : "　") + "グループ化 ›", action: () => showMenu(x, y, GROUPS.map(([gk, label]) => ({ label: (g === gk ? "● " : "　") + label, action: () => setGroup(gk) }))) },
+    { label: "グループ化", mark: g !== "none" ? "dot" : null, sub: GROUPS.map(([gk, label]) => ({ label, mark: g === gk ? "dot" : null, action: () => setGroup(gk) })) },
     state.tabs.length > 1 ? "-" : null,
     state.tabs.length > 1 ? { label: "　すべてのタブをこの見た目に", action: lookToAll } : null,
   ].filter(Boolean);
 }
-$("sortbtn").onclick = (ev) => { const r = ev.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, sortItems(r.left, r.bottom + 4)); };
+$("sortbtn").onclick = (ev) => { const r = ev.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, sortItems()); };
 $("header").addEventListener("pointerdown", (ev) => {
   const grip = ev.target.closest(".grip");
   if (!grip) return;
