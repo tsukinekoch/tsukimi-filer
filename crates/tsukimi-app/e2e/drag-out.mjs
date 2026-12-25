@@ -19,7 +19,7 @@ fs.mkdirSync(work); fs.mkdirSync(data);
 fs.copyFileSync(path.join(here, "..", "icons", "32x32.png"), path.join(work, "pigeon.png"));
 fs.writeFileSync(path.join(work, "note.txt"), "note\n");
 const drop = path.join(root, "drop.html");
-fs.writeFileSync(drop, `<!doctype html><html><body style="margin:0;height:100vh;background:#eef">
+fs.writeFileSync(drop, `<!doctype html><html><head><title>DROPZONE</title></head><body style="margin:0;height:100vh;background:#eef">
 <p id=log>drop here</p><script>
 window.got = []; window.seen = [];
 const note = (k, e) => { const d = e.dataTransfer; window.seen.push(k + " types=" + [...d.types].join(",") + " allowed=" + d.effectAllowed + " items=" + d.items.length); };
@@ -57,15 +57,16 @@ try {
   const ep = await until(() => eb.contexts().flatMap((c) => c.pages()).find((p) => p.url().startsWith("file:")), 15000, "drop page");
 
   const [ax, ay] = mouse("place", app.pid, 0, 0, 520, 680).split(/\s+/).map(Number);
-  const [, ] = mouse("place", edge.pid, 540, 0, 480, 680).split(/\s+/).map(Number);
+  const [ex, ey] = mouse("place", "DROPZONE", 540, 0, 480, 680).split(/\s+/).map(Number);
   await sleep(800);
   const dpr = await page.evaluate(() => devicePixelRatio);
   const r = await page.evaluate(() => { const n = [...document.querySelectorAll("#rows .row")].find((x) => x.textContent.includes("pigeon")); const s = (n.querySelector(".stem") ?? n).getBoundingClientRect(); return { x: s.x + Math.min(s.width / 2, 20), y: s.y + s.height / 2 }; });
-  const e = await ep.evaluate(() => ({ x: screenX + outerWidth / 2, y: screenY + outerHeight * 0.6, dpr: devicePixelRatio }));
+
   const from = [Math.round(ax + r.x * dpr), Math.round(ay + r.y * dpr)];
-  const to = [Math.round(e.x * e.dpr), Math.round(e.y * e.dpr)];
+  const to = [ex + 240, ey + 400];
   console.log(`info drag from ${from} to ${to} (dpr ${dpr})`);
-  mouse("drag", ...from, ...to);
+  const out = mouse("drag", ...from, ...to, "list");
+  for (const l of out.split(/\r?\n/)) if (l.startsWith("SHOT")) console.log(l);
   let got = [];
   try { got = await until(async () => { const g = await ep.evaluate(() => window.got); return g.length ? g : null; }, 5000, "the drop"); } catch { /* reported below */ }
   console.log(`info page saw: ${JSON.stringify(await ep.evaluate(() => window.seen))}`);
