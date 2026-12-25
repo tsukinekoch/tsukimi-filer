@@ -55,10 +55,27 @@ mod imp {
     fn is_file_dialog(h: HWND) -> bool {
         class(h) == "#32770" && descendants(h).iter().any(|&c| class(c) == "DUIViewWndClassName")
     }
+    /// Open: Edit 0x47C (in a ComboBoxEx32 of the same id). Save: Edit 0x3E9.
+    /// Folder: Edit 0x480.
     fn name_box(d: HWND) -> Option<HWND> {
-        let c = by_id(d, 0x47C)?;
-        if class(c) == "Edit" { return Some(c); }
-        descendants(c).into_iter().find(|&e| class(e) == "Edit")
+        let all = descendants(d);
+        for id in [0x47C, 0x3E9, 0x480] {
+            if let Some(&e) = all.iter().find(|&&c| class(c) == "Edit" && unsafe { GetDlgCtrlID(c) } == id) { return Some(e); }
+        }
+        None
+    }
+    fn combo_items(t: HWND) -> (Vec<String>, isize) {
+        unsafe {
+            let n = SendMessageW(t, CB_GETCOUNT, None, None).0;
+            let cur = SendMessageW(t, CB_GETCURSEL, None, None).0;
+            let mut v = vec![];
+            for i in 0..n.max(0) {
+                let mut b = [0u16; 260];
+                SendMessageW(t, CB_GETLBTEXT, Some(WPARAM(i as usize)), Some(LPARAM(b.as_mut_ptr() as isize)));
+                v.push(String::from_utf16_lossy(&b[..b.iter().position(|&x| x == 0).unwrap_or(0)]));
+            }
+            (v, cur)
+        }
     }
 
     fn pump(ms: u64) {
@@ -82,16 +99,15 @@ mod imp {
             let vis = unsafe { IsWindowVisible(c).as_bool() };
             if vis { println!("INFO   child class={} id={:#x} text={:?}", class(c), id, text(c)); }
         }
-        if let Some(t) = by_id(d, 0x470) {
-            unsafe {
-                let n = SendMessageW(t, CB_GETCOUNT, None, None).0;
-                let cur = SendMessageW(t, CB_GETCURSEL, None, None).0;
-                for i in 0..n {
-                    let mut b = [0u16; 260];
-                    SendMessageW(t, CB_GETLBTEXT, Some(WPARAM(i as usize)), Some(LPARAM(b.as_mut_ptr() as isize)));
-                    let s = String::from_utf16_lossy(&b[..b.iter().position(|&x| x == 0).unwrap_or(0)]);
-                    println!("INFO   type[{i}]{} {s:?}", if i == cur { "*" } else { "" });
-                }
+        for c in descendants(d) {
+            if class(c) != "ComboBox" || !unsafe { IsWindowVisible(c).as_bool() } { continue; }
+            let (items, cur) = combo_items(c);
+            println!("INFO   combo id={:#x} selected={cur} items={items:?}", unsafe { GetDlgCtrlID(c) });
+        }
+        for c in descendants(d) {
+            if class(c) == "Button" && unsafe { IsWindowVisible(c).as_bool() } {
+                let checked = unsafe { SendMessageW(c, BM_GETCHECK, None, None).0 };
+                println!("INFO   button id={:#x} {:?} checked={checked}", unsafe { GetDlgCtrlID(c) }, text(c));
             }
         }
         println!("INFO   name box: {:?}", name_box(d).map(text));
@@ -182,7 +198,9 @@ mod imp {
                     Some(e) => unsafe {
                         let w = HSTRING::from(arg);
                         SendMessageW(e, WM_SETTEXT, None, Some(LPARAM(w.as_ptr() as isize)));
-                        println!("FILL {arg:?} -> box now {:?}", text(e));
+                        let mut b = [0u16; 520];
+                        let n = SendMessageW(e, WM_GETTEXT, Some(WPARAM(b.len())), Some(LPARAM(b.as_mut_ptr() as isize))).0 as usize;
+                        println!("FILL {arg:?} -> box now {:?}", String::from_utf16_lossy(&b[..n]));
                     },
                     None => println!("FILL no name box"),
                 },

@@ -10,11 +10,15 @@ function Start-P($exe, [string[]]$a) {
   $si = [System.Diagnostics.ProcessStartInfo]::new("$bin\$exe.exe")
   foreach ($x in $a) { $si.ArgumentList.Add($x) }
   $si.RedirectStandardOutput = $true; $si.UseShellExecute = $false
-  return [System.Diagnostics.Process]::Start($si)
+  $p = [System.Diagnostics.Process]::Start($si)
+  # Read while it runs: a full pipe would block it (screenshots are long).
+  $script:out[$p.Id] = $p.StandardOutput.ReadToEndAsync()
+  return $p
 }
+$script:out = @{}
 function Finish($p, $ms, $tag) {
   if (-not $p.WaitForExit($ms)) { Write-Output "[$tag] TIMEOUT, killed"; $p.Kill() }
-  $p.StandardOutput.ReadToEnd() -split "`n" | Where-Object { $_ } | ForEach-Object { "[$tag] $_" }
+  $script:out[$p.Id].Result -split "`n" | Where-Object { $_ } | ForEach-Object { "[$tag] $_" }
 }
 function Case($name, $script, [string[]]$hostArgs, $script2 = $null) {
   Write-Output "===== $name"
@@ -35,6 +39,6 @@ Case "overwrite" "fill:$t\exists.png;ok;wait:800;confirm;shot:confirm;confirm-cl
 Case "multi (go to folder, then names)" "fill:$t\m;ok;wait:800;fill:`"a.txt`" `"b.txt`";ok" @("multi", $t)
 Case "multi (full paths)" "fill:`"$t\m\a.txt`" `"$t\m\b.txt`";ok" @("multi", "$t\m")
 Case "open one" "info;fill:$t\m\a.txt;ok" @("open", $t)
-Case "folder" "info;fill:$t\m;ok;wait:800;info;ok" @("folder", $t)
-Case "custom controls" "info;overlay;wait:300;shot:custom;cancel" @("custom", $t)
+Case "folder" "info;fill:$t\m;ok" @("folder", $t)
+Case "custom controls" "info;overlay;wait:300;shot:custom;fill:$t\custom.png;ok" @("custom", $t)
 Case "watcher dies with overlay up" "overlay;wait:800;die" @("save", $t) "scan;info;fill:$t\after.png;ok"
