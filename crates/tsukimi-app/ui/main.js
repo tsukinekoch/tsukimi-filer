@@ -46,8 +46,29 @@ const sizeQueue = [];
 let sizeRunning = 0;
 
 const tab = () => state.tabs.find((t) => t.id === state.active);
-const mode = () => settings.view.mode;
-const zoomOf = (m = mode()) => clampZoom(m, settings.view.zoom?.[m] ?? 1);
+// Each tab (and so each board panel) keeps its own look: view mode, zoom,
+// sort and grouping. A change also becomes the default for new tabs.
+// `lookTab` lets the still pictures of board panels draw with their tab's look.
+let lookTab = null;
+function lookOf(t) {
+  const l = t?.look ?? {};
+  return {
+    mode: l.mode ?? settings.view.mode,
+    zoom: { ...(settings.view.zoom ?? {}), ...(l.zoom ?? {}) },
+    sort: l.sort ?? settings.sort,
+    group: l.group ?? settings.view.group ?? "none",
+  };
+}
+function setLook(t, patch) {
+  t.look = { ...(t.look ?? {}), ...patch };
+  if (patch.mode) settings.view.mode = patch.mode;
+  if (patch.zoom) settings.view.zoom = { ...settings.view.zoom, ...patch.zoom };
+  if (patch.sort) settings.sort = patch.sort;
+  if (patch.group) settings.view.group = patch.group;
+  saveSettings();
+}
+const mode = () => lookOf(lookTab ?? tab()).mode;
+const zoomOf = (m = mode()) => clampZoom(m, lookOf(lookTab ?? tab()).zoom?.[m] ?? 1);
 const spacingOf = (m = mode()) => settings.view.spacing?.[m === "details" ? "details" : "boxes"];
 const rowH = () => metrics("details", zoomOf("details"), spacingOf("details")).row;
 
@@ -57,6 +78,8 @@ function newTab(path, activate = true) {
     id: state.nextId++, path, back: [], fwd: [], entries: [], view: [], filter: "", search: null,
     status: "loading", error: null, seq: 0, selected: new Set(), cursor: 0, anchor: 0, scrollTop: 0,
     group: null, locked: false,
+    // Starts with the last look used; changes to it stay with this tab.
+    look: { mode: settings.view.mode, zoom: { ...(settings.view.zoom ?? {}) }, sort: { ...settings.sort }, group: settings.view.group ?? "none" },
   };
   state.tabs.push(t);
   if (activate) state.active = t.id;
@@ -150,7 +173,7 @@ function rebuildView(t) {
     const terms = t.filter.toLowerCase().split(/\s+/).filter((x) => x && !FILTER_TOKEN.test(x));
     items = items.filter((e) => terms.every((x) => e.name.toLowerCase().includes(x)));
   }
-  const { desc } = settings.sort;
+  const { desc } = lookOf(t).sort;
   const key = sortKey(t);
   const size = (e) => (e.kind === "dir" ? sizeCache.get(e.path)?.bytes ?? -1 : e.size ?? -1);
   const byName = (a, b) => a.name.localeCompare(b.name, "ja", { numeric: true, sensitivity: "base" });
@@ -162,7 +185,7 @@ function rebuildView(t) {
     type: (a, b) => typeName(a).localeCompare(typeName(b), "ja") || byName(a, b),
     location: (a, b) => a.path.localeCompare(b.path, "ja", { numeric: true }),
   }[key] ?? byName;
-  const gkey = settings.view.group ?? "none";
+  const gkey = lookOf(t).group;
   const foldersFirst = settings.view.foldersFirst !== false;
   const gOf = new Map();
   if (gkey !== "none") for (const e of items) gOf.set(e, groupOf(gkey, e, size));
@@ -259,7 +282,7 @@ function columns(t) {
  * is shown; 場所 only where that column is (search results, recent files). */
 const SORTS = [["name", "名前"], ["modified", "更新日時"], ["created", "作成日時"], ["type", "種類"], ["size", "サイズ"]];
 function sortKey(t) {
-  const k = settings.sort?.key;
+  const k = lookOf(t).sort?.key;
   return SORTS.some(([c]) => c === k) || columns(t).some(([c]) => c === k) ? k : "name";
 }
 
@@ -400,7 +423,7 @@ function renderToolbar() {
 }
 
 function headerCells(t) {
-  return columns(t).map(([key, label]) => el("div", { dataset: { sort: key, col: key }, class: sortKey(t) === key ? "sorted" + (settings.sort.desc ? " desc" : "") : "" },
+  return columns(t).map(([key, label]) => el("div", { dataset: { sort: key, col: key }, class: sortKey(t) === key ? "sorted" + (lookOf(t).sort.desc ? " desc" : "") : "" },
     label, el("span", { class: "grip", dataset: { col: key } })));
 }
 
@@ -435,6 +458,10 @@ function groupHead(b, L) {
  * that are not in use. Item nodes carry data-index into t.view.
  */
 function stillView(t, w, h) {
+  lookTab = t;
+  try { return drawStill(t, w, h); } finally { lookTab = null; }
+}
+function drawStill(t, w, h) {
   const grid = mode() !== "details";
   const wrap = el("div", { class: "still" + (grid ? " grid-mode" : "") });
   wrap.style.setProperty("--row", rowH() + "px");
@@ -692,8 +719,7 @@ function refreshAll() {
 
 function setMode(m) {
   const t = tab();
-  settings.view.mode = m;
-  saveSettings();
+  setLook(t, { mode: m });
   renderAll();
   ensureVisible(t, t.cursor);
 }
@@ -737,7 +763,7 @@ function setZoom(z, y = null) {
   const list = $("list");
   const at = y ?? list.clientHeight / 2;
   const before = layoutShape();
-  settings.view.zoom = { ...settings.view.zoom, [m]: next };
+  setLook(tab(), { zoom: { [m]: next } });
   renderList();
   list.scrollTop = anchoredScrollTop(list.scrollTop, at, before, layoutShape());
   renderRows();
@@ -1123,10 +1149,17 @@ function setFoldersFirst(on) {
 }
 
 function setGroup(key) {
-  settings.view.group = key;
-  saveSettings();
-  for (const t of state.tabs) rebuildView(t);
+  setLook(tab(), { group: key });
+  rebuildView(tab());
   renderAll();
+}
+
+/** Give every open tab the look of the current one. */
+function lookToAll() {
+  const l = lookOf(tab());
+  for (const t of state.tabs) { t.look = { mode: l.mode, zoom: { ...l.zoom }, sort: { ...l.sort }, group: l.group }; rebuildView(t); }
+  renderAll();
+  toast("すべてのタブを同じ見た目にした");
 }
 
 function toggleColumn(key) {
@@ -1137,7 +1170,7 @@ function toggleColumn(key) {
 }
 
 function groupItems() {
-  const g = settings.view.group ?? "none";
+  const g = lookOf(tab()).group;
   const ff = settings.view.foldersFirst !== false;
   return [
     { label: (ff ? "✓ " : "　") + "フォルダを先に並べる", action: () => setFoldersFirst(!ff) },
@@ -1158,10 +1191,10 @@ $("header").addEventListener("contextmenu", (ev) => {
 });
 
 function setSort(key, desc) {
-  settings.sort = { key, desc };
-  tab().sorted = true;
-  saveSettings();
-  for (const t of state.tabs) rebuildView(t);
+  const t = tab();
+  setLook(t, { sort: { key, desc } });
+  t.sorted = true;
+  rebuildView(t);
   renderAll();
 }
 $("header").addEventListener("click", (ev) => {
@@ -1169,18 +1202,18 @@ $("header").addEventListener("click", (ev) => {
   const key = ev.target.closest("[data-sort]")?.dataset.sort;
   if (!key) return;
   // Dates and sizes start with the newest / largest, like Explorer.
-  setSort(key, sortKey(tab()) === key ? !settings.sort.desc : key === "modified" || key === "created" || key === "size");
+  setSort(key, sortKey(tab()) === key ? !lookOf(tab()).sort.desc : key === "modified" || key === "created" || key === "size");
 });
 
 // The sort button works in every view, including the boxes that have no
 // column header. Shaped like Explorer's: the main keys, その他, order, groups.
 const firstDesc = (c) => c === "modified" || c === "created" || c === "size";
 function sortItems(x, y) {
-  const t = tab(), k = sortKey(t), desc = !!settings.sort?.desc;
+  const t = tab(), k = sortKey(t), desc = !!lookOf(t).sort?.desc;
   const pick = (c, label) => ({ label: (k === c ? "● " : "　") + label, action: () => setSort(c, k === c ? desc : firstDesc(c)) });
   const more = [pick("size", "サイズ"), pick("created", "作成日時"), ...columns(t).filter(([c]) => c === "location").map(([c, l]) => pick(c, l))];
   const moreOn = more.some((m) => m.label.startsWith("●"));
-  const g = settings.view.group ?? "none";
+  const g = lookOf(t).group;
   const ff = settings.view.foldersFirst !== false;
   return [
     pick("name", "名前"), pick("modified", "更新日時"), pick("type", "種類"),
@@ -1191,7 +1224,9 @@ function sortItems(x, y) {
     "-",
     { label: (ff ? "✓ " : "　") + "フォルダを先に並べる", action: () => setFoldersFirst(!ff) },
     { label: (g !== "none" ? "● " : "　") + "グループ化 ›", action: () => showMenu(x, y, GROUPS.map(([gk, label]) => ({ label: (g === gk ? "● " : "　") + label, action: () => setGroup(gk) }))) },
-  ];
+    state.tabs.length > 1 ? "-" : null,
+    state.tabs.length > 1 ? { label: "　すべてのタブをこの見た目に", action: lookToAll } : null,
+  ].filter(Boolean);
 }
 $("sortbtn").onclick = (ev) => { const r = ev.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, sortItems(r.left, r.bottom + 4)); };
 $("header").addEventListener("pointerdown", (ev) => {
@@ -1437,7 +1472,8 @@ function typeAhead(t, ch) {
   addEventListener("focus", refreshPlaces);
   setInterval(() => { if (!document.hidden) refreshPlaces(); }, 5000);
   syncSystemSettings();
-  initGroups({ state, tab, activate, stillView, navigate: (p) => navigate(tab(), p), newTab, closeTab, renderAll, baseName, transfer, afterMove: () => requestAnimationFrame(renderList),
+  initGroups({ state, tab, activate, stillView, openPath: (path) => openEntry(tab(), { kind: "file", path }),
+    thumbSrc: (path, size) => (SHELL_THUMBS ? convertFileSrc(path, "thumb") + "?s=" + Math.round(size * devicePixelRatio) : convertFileSrc(path)), navigate: (p) => navigate(tab(), p), newTab, closeTab, renderAll, baseName, transfer, afterMove: () => requestAnimationFrame(renderList),
     isFirstWindow: () => soloWindow });
   initSettings({ onChange: () => { applyKeyHints(); renderSidebar(); renderAll(); }, setFoldersFirst, openTrash: () => openTrash({ onChange: refreshAll }) });
   applyKeyHints();

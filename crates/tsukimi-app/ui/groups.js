@@ -8,7 +8,7 @@
 // cards. A locked tab cannot be closed, also not by "close the others".
 
 import { $, el, toast, showMenu, ask, settings, saveSettings, uid, editInPlace } from "./common.js";
-import { uiIcon, iconFor, folderIcon } from "./icons.js";
+import { uiIcon, iconFor, folderIcon, IMAGE_EXTS, extOf } from "./icons.js";
 import { beginDrag, dropMode, modeLabel } from "./dnd.js";
 import { snapRect, pushApart, settle, freeSpot, keepInside, GAP, MIN_W, MIN_H } from "./board.js";
 
@@ -230,13 +230,16 @@ function rectsOf(g) {
 function fitInside(g) {
   const b = bounds();
   if (!b.w) return;
+  // Only panels without a place get one. What is already placed never moves
+  // here: the board scrolls instead, so leaving and coming back, a smaller
+  // window or a hidden board cannot shift anything.
   for (const t of membersOf(g)) {
     const k = "t" + t.id;
-    if (!g.layout[k]) g.layout[k] = { ...freeSpot(Object.fromEntries(Object.entries(rectsOf(g)).filter(([, r]) => r)), b), z: g.z++ };
+    if (g.layout[k]) continue;
+    const placed = Object.fromEntries(Object.entries(rectsOf(g)).filter(([, r]) => r));
+    g.layout[k] = { ...freeSpot(placed, b), z: g.z++ };
+    Object.assign(g.layout[k], keepInside({ [k]: g.layout[k] }, b)[k]);
   }
-  const placed = Object.fromEntries(Object.entries(rectsOf(g)).filter(([, r]) => r));
-  const inside = keepInside(placed, b);
-  for (const [k, r] of Object.entries(inside)) Object.assign(g.layout[k], r);
 }
 
 function drawBoard(g) {
@@ -310,15 +313,37 @@ function copyOf(t, r) {
     n.dataset.path = e.path;
     if (e.kind === "dir") n.classList.add("copy-dir");
     // Files can be dragged straight out of a panel that is not in use.
-    n.onpointerdown = (ev) => beginDrag(ev, { kind: "files", paths: [e.path], label: e.name, icons: [iconFor(e)] });
+    n.onpointerdown = (ev) => beginDrag(ev, { kind: "files", paths: [e.path], dirs: e.kind === "dir" ? [e.path] : [], label: e.name, icons: [iconFor(e)] });
   }
   return el("div", { class: "panel-copy" }, still);
 }
 
+/** Files carry an extension; saved cards from before kept no kind. */
+const cardKind = (c) => c.kind ?? (/\.[^\\/.]+$/.test(c.path) ? "file" : "dir");
+
+function cardFace(c) {
+  const name = h.baseName(c.path) || c.path;
+  if (cardKind(c) === "dir") return folderIcon();
+  const e = { kind: "file", name, path: c.path };
+  const fallback = iconFor(e);
+  if (!IMAGE_EXTS.has(extOf(name))) return fallback;
+  const img = el("img", { class: "card-thumb", alt: "", draggable: "false", src: h.thumbSrc(c.path, 96) });
+  // No thumbnail: back to the icon of its type.
+  img.onerror = () => img.replaceWith(fallback);
+  return img;
+}
+
 function card(g, c) {
   const r = g.layout[c.id];
-  const node = el("div", { class: "card", dataset: { key: c.id }, title: c.path },
-    folderIcon(), el("span", { class: "card-name" }, h.baseName(c.path) || c.path),
+  const name = h.baseName(c.path) || c.path;
+  const dot = name.lastIndexOf(".");
+  const isFile = cardKind(c) === "file";
+  const isImage = isFile && IMAGE_EXTS.has(extOf(name));
+  const node = el("div", { class: "card" + (isFile ? " file" : "") + (isImage ? " image" : ""), dataset: { key: c.id }, title: c.path },
+    cardFace(c),
+    // The extension stays visible when a long name is cut.
+    isFile && dot > 0 ? el("span", { class: "card-name" }, el("span", { class: "stem" }, name.slice(0, dot)), el("span", { class: "ext" }, name.slice(dot)))
+      : el("span", { class: "card-name" }, name),
     el("button", { class: "panel-close", title: "はがす", onclick: (ev) => { ev.stopPropagation(); g.cards = g.cards.filter((x) => x !== c); delete g.layout[c.id]; drawBoard(g); } }, uiIcon("close")));
   place(node, r);
   node.onpointerdown = (ev) => { if (!ev.target.closest("button")) { r.z = g.z++; node.style.zIndex = r.z; moveStart(ev, g, c.id, node, "move"); } };
@@ -327,6 +352,7 @@ function card(g, c) {
 }
 
 function openCard(g, c) {
+  if (cardKind(c) === "file") return h.openPath(c.path);
   const t = h.newTab(c.path, true);
   t.group = g.id;
   normalize();
@@ -338,15 +364,19 @@ function boardMenu(ev, g) {
   const b = scroller().getBoundingClientRect();
   const at = { x: ev.clientX - b.left + scroller().scrollLeft, y: ev.clientY - b.top + scroller().scrollTop };
   showMenu(ev.clientX, ev.clientY, [
-    { label: "今のフォルダを札で貼る", action: () => pinCard(g, h.tab().path, at) },
+    { label: "今のフォルダを札で貼る", action: () => pinCard(g, h.tab().path, at, "dir") },
     { label: "新しいタブを並べる", action: () => { const t = h.newTab(h.tab().path, true); t.group = g.id; normalize(); h.renderAll(); } },
   ]);
 }
 
-export function pinCard(g, path, at) {
+export function pinCard(g, path, at, kind) {
   const id = "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-  g.cards.push({ id, path });
-  g.layout[id] = { x: Math.max(0, at.x - 80), y: Math.max(0, at.y - 22), w: 170, h: 44, z: g.z++ };
+  const c = { id, path, kind: kind ?? null };
+  if (!c.kind) delete c.kind;
+  g.cards.push(c);
+  // Image cards are tall enough to show the picture.
+  const img = cardKind(c) === "file" && IMAGE_EXTS.has(extOf(path));
+  g.layout[id] = { x: Math.max(0, at.x - 80), y: Math.max(0, at.y - 22), w: img ? 200 : 170, h: img ? 120 : 44, z: g.z++ };
   if (!g.overlap) apply(g, pushApart(rectsOf(g), id, bounds()));
   drawBoard(g);
 }
@@ -426,7 +456,8 @@ export function boardDrop(pt, payload) {
   if (!g || !(hit?.classList.contains("board-scroll") || hit?.classList.contains("board-canvas"))) return null;
   return { el: scroller(), cls: "drop-into", label: "札で貼る", drop: () => {
     const b = scroller().getBoundingClientRect();
-    payload.paths.forEach((p, i) => pinCard(g, p, { x: pt.x - b.left + scroller().scrollLeft, y: pt.y - b.top + scroller().scrollTop + i * (44 + GAP) }));
+    const kindOf = (p) => (payload.dirs ? (payload.dirs.includes(p) ? "dir" : "file") : null);
+    payload.paths.forEach((p, i) => pinCard(g, p, { x: pt.x - b.left + scroller().scrollLeft, y: pt.y - b.top + scroller().scrollTop + i * (44 + GAP) }, kindOf(p)));
   } };
 }
 
@@ -438,8 +469,8 @@ export function boardDrop(pt, payload) {
 const savedList = () => (settings.savedGroups ??= []);
 
 function snapshotOf(g, id, name) {
-  const tabs = membersOf(g).map((t) => ({ path: t.path, locked: !!t.locked, rect: g.layout["t" + t.id] ?? null }));
-  const cards = g.cards.map((c) => ({ path: c.path, rect: g.layout[c.id] ?? null }));
+  const tabs = membersOf(g).map((t) => ({ path: t.path, locked: !!t.locked, rect: g.layout["t" + t.id] ?? null, look: t.look ?? null }));
+  const cards = g.cards.map((c) => ({ path: c.path, kind: c.kind, rect: g.layout[c.id] ?? null }));
   return { id, name, color: g.color, mode: g.mode, overlap: g.overlap, tabs, cards, at: Date.now() };
 }
 
@@ -518,13 +549,13 @@ export function openAsGroup(key, name, paths) {
 /** Make a group from a snapshot (saved, closed or kept over a restart). */
 function openSnapshot(s, savedId, activate = true) {
   if (!s.tabs.length) return null;
-  const made = s.tabs.map((x) => { const t = h.newTab(x.path, false); t.locked = !!x.locked; return t; });
+  const made = s.tabs.map((x) => { const t = h.newTab(x.path, false); t.locked = !!x.locked; if (x.look) t.look = x.look; return t; });
   const g = newGroup(made, s.name);
   Object.assign(g, { color: s.color ?? g.color, mode: s.mode ?? "tabs", overlap: !!s.overlap, savedId });
   s.tabs.forEach((x, i) => { if (x.rect) g.layout["t" + made[i].id] = { ...x.rect, z: g.z++ }; });
   for (const c of s.cards ?? []) {
     const id = "c" + uid();
-    g.cards.push({ id, path: c.path });
+    g.cards.push(c.kind ? { id, path: c.path, kind: c.kind } : { id, path: c.path });
     g.layout[id] = { ...(c.rect ?? { x: GAP, y: GAP, w: 170, h: 44 }), z: g.z++ };
   }
   if (activate) h.activate(made[0].id);

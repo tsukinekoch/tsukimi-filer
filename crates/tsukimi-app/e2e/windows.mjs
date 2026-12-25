@@ -216,6 +216,25 @@ try {
     await until(() => fs.existsSync(path.join(work, "sub", "gamma.md")), 10000, "file in the other folder");
   });
 
+  await check("board layout stays put when leaving and coming back", async () => {
+    const places = () => page.evaluate(() => [...document.querySelectorAll("#board .panel, #board .card")].map((n) => `${n.dataset.key}:${n.style.left},${n.style.top},${n.style.width},${n.style.height}`).sort().join(" "));
+    const before = await places();
+    if (!before) throw new Error("no panels on the board");
+    // A new tab outside the group, then back.
+    await page.keyboard.press("Control+T");
+    await until(async () => !(await page.locator("#board:not([hidden])").count()), 5000, "board hidden");
+    await sleep(400);
+    await page.locator("#tabs .group-tab").first().click();
+    await until(async () => (await page.locator("#board .panel").count()) === 2, 5000, "board again");
+    if ((await places()) !== before) throw new Error(`moved after leaving: ${before} -> ${await places()}`);
+    // Tabs view and back to the board.
+    await page.locator("#subtabs button", { hasText: "タブで表示" }).click();
+    await sleep(300);
+    await page.locator("#subtabs button", { hasText: "ボードで表示" }).click();
+    await until(async () => (await page.locator("#board .panel").count()) === 2, 5000, "board again");
+    if ((await places()) !== before) throw new Error(`moved after tabs view: ${before} -> ${await places()}`);
+  });
+
   await check("a group can be saved", async () => {
     await page.locator("#subtabs button", { hasText: "保存" }).click();
     await page.locator("#ask[open] #ask-input").fill("e2e group");
