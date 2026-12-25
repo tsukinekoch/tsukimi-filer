@@ -33,12 +33,13 @@ function Case($name, $script, [string[]]$hostArgs, $script2 = $null) {
   Finish $h 5000 "host"
 }
 
-Case "save" "info;overlay;wait:300;shot:save;fill:$t\out.png;ok" @("save", $t)
-Case "save-no-extension, type Text" "fill:$t\noext;ok" @("save", $t)
-Case "overwrite" "fill:$t\exists.png;ok;wait:800;confirm;shot:confirm;confirm-close;wait:300;cancel" @("save", $t)
+Case "save (set text)" "fill:$t\out.png;ok" @("save", $t)
+Case "save (typed)" "info;overlay;wait:300;shot:save;type:$t\out.png;ok" @("save", $t)
+Case "save-no-extension, type Text" "type:$t\noext;ok" @("save", $t)
+Case "overwrite" "type:$t\exists.png;ok;wait:800;confirm;shot:confirm;confirm-close;wait:300;cancel" @("save", $t)
 Case "multi (go to folder, then names)" "fill:$t\m;ok;wait:800;fill:`"a.txt`" `"b.txt`";ok" @("multi", $t)
 Case "multi (full paths)" "fill:`"$t\m\a.txt`" `"$t\m\b.txt`";ok" @("multi", "$t\m")
 Case "open one" "info;fill:$t\m\a.txt;ok" @("open", $t)
 Case "folder" "info;fill:$t\m;ok" @("folder", $t)
-Case "custom controls" "info;overlay;wait:300;shot:custom;fill:$t\custom.png;ok" @("custom", $t)
-Case "watcher dies with overlay up" "overlay;wait:800;die" @("save", $t) "scan;info;fill:$t\after.png;ok"
+Case "custom controls" "info;overlay;wait:300;shot:custom;type:$t\custom.png;ok" @("custom", $t)
+Case "watcher dies with overlay up" "overlay;wait:800;die" @("save", $t) "scan;type:$t\after.png;ok"

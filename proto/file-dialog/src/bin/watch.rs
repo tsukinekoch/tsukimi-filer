@@ -204,6 +204,17 @@ mod imp {
                     },
                     None => println!("FILL no name box"),
                 },
+                // Types it as keys would: the Save dialog keeps its own copy
+                // of the name and does not take WM_SETTEXT.
+                "type" => match name_box(d) {
+                    Some(e) => unsafe {
+                        SendMessageW(e, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+                        SendMessageW(e, WM_CLEAR, None, None);
+                        for ch in arg.encode_utf16() { SendMessageW(e, WM_CHAR, Some(WPARAM(ch as usize)), Some(LPARAM(1))); }
+                        println!("TYPE {arg:?}");
+                    },
+                    None => println!("TYPE no name box"),
+                },
                 "ok" | "cancel" => unsafe {
                     let id = if k == "ok" { 1 } else { 2 };
                     match by_id(d, id) {
