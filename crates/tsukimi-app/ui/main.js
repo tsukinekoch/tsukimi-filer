@@ -9,6 +9,8 @@
 //    awaits anything, so it cannot hang.
 // 4. Large folders are rendered virtually: only visible rows exist in the DOM.
 
+import "./dom-safe.js";
+
 import {
   $, el, invoke, convertFileSrc, parentOf, join, baseName, crumbsOf, isVirtual, VIRTUAL, homeCategory, fmtSize, fmtDate, toast, ask,
   showMenu, settings, loadSettings, saveSettings, followSettings,

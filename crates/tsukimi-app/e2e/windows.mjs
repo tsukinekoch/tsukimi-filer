@@ -338,6 +338,31 @@ try {
     if (!seen.some((m) => m.group) || !seen.some((m) => m.gap)) throw new Error("expected both a gap and a group mark: " + JSON.stringify(seen));
   });
 
+  await check("no screen shows null, undefined or false", async () => {
+    const words = async (where) => {
+      const text = await page.evaluate(() => document.body.innerText);
+      const hit = text.match(/\b(null|undefined|false|NaN)\b/);
+      if (hit) throw new Error(`"${hit[0]}" on ${where}: …${text.slice(Math.max(0, hit.index - 40), hit.index + 40)}…`);
+    };
+    await words("the main window");
+    // Saved groups folded, then open again.
+    await page.locator("#saved-groups .saved-head").click();
+    await words("the sidebar with saved groups folded");
+    await page.locator("#saved-groups .saved-head").click();
+    await words("the sidebar with saved groups open");
+    // Every settings page.
+    await page.locator("#theme").click();
+    await until(async () => page.locator("dialog#settings[open]").count(), 5000, "settings");
+    const pages = page.locator("dialog#settings .st-nav button");
+    for (let i = 0; i < (await pages.count()); i++) {
+      await pages.nth(i).click();
+      await sleep(400);
+      await words(`settings page ${await pages.nth(i).innerText()}`);
+    }
+    await page.keyboard.press("Escape");
+    await until(async () => !(await page.locator("dialog#settings[open]").count()), 5000, "settings to close");
+  });
+
   await check("a folder with 20,000 files opens", async () => {
     const big = path.join(work, "big");
     fs.mkdirSync(big);

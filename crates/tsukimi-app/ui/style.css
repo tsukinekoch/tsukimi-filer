@@ -602,7 +602,7 @@ dialog::-webkit-scrollbar-track { margin: var(--r-l) 0; }
 .sub-tools { display: flex; gap: 6px; flex: none; }
 .sub-tools button { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); color: var(--text); cursor: pointer; }
 .sub-tools .ti { width: 14px; height: 14px; }
-#saved-groups { margin-top: 6px; }
+#saved-groups:not([hidden]) { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
 .saved-group .ti { width: 16px; height: 16px; color: var(--g); flex: none; }
 .saved-group .gcount { margin-left: auto; }
 .saved-group.open .place-name { font-weight: 600; }
