@@ -14,6 +14,16 @@ let active = null; // current drag
 let suppressClick = false;
 
 /** resolver(pt, payload, mods) -> { el, cls, label, drop(mods) } | null */
+// Waiting on a folder while dragging opens it (once per folder per stay).
+const spring = { key: null, timer: 0 };
+export function springOpen(key, open, ms = 800) {
+  if (spring.key === key) return;
+  clearTimeout(spring.timer);
+  spring.key = key;
+  spring.timer = setTimeout(open, ms);
+}
+function springStop() { clearTimeout(spring.timer); spring.key = null; }
+
 export function registerDropZone(resolver) {
   zones.push(resolver);
 }
@@ -107,7 +117,7 @@ export function beginDrag(ev, payload) {
     active.label.hidden = !active.label.textContent;
     active.ghost.classList.toggle("nodrop", !target);
     active.ghost.style.transform = `translate(${pt.x + 12}px, ${pt.y + 10}px)`;
-    target?.hover?.();
+    if (target?.hover) target.hover(); else springStop();
   };
   const up = (e) => {
     if (started && active?.target) {
@@ -118,6 +128,7 @@ export function beginDrag(ev, payload) {
   };
   const key = (e) => { if (e.key === "Escape") end(true); };
   function end(wasDrag) {
+    springStop();
     removeEventListener("pointermove", move, true);
     removeEventListener("pointerup", up, true);
     removeEventListener("keydown", key, true);

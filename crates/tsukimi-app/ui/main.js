@@ -15,7 +15,7 @@ import {
 } from "./common.js";
 import { iconFor, extOf, IMAGE_EXTS, uiIcon, isLink, linkInfo, setLinkInfo } from "./icons.js";
 import { initSidebar, renderSidebar, pinMenu, pinItems, setPlaces, mapNetworkDrive } from "./sidebar.js";
-import { beginDrag, registerDropZone, dropMode, modeLabel, initExternalDrops } from "./dnd.js";
+import { beginDrag, registerDropZone, dropMode, modeLabel, initExternalDrops, springOpen } from "./dnd.js";
 import { applyLook, setBackgroundImage } from "./appearance.js";
 import { openSettings, initSettings } from "./settings-ui.js";
 import { initGroups, openAsGroup, newGroup, joinGroup, groupOfTab, tabStrip, subStrip, renderSaved, syncBoard, chipDrop, savedDrop, placeGroup, boardDrop, panelDrop, afterReorder, keepOpenGroups, restoreOpenGroups, refreshStills } from "./groups.js";
@@ -1083,6 +1083,7 @@ registerDropZone((pt, payload, mods) => {
   if (entry && entry.kind === "dir" && !payload.paths.includes(entry.path)) {
     const dest = entry.path;
     return { el: it, cls: "drop-into", label: modeLabel(dropMode(payload.paths, dest, mods), dest),
+      hover: () => springOpen("list:" + dest, () => navigate(t, dest)),
       drop: (m) => transfer(payload.paths, dest, dropMode(payload.paths, dest, m)) };
   }
   if (t.search || isVirtual(t.path)) return null;

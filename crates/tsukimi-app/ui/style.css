@@ -191,7 +191,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; }
 .row.selected .size, .row.selected .modified { color: inherit; }
 .row .size.pending { opacity: .5; }
 #message[hidden], #header[hidden] { display: none; }
-#message { position: absolute; inset: 31px 0 0 0; display: grid; place-items: center; color: var(--muted); padding: 20px; text-align: center; }
+#message { pointer-events: none; position: absolute; inset: 31px 0 0 0; display: grid; place-items: center; color: var(--muted); padding: 20px; text-align: center; }
 #message.error { color: var(--danger); }
 
 #statusbar { height: 26px; padding: 0 6px 0 12px; display: flex; align-items: center; gap: 12px; color: var(--muted); background: var(--panel2-bg); border-top: 1px solid var(--border); }

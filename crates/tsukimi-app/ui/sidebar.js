@@ -4,7 +4,7 @@
 
 import { $, el, settings, saveSettings, showMenu, ask, uid, baseName, toast, invoke, fmtSize, editInPlace } from "./common.js";
 import { folderIcon, iconFor, placeIcon, uiIcon } from "./icons.js";
-import { beginDrag, registerDropZone, dropMode, modeLabel } from "./dnd.js";
+import { beginDrag, registerDropZone, dropMode, modeLabel, springOpen } from "./dnd.js";
 
 
 let hooks = { navigate: () => {}, openInNewTab: () => {}, currentPath: () => "", transferInto: () => {}, shellVerb: () => {}, openFile: () => {} };
@@ -322,7 +322,7 @@ registerDropZone((pt, payload, mods) => {
   if (drive && payload.kind === "files") {
     const dest = drive.dataset.drive;
     const mode = dropMode(payload.paths, dest, mods);
-    return { el: drive, cls: "drop-into", label: modeLabel(mode, dest), drop: (m) => hooks.transferInto(payload.paths, dest, dropMode(payload.paths, dest, m)) };
+    return { el: drive, cls: "drop-into", label: modeLabel(mode, dest), hover: () => springOpen("sb:" + dest, () => hooks.navigate(dest)), drop: (m) => hooks.transferInto(payload.paths, dest, dropMode(payload.paths, dest, m)) };
   }
 
   const itemEl = hit.closest("[data-item]");
@@ -356,7 +356,8 @@ registerDropZone((pt, payload, mods) => {
       // Onto a shortcut: put the files into that folder.
       const dest = it.item.path;
       const mode = dropMode(payload.paths, dest, mods);
-      return { el: itemEl, cls: "drop-into", label: modeLabel(mode, dest), drop: (m) => hooks.transferInto(payload.paths, dest, dropMode(payload.paths, dest, m)) };
+      if (it.item.kind === "file") return null;
+      return { el: itemEl, cls: "drop-into", label: modeLabel(mode, dest), hover: () => springOpen("sb:" + dest, () => hooks.navigate(dest)), drop: (m) => hooks.transferInto(payload.paths, dest, dropMode(payload.paths, dest, m)) };
     }
     return null;
   }
