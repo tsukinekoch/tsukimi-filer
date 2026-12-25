@@ -238,3 +238,70 @@ async fn zip_round_trip_and_trash_restore() {
     f.ok("restore_from_trash", json!({ "ids": [id] })).await;
     assert!(exists(&f.path("work/docs/a.txt")));
 }
+
+/// Every file and folder under `dir`, with each file's bytes.
+fn snapshot(dir: &Path) -> Vec<(String, Option<Vec<u8>>)> {
+    let mut out = Vec::new();
+    fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, Option<Vec<u8>>)>) {
+        for e in fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            let rel = p.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/");
+            if p.is_dir() {
+                out.push((rel, None));
+                walk(base, &p, out);
+            } else {
+                out.push((rel, Some(fs::read(&p).unwrap())));
+            }
+        }
+    }
+    walk(dir, dir, &mut out);
+    out.sort();
+    out
+}
+
+/// "Whatever the AI changes can be put back": each tool that changes
+/// something, then `undo`, leaves the folder exactly as it was, names and
+/// contents.
+#[tokio::test]
+async fn every_change_an_agent_makes_can_be_undone() {
+    let f = Fixture::new(None).await;
+    fs::create_dir_all(f.path("work/docs/sub")).unwrap();
+    fs::write(f.path("work/docs/a.txt"), "月見").unwrap();
+    fs::write(f.path("work/docs/sub/b.bin"), [0u8, 1, 2, 255]).unwrap();
+    fs::write(f.path("work/c.txt"), "c").unwrap();
+    let work = f.tmp.path().join("work");
+    let before = snapshot(&work);
+    let steps: Vec<(&str, Value)> = vec![
+        ("make_dir", json!({ "path": f.path("work/new") })),
+        ("move_path", json!({ "from": f.path("work/docs"), "to": f.path("work/moved") })),
+        ("move_path", json!({ "from": f.path("work/c.txt"), "to": f.path("work/docs/sub/c.txt") })),
+        ("copy_path", json!({ "from": f.path("work/docs"), "to": f.path("work/docs-copy") })),
+        ("trash", json!({ "path": f.path("work/docs") })),
+        ("trash", json!({ "path": f.path("work/c.txt") })),
+        ("rename", json!({ "items": [{ "path": f.path("work/c.txt"), "new_name": "d.txt" }, { "path": f.path("work/docs/a.txt"), "new_name": "A.txt" }] })),
+        ("create_file", json!({ "path": f.path("work/empty.txt") })),
+        ("compress", json!({ "paths": [f.path("work/docs")] })),
+        ("compress", json!({ "paths": [f.path("work/docs"), f.path("work/c.txt")], "format": "7z", "dest": f.path("work/both.7z") })),
+    ];
+    for (tool, args) in steps {
+        f.ok(tool, args.clone()).await;
+        assert_ne!(snapshot(&work), before, "{tool} changed nothing: {args}");
+        let r = f.call("undo", json!({})).await;
+        assert_ne!(r.is_error, Some(true), "undo after {tool}: {:?}", r.structured_content);
+        assert_eq!(snapshot(&work), before, "undo did not put back {tool} {args}");
+    }
+    // Extract, then undo: the new folder goes, the archive stays.
+    let z = f.ok("compress", json!({ "paths": [f.path("work/docs")] })).await;
+    let with_zip = snapshot(&work);
+    f.ok("extract", json!({ "archive": z["output"], "dest": f.path("work/out") })).await;
+    let r = f.call("undo", json!({})).await; assert_ne!(r.is_error, Some(true), "undo #1: {:?}", r.structured_content);
+    assert_eq!(snapshot(&work), with_zip);
+    // Restoring from the trash is the undo of the trash: the folder is
+    // back as it was.
+    let r = f.call("undo", json!({})).await; assert_ne!(r.is_error, Some(true), "undo zip: {:?}", r.structured_content);
+    f.ok("trash", json!({ "path": f.path("work/c.txt") })).await;
+    let items = f.ok("list_trash", json!({})).await;
+    let id = items["items"][0]["id"].as_str().unwrap().to_owned();
+    f.ok("restore_from_trash", json!({ "ids": [id] })).await;
+    assert_eq!(snapshot(&work), before);
+}

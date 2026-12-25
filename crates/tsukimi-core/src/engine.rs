@@ -112,6 +112,9 @@ impl Engine {
         let mut out = Vec::new();
         for entry in fs::read_dir(&dir).at(&dir)? {
             let entry = entry.at(&dir)?;
+            if self.scope.is_hidden(&entry.path()) {
+                continue;
+            }
             out.push(info(entry.path(), entry.metadata().ok()));
         }
         out.sort_by(|a, b| {
@@ -141,7 +144,7 @@ impl Engine {
     }
 
     pub fn size(&self, path: &Path) -> Result<DirSize> {
-        Ok(dir_size(&self.scope.existing(path)?))
+        Ok(dir_size(&self.scope.whole(self.scope.existing(path)?)?))
     }
 
     /// Name search below `root`. Set `cancel` from another thread to stop
@@ -167,7 +170,7 @@ impl Engine {
         cancel: &AtomicBool,
     ) -> Result<SearchResult> {
         let root = self.scope.existing(root)?;
-        Ok(search::search(&root, query, limit, offset_min, cancel))
+        Ok(search::search(&root, query, limit, offset_min, &self.scope.hidden(), cancel))
     }
 
     pub fn history(&self) -> Result<Vec<JournalEntry>> {
@@ -193,7 +196,7 @@ impl Engine {
 
     pub fn copy(&self, from: &Path, to: &Path, actor: Actor) -> Result<JournalEntry> {
         let _lock = self.lock()?;
-        let from = self.scope.existing(from)?;
+        let from = self.scope.whole(self.scope.existing(from)?)?;
         let to = self.writable_target(to)?;
         if let Err(e) = copy_any(&from, &to) {
             // Take back the half-made copy (the source is untouched).
@@ -258,7 +261,7 @@ impl Engine {
         let ext = if format == "7z" { "7z" } else { "zip" };
         let mut srcs = Vec::new();
         for s in sources {
-            srcs.push(self.scope.existing(s)?);
+            srcs.push(self.scope.whole(self.scope.existing(s)?)?);
         }
         let first = srcs.first().ok_or_else(|| Error::InvalidPath(PathBuf::new()))?;
         let out = match dest_zip {
@@ -361,7 +364,7 @@ impl Engine {
         for s in sources {
             srcs.push(match mode {
                 TransferMode::Move => self.writable_existing(s)?,
-                TransferMode::Copy => self.scope.existing(s)?,
+                TransferMode::Copy => self.scope.whole(self.scope.existing(s)?)?,
             });
         }
         let (total_bytes, total_files) = measure(&srcs, cancel);
@@ -816,7 +819,7 @@ impl Engine {
         if path.starts_with(&self.data_dir) || self.data_dir.starts_with(&path) {
             Err(Error::OutOfScope(path))
         } else {
-            Ok(path)
+            self.scope.changeable(path)
         }
     }
 }

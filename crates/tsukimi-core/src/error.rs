@@ -10,6 +10,10 @@ pub enum Error {
     },
     #[error("path is outside the allowed roots: {0}")]
     OutOfScope(PathBuf),
+    #[error("this place is kept from AI agents and cannot be changed by them: {0}")]
+    Guarded(PathBuf),
+    #[error("this folder is hidden from AI agents: {0}")]
+    Hidden(PathBuf),
     #[error("invalid path: {0}")]
     InvalidPath(PathBuf),
     #[error("destination already exists: {0}")]

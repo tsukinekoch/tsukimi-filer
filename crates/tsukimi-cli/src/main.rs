@@ -63,12 +63,13 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<Value, Box<dyn std::error::Error>> {
-    let scope = if cli.roots.is_empty() {
-        Scope::unrestricted()
-    } else {
-        Scope::new(&cli.roots)?
-    };
     let data_dir = cli.data_dir.unwrap_or_else(default_data_dir);
+    // With --agent the same limits as the MCP server apply.
+    let scope = match (&cli.agent, cli.roots.is_empty()) {
+        (Some(_), _) => Scope::for_agent(&cli.roots, &data_dir)?,
+        (None, true) => Scope::unrestricted(),
+        (None, false) => Scope::new(&cli.roots)?,
+    };
     let engine = Engine::open(&data_dir, scope)?;
     let actor = match cli.agent {
         Some(name) => Actor::Agent { name },

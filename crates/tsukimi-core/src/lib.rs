@@ -21,6 +21,6 @@ pub use error::{Error, Result};
 pub use journal::{Actor, JournalEntry, CreateHow, Op, RenamePair};
 pub use rename::validate_name;
 pub use search::SearchResult;
-pub use scope::Scope;
+pub use scope::{Scope, AI_SETTINGS_NAMES};
 pub use trash::TrashItem;
 pub use transfer::{unique_name, Conflict, Plan, Progress, TransferMode, TransferRecord, DEFAULT_DUPLICATE_TEMPLATE};

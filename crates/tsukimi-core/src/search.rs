@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
@@ -305,12 +305,13 @@ struct Ctx<'a> {
     found: AtomicUsize,
     hits: Mutex<Vec<EntryInfo>>,
     cancel: &'a AtomicBool,
+    hidden: &'a [PathBuf],
 }
 
 /// Search under `root` (see [`Query`] for the syntax). Links are listed
 /// but not followed. `offset_min` is the local time zone's offset from UTC
 /// in minutes, for date words such as "today".
-pub(crate) fn search(root: &Path, query: &str, limit: usize, offset_min: i64, cancel: &AtomicBool) -> SearchResult {
+pub(crate) fn search(root: &Path, query: &str, limit: usize, offset_min: i64, hidden: &[PathBuf], cancel: &AtomicBool) -> SearchResult {
     let now = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
     let ctx = Ctx {
         query: Query::parse(query, now, offset_min),
@@ -318,6 +319,7 @@ pub(crate) fn search(root: &Path, query: &str, limit: usize, offset_min: i64, ca
         found: AtomicUsize::new(0),
         hits: Mutex::new(Vec::new()),
         cancel,
+        hidden,
     };
     if !ctx.query.is_empty() {
         walk(root, &ctx);
@@ -336,6 +338,9 @@ fn walk(dir: &Path, ctx: &Ctx) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     let entries: Vec<_> = rd.flatten().collect();
     entries.into_par_iter().for_each(|entry| {
+        if !ctx.hidden.is_empty() && ctx.hidden.iter().any(|h| entry.path().starts_with(h)) {
+            return;
+        }
         if ctx.cancel.load(Ordering::Relaxed) || ctx.found.load(Ordering::Relaxed) > ctx.limit {
             return;
         }

@@ -39,13 +39,11 @@ async fn main() -> ExitCode {
 }
 
 async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
-    let scope = if args.roots.is_empty() {
-        eprintln!("tsukimi-mcp: no --root given, every folder on this machine is reachable");
-        Scope::unrestricted()
-    } else {
-        Scope::new(&args.roots)?
-    };
-    let engine = Engine::open(&args.data_dir.unwrap_or_else(default_data_dir), scope)?;
+    // Always an agent: the guarded places and the person's choices in
+    // Tsukimi's settings (folders to hide, "only these folders") apply.
+    let data_dir = args.data_dir.unwrap_or_else(default_data_dir);
+    let scope = Scope::for_agent(&args.roots, &data_dir)?;
+    let engine = Engine::open(&data_dir, scope)?;
     let service = TsukimiServer::new(engine, args.agent)
         .serve(stdio())
         .await?;
