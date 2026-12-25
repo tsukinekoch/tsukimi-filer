@@ -697,12 +697,23 @@ dialog.history { position: relative; }
 .h-row.picked { background: var(--sel); color: var(--sel-text); }
 .h-icon { display: grid; place-items: center; width: 22px; color: var(--muted); }
 .h-icon .ti { width: 17px; height: 17px; }
-.h-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.h-what { flex: 1; min-width: 0; display: flex; overflow: hidden; white-space: nowrap; }
+.h-w { flex: none; }
+.h-n { display: inline-flex; min-width: 2.5em; flex: 0 1 auto; overflow: hidden; }
+.h-stem { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.h-ext { flex: none; }
+/* Fixed columns so who, state and time line up on every row. */
+.h-who { flex: none; width: 120px; display: flex; overflow: hidden; }
+.h-me { font-size: var(--fs-cap); color: var(--muted); padding: 1px 6px; }
+.h-ai-name { overflow: hidden; text-overflow: ellipsis; }
+.h-ai { max-width: 100%; min-width: 0; white-space: nowrap; }
+/* With the details open, their button is the one to press. */
+.h-split.with-detail .h-btn, .h-split.with-detail .h-btn-space { display: none; }
 .h-row.undone .h-what, .h-row.undone .h-icon { opacity: .5; }
-.h-state { font-size: var(--fs-cap); color: var(--muted); }
+.h-state { flex: none; width: 56px; font-size: var(--fs-cap); color: var(--muted); }
 .h-ai { display: inline-flex; align-items: center; gap: 3px; font-size: var(--fs-cap); padding: 1px 6px; border-radius: var(--r-s); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); }
 .h-ai .ti { width: 13px; height: 13px; }
-.h-time { width: 44px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; font-size: var(--fs-cap); }
+.h-time { flex: none; width: 44px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; font-size: var(--fs-cap); }
 .ld-body .h-btn { height: 26px; padding: 0 10px; width: 176px; flex: none; opacity: 0; }
 .h-btn-space { width: 176px; flex: none; }
 .h-row:hover .h-btn { opacity: 1; }

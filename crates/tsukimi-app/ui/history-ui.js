@@ -136,6 +136,24 @@ export function chainsOf(list) {
   return out.sort((a, b) => b.at - a.at);
 }
 
+/**
+ * The description with each 「name」 shrinking on its own, cut in the middle
+ * of the name so the extension stays visible; the words around it stay whole.
+ */
+function whatEl(text) {
+  const out = el("span", { class: "h-what", title: text });
+  const parts = text.split(/(「[^」]*」)/);
+  for (const p of parts) {
+    if (!p) continue;
+    if (!p.startsWith("「")) { out.append(el("span", { class: "h-w" }, p)); continue; }
+    const name = p.slice(1, -1);
+    const dot = name.lastIndexOf(".");
+    const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+    out.append(el("span", { class: "h-w" }, "「"), el("span", { class: "h-n" }, el("span", { class: "h-stem" }, stem), ext ? el("span", { class: "h-ext" }, ext) : null), el("span", { class: "h-w" }, "」"));
+  }
+  return out;
+}
+
 const dayKey = (ms) => new Date(ms).toDateString();
 function dayLabel(ms) {
   const d = new Date(ms), now = new Date();
@@ -245,7 +263,7 @@ export async function openHistory({ onChange, navigate, folder = null }) {
     const action = actionOf(c);
     const btn = action ? el("button", { class: "primary", disabled: true, onclick: () => run(c) }, action) : null;
     const why = el("div", { class: "hd-why" });
-    pane.append(
+    pane.append(...[
       el("div", { class: "hd-title" }, uiIcon(opIcon(c.op)), el("span", {}, describe(c.op))),
       el("div", { class: "hd-state" + (c.undone ? " undone" : "") }, c.undone ? "戻し済み" : "実行済み"),
       el("dl", { class: "hd-facts" },
@@ -264,7 +282,7 @@ export async function openHistory({ onChange, navigate, folder = null }) {
         el("span", { class: "hd-t" }, when(e.at_unix_ms)),
         e.op.type === "undo" ? "戻した" : e.op.type === "redo" ? "もう一度行った" : "行った",
         isAgent(e.actor) ? `（${whoText(e.actor)}）` : ""))) : null,
-      el("div", { class: "hd-act" }, why, btn));
+      el("div", { class: "hd-act" }, why, btn)].filter(Boolean));
     // Size of what is there now, and whether the button can work.
     const now = items.map((it) => (c.undone ? it.from : it.to)).filter((p) => p && !p.startsWith("Tsukimi"));
     Promise.all(now.slice(0, 50).map((p) => invoke("folder_size", { path: p }).catch(() => null))).then((r) => {
@@ -289,9 +307,11 @@ export async function openHistory({ onChange, navigate, folder = null }) {
       const action = actionOf(c);
       const row = el("div", { class: "h-row" + (c.undone ? " undone" : "") + (picked === c.id ? " picked" : ""), onclick: () => { picked = c.id; render(); } },
         el("span", { class: "h-icon" }, uiIcon(opIcon(c.op))),
-        el("span", { class: "h-what" }, describe(c.op)),
-        isAgent(c.actor) ? el("span", { class: "h-ai", title: whoText(c.actor) }, uiIcon("agent"), agentName(c.actor)) : null,
-        c.undone ? el("span", { class: "h-state" }, "戻し済み") : null,
+        whatEl(describe(c.op)),
+        el("span", { class: "h-who", title: whoText(c.actor) }, isAgent(c.actor)
+          ? el("span", { class: "h-ai" }, uiIcon("agent"), el("span", { class: "h-ai-name" }, agentName(c.actor)))
+          : el("span", { class: "h-me" }, "自分")),
+        el("span", { class: "h-state" }, c.undone ? "戻し済み" : ""),
         el("span", { class: "h-time" }, hhmm(c.at)),
         action ? el("button", { class: "h-btn", onclick: async (ev) => {
           ev.stopPropagation();
