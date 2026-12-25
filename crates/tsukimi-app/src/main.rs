@@ -361,6 +361,51 @@ async fn ai_clients() -> Vec<ai_clients::AiClient> {
     tauri::async_runtime::spawn_blocking(move || ai_clients::list(&home)).await.unwrap_or_default()
 }
 
+/// tsukimi-mcp sits next to the app (portable zip and installer alike).
+fn mcp_exe() -> PathBuf {
+    let name = if cfg!(windows) { "tsukimi-mcp.exe" } else { "tsukimi-mcp" };
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(name))).unwrap_or_else(|| PathBuf::from(name))
+}
+
+#[tauri::command]
+async fn ai_connect(id: String, on: bool) -> Result<(), String> {
+    let home = home_dir().unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || ai_clients::set_connected(&home, &id, &mcp_exe(), on)).await.map_err(|e| e.to_string())?
+}
+
+/// The folder where an AI is only allowed to work through Tsukimi.
+#[tauri::command]
+fn ai_work_dir() -> String {
+    home_dir().unwrap_or_default().join("Tsukimi-AI").display().to_string()
+}
+
+/// A practice folder with a few small files for the AI tour. Made fresh
+/// (numbered if one is already there) and returned.
+#[tauri::command]
+fn ai_practice(folder: String) -> Result<String, String> {
+    let base = Path::new(&folder);
+    std::fs::create_dir_all(base).map_err(|e| e.to_string())?;
+    let name = tsukimi_core::unique_name(base, "Tsukimi 練習", true);
+    let dir = base.join(name);
+    std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    for (f, text) in [
+        ("買い物メモ.txt", "牛乳\n卵\n"),
+        ("会議メモ.txt", "12/25 定例\n"),
+        ("予算.csv", "項目,金額\n紙,300\n"),
+        ("売上.csv", "月,売上\n1,100\n"),
+        ("写真の説明.md", "# 写真\n"),
+        ("todo.md", "- 掃除\n"),
+    ] {
+        std::fs::write(dir.join(f), text).map_err(|e| e.to_string())?;
+    }
+    Ok(dir.display().to_string())
+}
+
+#[tauri::command]
+async fn ai_only(id: String, folder: String, on: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || ai_clients::set_only(&id, Path::new(&folder), on)).await.map_err(|e| e.to_string())?
+}
+
 /// Which of `paths` exist now (links count as there). For the history
 /// screen, to say before a press why something cannot be taken back.
 #[tauri::command]
@@ -752,6 +797,22 @@ async fn pick_image(app: tauri::AppHandle) -> CmdResult<Option<PathBuf>> {
     .map_err(|e| e.to_string())?
 }
 
+/// Let the person choose a folder. `None` when they close the dialog.
+#[tauri::command]
+async fn pick_folder(app: tauri::AppHandle, title: String) -> CmdResult<Option<PathBuf>> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title(title)
+            .blocking_pick_folder()
+            .map(|p| p.into_path().map_err(|e| e.to_string()))
+            .transpose()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn open_path(app: tauri::AppHandle, path: PathBuf) -> CmdResult<()> {
     use tauri_plugin_opener::OpenerExt;
@@ -905,6 +966,11 @@ fn main() {
             redo_entry,
             paths_exist,
             ai_clients,
+            ai_connect,
+            ai_work_dir,
+            ai_only,
+            ai_practice,
+            pick_folder,
             link_info,
             history,
             delete_permanently,

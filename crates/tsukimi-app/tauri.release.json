@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "../../target/release/tsukimi-mcp.exe": "tsukimi-mcp.exe",
+      "../../target/release/tsukimi.exe": "tsukimi.exe"
+    }
+  }
+}

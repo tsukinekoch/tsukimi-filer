@@ -82,6 +82,7 @@ const UI = {
   board: '<rect x="3.5" y="4.5" width="8" height="7" rx="1.2"/><rect x="13.5" y="4.5" width="7" height="10" rx="1.2"/><rect x="3.5" y="14" width="8" height="5.5" rx="1.2"/>',
   linked: '<circle cx="12" cy="12" r="8.5"/><path d="M8 12.5l2.8 2.8L16.5 9.5"/>',
   ready: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v9M7.5 12h9"/>',
+  leftover: '<circle cx="12" cy="12" r="8.5" stroke-dasharray="3 3"/><path d="M12 8.5v7M8.5 12h7"/>',
   absent: '<circle cx="12" cy="12" r="8.5" stroke-dasharray="3 3"/>',
   failed: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16.2v.3"/>',
   filter: '<path d="M4 5.5h16l-6 7.5v5l-4 1.5v-6.5z"/>',

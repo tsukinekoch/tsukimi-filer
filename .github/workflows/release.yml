@@ -46,7 +46,9 @@ jobs:
         run: |
           cargo install tauri-cli --version "^2" --locked
           Push-Location crates/tsukimi-app
-          cargo tauri build --bundles nsis
+          # The MCP server and the CLI go next to the app, so AI apps can be
+          # connected from the installed version too.
+          cargo tauri build --bundles nsis --config tauri.release.json
           Pop-Location
           Get-ChildItem target/release/bundle/nsis/*.exe | Copy-Item -Destination dist/
 

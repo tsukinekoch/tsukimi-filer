@@ -805,3 +805,8 @@ dialog.tour { width: min(460px, 92vw); }
 .board-map.faint { opacity: .3; }
 #board.pan-ready .board-scroll, #board.pan-ready .board-scroll * { cursor: grab !important; }
 #board.panning .board-scroll, #board.panning .board-scroll * { cursor: grabbing !important; user-select: none; }
+.ai-work { display: grid; grid-template-columns: 22px auto minmax(0, 1fr) 90px; align-items: center; gap: 12px; height: 40px; padding: 0 4px; margin-top: 6px; border-top: 1px solid var(--border); }
+.ai-work .ai-k { grid-column: 2; }
+.ai-work-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.ai-work button { width: 90px; }
+.ai-state.leftover { color: var(--muted); }

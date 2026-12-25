@@ -15,7 +15,7 @@ tauri-build.workspace = true
 [dependencies]
 tsukimi-core = { path = "../tsukimi-core" }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
 tauri.workspace = true
 tauri-plugin-opener.workspace = true
 tauri-plugin-dialog.workspace = true
