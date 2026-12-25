@@ -604,10 +604,6 @@ dialog::-webkit-scrollbar-track { margin: var(--r-l) 0; }
 .still-rows { position: absolute; left: 0; right: 0; top: 0; }
 .still .row.cursor { box-shadow: none; }
 .copy-empty { color: var(--muted); text-align: center; margin-top: 40px; }
-.card { position: absolute; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 10px; background: var(--panel); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: var(--r-m); box-shadow: 0 4px 12px rgb(0 0 0 / .2); cursor: grab; box-sizing: border-box; }
-.card .icon { width: 20px; height: 20px; flex: none; }
-.card-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.card .panel-close { opacity: 0; } .card:hover .panel-close { opacity: 1; }
 
 /* Hover card with an item's details. */
 #tip { position: fixed; z-index: 1200; max-width: 360px; padding: 8px 10px; border-radius: var(--r-m); background: var(--panel-bg); color: var(--text); border: 1px solid var(--border); box-shadow: 0 6px 18px rgb(0 0 0 / .25); font-size: var(--fs-body); pointer-events: none; }
@@ -640,21 +636,11 @@ dialog::-webkit-scrollbar-track { margin: var(--r-l) 0; }
 /* An open saved group with changes not yet saved. */
 .sub-tools button.save-dirty { color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 /* File cards: a picture shows its thumbnail above the name. */
-.card.file { flex-wrap: nowrap; }
-.card.image { flex-direction: column; align-items: stretch; gap: 4px; padding: 6px 6px 6px 10px; }
-.card.image .card-thumb { flex: 1; min-height: 0; width: 100%; object-fit: contain; border-radius: var(--r-s); }
-.card.image .panel-close { position: absolute; top: 4px; right: 4px; }
-.card.image .card-name { flex: none; }
-.card-name .ext { font-weight: 400; }
-.card-name { display: flex; min-width: 0; }
-.card-name .stem { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.card-name .ext { flex: none; }
+/* Short image card: picture left, name right, buttons in the row. */
 /* Locks: a closed padlock stays visible; the disabled close keeps its place. */
 .panel-close:disabled { opacity: .25 !important; cursor: default; }
 .panel.locked .panel-head, .card.locked { cursor: default; }
 .panel.locked .panel-grip { display: none; }
-.card .panel-lock { opacity: 0; } .card:hover .panel-lock, .card .panel-lock.on { opacity: 1; }
-.card.locked .panel-close { opacity: 0; }
 .panel-lock.nudge { animation: lock-nudge .45s ease; }
 @keyframes lock-nudge { 0%, 100% { transform: none; } 25% { transform: translateX(-2px); color: var(--accent); } 75% { transform: translateX(2px); color: var(--accent); } }
 .sub-cards { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; color: var(--muted); }
@@ -798,3 +784,16 @@ dialog.tour { width: min(460px, 92vw); }
 .tour-copy span { flex: 1; }
 .tour-wait { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-cap); margin: 10px 0 4px; }
 .icon .link-bg { fill: var(--bg); stroke: var(--accent); stroke-width: 1.2; }
+
+/* Cards: small panels. Same frame, title bar, lock and close as a panel. */
+.card { position: absolute; display: flex; flex-direction: column; background: var(--panel-bg); border: 1px solid var(--border); border-radius: var(--r-l); box-shadow: 0 6px 18px rgb(0 0 0 / .22); overflow: hidden; box-sizing: border-box; }
+.card-head { border-bottom: 1px solid var(--border); }
+.card:hover .panel-lock { opacity: 1; }
+.card-name { display: flex; }
+.card-name .stem { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.card-name .ext { flex: none; font-weight: 400; color: var(--ext); }
+.card-body { flex: 1; min-height: 0; display: grid; place-items: center; padding: 8px; overflow: hidden; cursor: default; }
+.card-thumb { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--r-s); }
+.card-icon .icon { width: 56px; height: 56px; }
+.card.locked .card-head { cursor: default; }
+.card.locked .size-edge { display: none; }

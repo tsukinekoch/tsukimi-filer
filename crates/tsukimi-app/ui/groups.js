@@ -222,6 +222,8 @@ export function refreshStills() {
   }, 120);
 }
 
+/** A card made as short as it goes is its title bar alone. */
+const CARD_MIN_H = 34;
 const scroller = () => $("board").querySelector(".board-scroll");
 
 // ---- Overview map: where every panel is when the board is bigger than the view.
@@ -412,37 +414,46 @@ function copyOf(t, r) {
 /** Files carry an extension; saved cards from before kept no kind. */
 const cardKind = (c) => c.kind ?? (/\.[^\\/.]+$/.test(c.path) ? "file" : "dir");
 
-function cardFace(c) {
+/** What a card shows under its title: the picture, or a big icon of its type. */
+function cardBody(c) {
   const name = h.baseName(c.path) || c.path;
-  if (cardKind(c) === "dir") return folderIcon();
-  const e = { kind: "file", name, path: c.path };
-  const fallback = iconFor(e);
-  if (!IMAGE_EXTS.has(extOf(name))) return fallback;
-  const img = el("img", { class: "card-thumb", alt: "", draggable: "false", src: h.thumbSrc(c.path, 96) });
+  const isDir = cardKind(c) === "dir";
+  const icon = () => el("div", { class: "card-icon" }, isDir ? folderIcon() : iconFor({ kind: "file", name, path: c.path }));
+  if (isDir || !IMAGE_EXTS.has(extOf(name))) return el("div", { class: "card-body" }, icon());
+  const img = el("img", { class: "card-thumb", alt: "", draggable: "false", src: h.thumbSrc(c.path, 256) });
   // No thumbnail: back to the icon of its type.
-  img.onerror = () => img.replaceWith(fallback);
-  return img;
+  img.onerror = () => img.replaceWith(icon());
+  return el("div", { class: "card-body" }, img);
 }
 
+/**
+ * A pinned file or folder: built like a panel (title bar with icon, name,
+ * lock and close; the content below), so it moves, resizes and locks the
+ * same way. Made short, it is just the title bar.
+ */
 function card(g, c) {
   const r = g.layout[c.id];
   const name = h.baseName(c.path) || c.path;
   const dot = name.lastIndexOf(".");
   const isFile = cardKind(c) === "file";
   const isImage = isFile && IMAGE_EXTS.has(extOf(name));
-  // Image cards pinned before they had thumbnails were one line high.
-  if (isImage && r.h < 100) { r.h = 120; r.w = Math.max(r.w, 200); }
-  const node = el("div", { class: "card" + (isFile ? " file" : "") + (isImage ? " image" : "") + (c.locked ? " locked" : ""), dataset: { key: c.id }, title: c.path },
-    cardFace(c),
+  // Image cards pinned before cards knew their kind (alpha.8) were one
+  // line high: give them the picture's size once, keeping their place.
+  if (isImage && !c.kind) { c.kind = "file"; if (r.h < 100) { r.h = 160; r.w = Math.max(r.w, 220); } }
+  const head = el("div", { class: "panel-head card-head" },
+    isFile ? iconFor({ kind: "file", name, path: c.path }) : folderIcon(),
     // The extension stays visible when a long name is cut.
-    isFile && dot > 0 ? el("span", { class: "card-name" }, el("span", { class: "stem" }, name.slice(0, dot)), el("span", { class: "ext" }, name.slice(dot)))
-      : el("span", { class: "card-name" }, name),
+    isFile && dot > 0 ? el("span", { class: "panel-title card-name" }, el("span", { class: "stem" }, name.slice(0, dot)), el("span", { class: "ext" }, name.slice(dot)))
+      : el("span", { class: "panel-title card-name" }, name),
     el("button", { class: "panel-lock" + (c.locked ? " on" : ""), title: c.locked ? "ロックを外す" : "ロック", onclick: (ev) => { ev.stopPropagation(); c.locked = !c.locked; drawBoard(g); h.renderAll(); } }, uiIcon(c.locked ? "lock" : "unlock")),
-    el("button", { class: "panel-close", title: c.locked ? "ロック中" : "はがす", disabled: !!c.locked, onclick: (ev) => { ev.stopPropagation(); g.cards = g.cards.filter((x) => x !== c); delete g.layout[c.id]; drawBoard(g); } }, uiIcon("close")));
+    el("button", { class: "panel-close", title: c.locked ? "ロック中" : "はがす", disabled: !!c.locked, onclick: (ev) => { ev.stopPropagation(); g.cards = g.cards.filter((x) => x !== c); delete g.layout[c.id]; drawBoard(g); h.renderAll(); } }, uiIcon("close")));
+  const node = el("div", { class: "card" + (isFile ? " file" : "") + (isImage ? " image" : "") + (c.locked ? " locked" : ""), dataset: { key: c.id }, title: c.path },
+    head, cardBody(c));
   place(node, r);
   node.append(...sizeEdges(g, c.id));
-  node.onpointerdown = (ev) => { if (!ev.target.closest("button")) { r.z = g.z++; node.style.zIndex = r.z; moveStart(ev, g, c.id, node, "move"); } };
-  node.ondblclick = () => openCard(g, c);
+  node.onpointerdown = (ev) => { r.z = g.z++; node.style.zIndex = r.z; };
+  head.onpointerdown = (ev) => { if (!ev.target.closest("button")) moveStart(ev, g, c.id, node, "move"); };
+  node.ondblclick = (ev) => { if (!ev.target.closest("button")) openCard(g, c); };
   return node;
 }
 
@@ -476,9 +487,10 @@ export function pinCard(g, path, at, kind) {
   g.cards.push(c);
   // Image cards are tall enough to show the picture.
   const img = cardKind(c) === "file" && IMAGE_EXTS.has(extOf(path));
-  g.layout[id] = { x: Math.max(0, at.x - 80), y: Math.max(0, at.y - 22), w: img ? 200 : 170, h: img ? 120 : 44, z: g.z++ };
+  g.layout[id] = { x: Math.max(0, at.x - 80), y: Math.max(0, at.y - 16), w: img ? 220 : 200, h: img ? 160 : CARD_MIN_H, z: g.z++ };
   if (!g.overlap) apply(g, pushApart(rectsOf(g), id, bounds(), pinnedOf(g)));
   drawBoard(g);
+  h.renderAll(); // the group's count
 }
 
 /** Drag a panel by its title (or its corner to resize). Shift: no snapping. Esc: put everything back. */
@@ -516,7 +528,7 @@ function moveStart(ev, g, key, node, kind) {
   const move = (e) => {
     const dx = e.clientX - start.x, dy = e.clientY - start.y;
     const card = key.startsWith("c");
-    const minW = card ? 120 : MIN_W, minH = card ? 40 : MIN_H;
+    const minW = card ? 140 : MIN_W, minH = card ? CARD_MIN_H : MIN_H;
     let r;
     if (kind === "move") r = { ...r0, x: Math.max(0, r0.x + dx), y: Math.max(0, r0.y + dy) };
     else {
