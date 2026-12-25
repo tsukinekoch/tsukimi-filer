@@ -269,7 +269,12 @@ function drawMap() {
   const corners = [["right", "bottom"], ["left", "bottom"], ["right", "top"], ["left", "top"]];
   const spot = (h1, v1) => ({ x: h1 === "left" ? pad : sc.clientWidth - pad - mw, y: v1 === "top" ? pad : sc.clientHeight - pad - mh, w: mw, h: mh });
   const free = corners.find(([h1, v1]) => !vis.some((r) => overlaps(r, spot(h1, v1))));
-  const [hx, vy] = free ?? corners[0];
+  // No free corner: the one it covers least (a panel's edge rather than a picture).
+  const covered = ([h1, v1]) => {
+    const m = spot(h1, v1);
+    return vis.reduce((n, r) => n + Math.max(0, Math.min(r.x + r.w, m.x + m.w) - Math.max(r.x, m.x)) * Math.max(0, Math.min(r.y + r.h, m.y + m.h) - Math.max(r.y, m.y)), 0);
+  };
+  const [hx, vy] = free ?? [...corners].sort((a, b) => covered(a) - covered(b))[0];
   map.style.left = hx === "left" ? pad + "px" : "auto"; map.style.right = hx === "right" ? pad + "px" : "auto";
   map.style.top = vy === "top" ? pad + "px" : "auto"; map.style.bottom = vy === "bottom" ? pad + "px" : "auto";
   map.classList.toggle("faint", !free);
