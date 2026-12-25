@@ -7,7 +7,7 @@
 // that follows their folder. Folders can also be pinned to the board as
 // cards. A locked tab cannot be closed, also not by "close the others".
 
-import { $, el, toast, showMenu, ask, settings, saveSettings, uid } from "./common.js";
+import { $, el, toast, showMenu, ask, settings, saveSettings, uid, editInPlace } from "./common.js";
 import { uiIcon, iconFor, folderIcon } from "./icons.js";
 import { beginDrag, dropMode, modeLabel } from "./dnd.js";
 import { snapRect, pushApart, settle, freeSpot, keepInside, GAP, MIN_W, MIN_H } from "./board.js";
@@ -90,7 +90,7 @@ export function subStrip(tabEl) {
       } }), "重ねる") : null,
       el("button", { title: g.mode === "board" ? "タブで表示" : "ボードで表示", onclick: () => setMode(g, g.mode === "board" ? "tabs" : "board") },
         uiIcon(g.mode === "board" ? "tabs" : "board"), g.mode === "board" ? "タブで表示" : "ボードで表示"),
-      el("button", { title: saved ? "保存したグループを今の形で上書き" : "このグループを保存", onclick: () => (saved ? overwrite(g) : saveGroup(g)) },
+      el("button", { class: saved && unsaved(g) ? "save-dirty" : "", title: saved ? "保存したグループを今の形で上書き" : "このグループを保存", onclick: () => (saved ? overwrite(g) : saveGroup(g)) },
         saved ? "上書き保存" : "保存")));
 }
 
@@ -106,9 +106,25 @@ function groupTab(g, on) {
   const n = membersOf(g).length;
   const e = el("div", { class: "tab group-tab" + (on ? " active" : ""), style: `--g:${g.color}`, dataset: { group: g.id }, title: g.name },
     uiIcon(g.mode === "board" ? "board" : "tabs"), el("span", { class: "title" }, g.name), el("span", { class: "gcount" }, String(n)));
-  e.onmousedown = (ev) => { if (ev.button === 0) openGroup(g); };
+  e.onmousedown = (ev) => {
+    if (ev.button !== 0) return;
+    if (ev.detail === 2) { ev.preventDefault(); renameGroup(g); return; }
+    openGroup(g);
+  };
   e.oncontextmenu = (ev) => { ev.preventDefault(); groupMenu(ev, g); };
   return e;
+}
+
+/** Rename a group where its name is shown; an open saved group renames its saved entry too. */
+function renameGroup(g) {
+  // Opening the group on the first click redrew the tab bar.
+  const span = document.querySelector(`.group-tab[data-group="${g.id}"] .title`);
+  editInPlace(span, g.name, (n) => {
+    g.name = n;
+    const s = g.savedId && savedList().find((x) => x.id === g.savedId);
+    if (s) { s.name = n; saveSettings(); }
+    h.renderAll();
+  });
 }
 
 /** Show the group: its last used tab becomes the current one. */
@@ -143,7 +159,7 @@ function tabMenu(ev, t) {
 function groupMenu(ev, g) {
   showMenu(ev.clientX, ev.clientY, [
     { label: g.mode === "board" ? "タブで表示" : "ボードで表示", action: () => setMode(g, g.mode === "board" ? "tabs" : "board") },
-    { label: "名前を変更", action: async () => { const n = await ask("グループの名前", g.name, "変更"); if (n) { g.name = n; h.renderAll(); } } },
+    { label: "名前を変更", action: () => renameGroup(g) },
     g.savedId && savedList().some((x) => x.id === g.savedId)
       ? { label: "上書き保存", action: () => overwrite(g) }
       : { label: "保存…", action: () => saveGroup(g) },
@@ -439,6 +455,35 @@ async function saveGroup(g) {
   toast(`「${name}」を保存した`);
 }
 
+/** Whether an open saved group differs from what was saved (tabs, cards, layout, look). */
+function unsaved(g) {
+  const s = savedList().find((x) => x.id === g.savedId);
+  if (!s) return false;
+  const key = (x) => JSON.stringify([x.color, x.mode, !!x.overlap, x.tabs.map((t) => [t.path, !!t.locked, t.rect && [t.rect.x, t.rect.y, t.rect.w, t.rect.h]]), (x.cards ?? []).map((c) => [c.path, c.rect && [c.rect.x, c.rect.y, c.rect.w, c.rect.h]])]);
+  return key(s) !== key(snapshotOf(g));
+}
+
+/** 「新規グループを作成」: a group with the current tab, saved at once, named in place. */
+function createSavedGroup() {
+  let t = h.tab();
+  if (!t) return;
+  // A tab already in a group stays there; the new group gets a copy of it.
+  if (groupOf(t)) t = h.newTab(t.path, false);
+  const used = new Set([...savedList().map((x) => x.name), ...groups().map((x) => x.name)]);
+  let n = 1;
+  while (used.has(`グループ ${n}`)) n++;
+  const g = newGroup([t], `グループ ${n}`);
+  const id = uid();
+  g.savedId = id;
+  settings.savedGroupsCollapsed = false;
+  savedList().push(snapshotOf(g, id, g.name));
+  saveSettings();
+  h.activate(t.id);
+  h.renderAll();
+  const row = document.querySelector(`#saved-groups .saved-group[data-saved="${id}"] .place-name`);
+  editInPlace(row, g.name, (name) => renameSaved(savedList().find((x) => x.id === id), name));
+}
+
 function overwrite(g) {
   const list = savedList();
   const i = list.findIndex((x) => x.id === g.savedId);
@@ -453,6 +498,21 @@ export function openSaved(s) {
   const open = groups().find((g) => g.savedId === s.id);
   if (open) return openGroup(open);
   openSnapshot(s, s.id);
+}
+
+/**
+ * Open a sidebar category as a group: one tab per folder (a file opens its
+ * folder; the same folder only once). Opening the same category again
+ * switches to the group that is still open. The category itself is not
+ * changed by what happens to the group.
+ */
+export function openAsGroup(key, name, paths) {
+  const open = groups().find((g) => g.fromCat === key && membersOf(g).length);
+  if (open) return openGroup(open);
+  const tabs = [...new Set(paths)].map((path) => ({ path }));
+  const g = openSnapshot({ name, tabs }, null);
+  if (g) g.fromCat = key;
+  h.renderAll();
 }
 
 /** Make a group from a snapshot (saved, closed or kept over a restart). */
@@ -499,30 +559,43 @@ export function renderSaved() {
   const box = $("saved-groups");
   if (!box) return;
   const list = savedList();
-  box.hidden = !list.length;
-  if (!list.length) return box.replaceChildren();
+  box.hidden = false;
   const openIds = new Set(groups().map((g) => g.savedId).filter(Boolean));
-  box.replaceChildren(
-    el("div", { class: "category-head saved-head" }, el("span", {}, "保存したグループ")),
-    ...list.map((s) => {
-      const b = el("button", { class: "place saved-group" + (openIds.has(s.id) ? " open" : ""), style: `--g:${s.color ?? COLORS[0]}`, title: s.tabs.map((x) => x.path).join("\n") },
-        uiIcon(s.mode === "board" ? "board" : "tabs"), " ", el("span", { class: "place-name" }, s.name), el("span", { class: "gcount" }, String(s.tabs.length)));
-      b.onclick = () => openSaved(s);
-      b.oncontextmenu = (ev) => { ev.preventDefault(); savedMenu(ev, s); };
-      return b;
-    }));
+  const folded = !!settings.savedGroupsCollapsed;
+  const head = el("div", { class: "category-head saved-head" }, el("span", { class: "twisty" }, uiIcon(folded ? "right" : "down", "ti tw")), el("span", {}, "保存したグループ"));
+  head.onclick = () => { settings.savedGroupsCollapsed = !folded; saveSettings(); renderSaved(); };
+  box.replaceChildren(head, ...(folded ? [] : list.flatMap((s) => {
+    const name = el("span", { class: "place-name" }, s.name);
+    const tw = el("span", { class: "twisty sub" }, uiIcon(s.open ? "down" : "right", "ti tw"));
+    const b = el("button", { class: "place saved-group" + (openIds.has(s.id) ? " open" : ""), dataset: { saved: s.id }, style: `--g:${s.color ?? COLORS[0]}`, title: s.tabs.map((x) => x.path).join("\n") },
+      tw, uiIcon(s.mode === "board" ? "board" : "tabs"), name, el("span", { class: "gcount" }, String(s.tabs.length)));
+    tw.onclick = (ev) => { ev.stopPropagation(); s.open = !s.open; saveSettings(); renderSaved(); };
+    b.onclick = (ev) => {
+      if (ev.detail === 2) return editInPlace(b.querySelector(".place-name"), s.name, (n) => renameSaved(s, n));
+      openSaved(s);
+    };
+    b.oncontextmenu = (ev) => { ev.preventDefault(); savedMenu(ev, s); };
+    if (!s.open) return [b];
+    // Unfolded: the folders it holds, like the entries of a category.
+    return [b, ...s.tabs.map((x) => {
+      const f = el("button", { class: "place saved-item", title: x.path }, folderIcon(), " ", el("span", { class: "place-name" }, h.baseName(x.path) || x.path));
+      f.onclick = () => h.navigate(x.path);
+      f.onauxclick = (ev) => { if (ev.button === 1) h.newTab(x.path, false); };
+      return f;
+    })];
+  })), folded ? null : el("button", { class: "add-row", onclick: createSavedGroup }, "＋ 新規グループを作成"));
+}
+
+function renameSaved(s, n) {
+  s.name = n;
+  for (const g of groups()) if (g.savedId === s.id) g.name = n;
+  saveSettings(); h.renderAll();
 }
 
 function savedMenu(ev, s) {
   showMenu(ev.clientX, ev.clientY, [
     { label: "開く", action: () => openSaved(s) },
-    { label: "名前を変更", action: async () => {
-      const n = await ask("グループの名前", s.name, "変更");
-      if (!n) return;
-      s.name = n;
-      for (const g of groups()) if (g.savedId === s.id) g.name = n;
-      saveSettings(); h.renderAll();
-    } },
+    { label: "名前を変更", action: async () => { const n = await ask("グループの名前", s.name, "変更"); if (n) renameSaved(s, n); } },
     "-",
     { label: "一覧から解除", action: () => {
       const list = savedList();

@@ -621,3 +621,21 @@ dialog::-webkit-scrollbar-track { margin: var(--r-l) 0; }
 
 /* A tab held over the middle of another tab: dropping groups them. */
 .tab.drop-group { background: color-mix(in srgb, var(--accent) 30%, var(--panel-bg)); box-shadow: inset 0 0 0 2px var(--accent); }
+
+/* Category head: "open as group" sits on the right, shown on hover. */
+.category-head .cat-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-group { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; color: var(--muted); flex: none; opacity: 0; }
+.category-head:hover .cat-group, .cat-group:focus-visible { opacity: 1; }
+.cat-group:hover { color: var(--text); }
+.cat-group .ti { width: 15px; height: 15px; }
+/* Saved groups: rows like category entries, with the count kept apart on the right. */
+.saved-group { display: flex !important; align-items: center; gap: 6px; padding-left: 4px !important; }
+.saved-group .place-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved-group .gcount { margin-left: 8px; flex: none; }
+.twisty.sub { display: grid; place-items: center; width: 16px; height: 16px; flex: none; color: var(--muted); }
+.twisty.sub .ti { width: 12px; height: 12px; }
+.saved-item { padding-left: 40px !important; }
+.inline-edit { width: 100%; min-width: 60px; height: 22px; padding: 0 4px; border: 1px solid var(--accent); border-radius: var(--r-s); background: var(--bg); color: var(--text); font: inherit; user-select: text; }
+.add-row { width: 100%; text-align: left; color: var(--muted); padding: 0 10px; height: 28px; }
+/* An open saved group with changes not yet saved. */
+.sub-tools button.save-dirty { color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }

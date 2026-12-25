@@ -2,7 +2,7 @@
 // Everything can be renamed, removed and reordered by drag and drop.
 // Folders can also be dragged in from the file list.
 
-import { $, el, settings, saveSettings, showMenu, ask, uid, baseName, toast, invoke, fmtSize } from "./common.js";
+import { $, el, settings, saveSettings, showMenu, ask, uid, baseName, toast, invoke, fmtSize, editInPlace } from "./common.js";
 import { folderIcon, iconFor, placeIcon, uiIcon } from "./icons.js";
 import { beginDrag, registerDropZone, dropMode, modeLabel } from "./dnd.js";
 
@@ -167,10 +167,23 @@ export function renderSidebar() {
   const current = hooks.currentPath();
   $("categories").replaceChildren(...allCats().map((cat) => {
     const isLoose = cat.id === LOOSE;
+    const asGroup = cat.items.length ? el("button", { class: "cat-group", title: "グループとして開く", "aria-label": "グループとして開く" }, uiIcon("tabs")) : null;
     const head = isLoose ? null : el("div", { class: "category-head", dataset: { cat: cat.id } },
-      el("span", { class: "twisty" }, uiIcon(cat.collapsed ? "right" : "down", "ti tw")), el("span", {}, cat.name));
+      el("span", { class: "twisty" }, uiIcon(cat.collapsed ? "right" : "down", "ti tw")), el("span", { class: "cat-name" }, cat.name), asGroup);
+    if (asGroup) {
+      asGroup.onclick = (ev) => { ev.stopPropagation(); hooks.openAsGroup("cat:" + cat.id, cat.name, cat.items.map((it) => (it.kind === "file" ? parentOfPath(it.path) : it.path))); };
+      asGroup.onpointerdown = (ev) => ev.stopPropagation();
+    }
     if (head) {
-      head.onclick = () => { cat.collapsed = !cat.collapsed; saveSettings(); renderSidebar(); };
+      head.onclick = (ev) => {
+        // A double click renames; undo the fold the first click made.
+        if (ev.detail === 2) {
+          cat.collapsed = !cat.collapsed; saveSettings(); renderSidebar();
+          const span = document.querySelector(`.category-head[data-cat="${cat.id}"] .cat-name`);
+          return editInPlace(span, cat.name, (n) => { cat.name = n; saveSettings(); renderSidebar(); });
+        }
+        cat.collapsed = !cat.collapsed; saveSettings(); renderSidebar();
+      };
       head.oncontextmenu = (ev) => { ev.preventDefault(); categoryMenu(ev, cat); };
       head.onpointerdown = (ev) => beginDrag(ev, { kind: "category", id: cat.id, label: cat.name });
     }

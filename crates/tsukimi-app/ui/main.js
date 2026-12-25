@@ -18,7 +18,7 @@ import { initSidebar, renderSidebar, pinMenu, setPlaces, mapNetworkDrive } from 
 import { beginDrag, registerDropZone, dropMode, modeLabel, initExternalDrops } from "./dnd.js";
 import { applyLook, setBackgroundImage } from "./appearance.js";
 import { openSettings, initSettings } from "./settings-ui.js";
-import { initGroups, newGroup, joinGroup, groupOfTab, tabStrip, subStrip, renderSaved, syncBoard, chipDrop, boardDrop, panelDrop, afterReorder, keepOpenGroups, restoreOpenGroups, refreshStills } from "./groups.js";
+import { initGroups, openAsGroup, newGroup, joinGroup, groupOfTab, tabStrip, subStrip, renderSaved, syncBoard, chipDrop, boardDrop, panelDrop, afterReorder, keepOpenGroups, restoreOpenGroups, refreshStills } from "./groups.js";
 import { openBatchRename } from "./rename-dialog.js";
 import { initTransfers, copyToClipboard, paste, transfer, cutPaths } from "./transfer-ui.js";
 import { openHistory, openTrash, undoLast, redoLast, deleteItems } from "./history-ui.js";
@@ -1419,6 +1419,7 @@ function typeAhead(t, ch) {
   initSidebar(places, {
     navigate: (p) => navigate(tab(), p),
     openInNewTab: (p) => newTab(p, false),
+    openAsGroup,
     // New-tab lists follow the sidebar.
     sidebarChanged: () => {
       const key = JSON.stringify([homeCategory()?.name, homeEntries()]);
@@ -1436,7 +1437,7 @@ function typeAhead(t, ch) {
   addEventListener("focus", refreshPlaces);
   setInterval(() => { if (!document.hidden) refreshPlaces(); }, 5000);
   syncSystemSettings();
-  initGroups({ state, tab, activate, stillView, newTab, closeTab, renderAll, baseName, transfer, afterMove: () => requestAnimationFrame(renderList),
+  initGroups({ state, tab, activate, stillView, navigate: (p) => navigate(tab(), p), newTab, closeTab, renderAll, baseName, transfer, afterMove: () => requestAnimationFrame(renderList),
     isFirstWindow: () => soloWindow });
   initSettings({ onChange: () => { applyKeyHints(); renderSidebar(); renderAll(); }, setFoldersFirst, openTrash: () => openTrash({ onChange: refreshAll }) });
   applyKeyHints();

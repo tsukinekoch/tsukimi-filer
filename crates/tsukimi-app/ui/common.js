@@ -218,3 +218,33 @@ export function followSettings(onChange) {
     onChange();
   });
 }
+
+/**
+ * Edit a short name in place: `span` becomes a text box. Enter or a click
+ * outside keeps it, Esc puts the old name back, an empty name is ignored.
+ * Enter that only confirms the IME does not count.
+ */
+export function editInPlace(span, value, commit) {
+  if (!span || span.querySelector("input")) return;
+  const input = el("input", { class: "inline-edit", value, spellcheck: "false" });
+  let done = false;
+  const finish = (keep) => {
+    if (done) return;
+    done = true;
+    const v = input.value.trim();
+    input.remove();
+    span.textContent = value;
+    if (keep && v && v !== value) commit(v);
+  };
+  input.addEventListener("keydown", (ev) => {
+    ev.stopPropagation();
+    if (ev.isComposing || ev.keyCode === 229) return;
+    if (ev.key === "Enter") { ev.preventDefault(); finish(true); }
+    if (ev.key === "Escape") { ev.preventDefault(); finish(false); }
+  });
+  for (const type of ["pointerdown", "mousedown", "click", "dblclick", "contextmenu"]) input.addEventListener(type, (ev) => ev.stopPropagation());
+  input.addEventListener("blur", () => finish(true));
+  span.replaceChildren(input);
+  input.focus();
+  input.select();
+}
