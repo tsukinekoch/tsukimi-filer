@@ -88,7 +88,8 @@ try {
   await check("new folder", async () => {
     await row("alpha").click();
     await page.keyboard.press("Control+Shift+N");
-    await page.locator("#ask[open] #ask-input").fill("made-by-test");
+    await until(() => fs.existsSync(path.join(work, "新しいフォルダ")), 5000, "made at once");
+    await page.locator("input.name-edit").fill("made-by-test");
     await page.keyboard.press("Enter");
     await until(() => fs.existsSync(path.join(work, "made-by-test")), 5000, "folder on disk");
   });
@@ -96,7 +97,11 @@ try {
   await check("rename with F2", async () => {
     await row("beta").click();
     await page.keyboard.press("F2");
-    await page.locator("#ask[open] #ask-input").fill("beta-renamed.txt");
+    // A name already there is refused and the box stays with the text.
+    await page.locator("input.name-edit").fill("alpha.txt");
+    await page.keyboard.press("Enter");
+    await until(async () => page.locator("input.name-edit.bad").count(), 5000, "refused");
+    await page.locator("input.name-edit").fill("beta-renamed.txt");
     await page.keyboard.press("Enter");
     await until(() => fs.existsSync(path.join(work, "beta-renamed.txt")) && !fs.existsSync(path.join(work, "beta.txt")), 5000, "renamed on disk");
   });

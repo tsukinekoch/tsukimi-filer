@@ -854,11 +854,10 @@ dialog.tour { width: min(460px, 92vw); }
 .category-head .tw { color: var(--muted); }
 .add-row, #add-category { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-cap); height: 26px; padding: 0 8px; }
 .add-row .ti, #add-category .ti { width: 12px; height: 12px; }
-/* B: a faint band under the heading, with an accent edge (selection is a full fill, no edge). */
-body[data-sbhead="b"] .category-head { background: color-mix(in srgb, var(--accent) 9%, transparent); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 70%, transparent); border-radius: var(--r-s); margin-bottom: 2px; }
-body[data-sbhead="b"] .category-head:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
-/* C: each category with its entries in one box. */
-body[data-sbhead="c"] .category { background: color-mix(in srgb, var(--panel) 55%, transparent); border: 1px solid var(--border); border-radius: var(--r-l); padding: 2px 2px 4px; margin-bottom: 10px; }
-.trash-place { display: grid !important; grid-template-columns: auto auto minmax(0, 1fr) 36px; align-items: center; }
-.trash-place .count { grid-column: 4; justify-self: end; color: var(--muted); font-size: var(--fs-cap); font-variant-numeric: tabular-nums; }
+.trash-place { display: grid !important; grid-template-columns: 16px minmax(0, 1fr) 36px; column-gap: 6px; align-items: center; }
+.trash-place .count { grid-column: 3; justify-self: end; color: var(--muted); font-size: var(--fs-cap); font-variant-numeric: tabular-nums; }
 .trash-place .ti { width: 15px; height: 15px; }
+/* Typing a name in the list: the box lies over the item's name. */
+.name-edit { position: absolute; z-index: 5; box-sizing: border-box; padding: 0 3px; font: inherit; font-size: calc(13px * var(--zt, 1)); color: var(--text); background: var(--bg); border: 1px solid var(--accent); border-radius: var(--r-s); outline: none; }
+.name-edit.bad { border-color: var(--danger, #e5484d); box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger, #e5484d) 30%, transparent); }
+.name-hidden { visibility: hidden; }

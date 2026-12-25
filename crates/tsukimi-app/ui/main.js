@@ -33,6 +33,7 @@ import { currentKeymap, applyKeyHints, withKey } from "./shortcuts-ui.js";
 const COMMAND_BY_ID = new Map(COMMANDS.map((c) => [c.id, c]));
 const K = (id) => keyText(settings.keys, id);
 import { clampZoom, wheelFactor, metrics, textScale, anchoredScrollTop } from "./zoom.js";
+import { editName, nameProblem, freshName, placeNameEdit } from "./inline-name.js";
 
 const GRID_PAD = 12;
 // Room around the details list so rows and the selection do not touch the edges.
@@ -629,6 +630,7 @@ function renderRows() {
   const cols = mode() === "details" ? columns(t).map((c) => c[0]) : null;
   for (let i = first; i < last; i++) frag.append(itemNode(t, t.view[i], i, L, cols));
   $("rows").replaceChildren(frag);
+  placeNameEdit();
   askLinks(t.view.slice(first, last));
 }
 
@@ -694,42 +696,64 @@ async function renameItems() {
     if (parents.size > 1) return toast("一括変更は同じフォルダの中のものだけ選んでね");
     return openBatchRename(items, t.search ? items : t.entries, [...parents][0], refreshAll);
   }
-  const e = items[0];
+  renameInList(t, items[0]);
+}
+
+/** Types the new name over the item itself, in the list. */
+function renameInList(t, e) {
+  const at = t.path, parent = parentOf(e.path);
+  const i = () => t.view.findIndex((x) => x.path === e.path);
+  ensureVisible(t, Math.max(0, i()));
+  renderRows();
   // A shortcut is renamed without its hidden .lnk / .url, which is kept.
   const hiddenExt = isLink(e) ? e.name.slice(e.name.lastIndexOf(".")) : "";
-  const typed = await ask("新しい名前", hiddenExt ? e.name.slice(0, -hiddenExt.length) : e.name, "変更");
-  const name = typed && hiddenExt && !typed.toLowerCase().endsWith(hiddenExt.toLowerCase()) ? typed + hiddenExt : typed;
-  if (!name || name === e.name) return;
-  try { await invoke("rename", { path: e.path, newName: name }); }
-  catch (err) {
-    if (isDenied(err)) await retryElevated({ op: "rename", path: e.path, name }, "名前の変更");
-    else toast("名前を変えられなかった: " + err);
-  }
-  refreshAll();
+  const full = (v) => (hiddenExt && !v.toLowerCase().endsWith(hiddenExt.toLowerCase()) ? v + hiddenExt : v);
+  editName({
+    host: $("list"),
+    value: hiddenExt ? e.name.slice(0, -hiddenExt.length) : e.name,
+    selectStem: e.kind !== "dir" && !hiddenExt,
+    find: () => $("rows").querySelector(`[data-index="${i()}"] .stem`)?.parentElement ?? null,
+    gone: () => tab() !== t || t.path !== at || (t.status === "ok" && i() < 0),
+    check: (v) => nameProblem(full(v), (t.search ? [] : t.entries).filter((x) => x.path !== e.path).map((x) => x.name), e.name, IS_WINDOWS),
+    onBad: (why) => toast(why),
+    commit: async (v) => {
+      const name = full(v);
+      try { await invoke("rename", { path: e.path, newName: name }); }
+      catch (err) {
+        if (!isDenied(err)) return "変えられなかった: " + err;
+        if (!(await retryElevated({ op: "rename", path: e.path, name }, "名前の変更"))) return "変えられなかった";
+      }
+      const to = join(parent, name);
+      t.selected = new Set([to]);
+      await load(t, { keepSelection: true, quiet: true });
+      const k = t.view.findIndex((x) => x.path === to);
+      if (k >= 0) { t.cursor = k; t.anchor = k; renderRows(); }
+      refreshAll();
+      return true;
+    },
+  });
 }
 
-async function newFolder() {
+/** Makes "新しいフォルダ" (or a file) at once, like Explorer, and types its name in the list. */
+async function createInList(kind) {
   const t = tab();
   if (isVirtual(t.path)) return;
-  const name = await ask("新しいフォルダの名前", "新しいフォルダ", "作成");
-  if (!name) return;
-  try { await invoke("mkdir", { path: join(t.path, name) }); }
+  if (t.search || t.filter) clearSearch(t);
+  const name = freshName(kind === "dir" ? "新しいフォルダ" : "新しいテキスト ドキュメント.txt", t.entries.map((x) => x.name), IS_WINDOWS);
+  const path = join(t.path, name);
+  try { await invoke(kind === "dir" ? "mkdir" : "create_file", { path }); }
   catch (err) {
-    if (isDenied(err)) await retryElevated({ op: "mkdir", dest: t.path, name }, "フォルダの作成");
-    else toast("作れなかった: " + err);
+    if (!(kind === "dir" && isDenied(err) && (await retryElevated({ op: "mkdir", dest: t.path, name }, "フォルダの作成")))) return toast("作れなかった: " + err);
   }
-  refreshAll();
+  t.selected = new Set([path]);
+  await load(t, { keepSelection: true, quiet: true });
+  const k = t.view.findIndex((x) => x.path === path);
+  if (k < 0) return refreshAll();
+  t.cursor = k; t.anchor = k;
+  renameInList(t, t.view[k]);
 }
-
-async function newFile() {
-  const t = tab();
-  if (isVirtual(t.path)) return;
-  const name = await ask("新しいファイルの名前", "新しいテキスト ドキュメント.txt", "作成");
-  if (!name) return;
-  try { await invoke("create_file", { path: join(t.path, name) }); }
-  catch (err) { toast("作れなかった: " + err); }
-  refreshAll();
-}
+const newFolder = () => createInList("dir");
+const newFile = () => createInList("file");
 
 async function createShortcuts(items, dir) {
   let failed = 0;
