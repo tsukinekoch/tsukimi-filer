@@ -1,0 +1,20 @@
+name: dialog-proto
+on:
+  push:
+    branches: [wip/dialog-proto]
+    paths: [proto/file-dialog/**, .github/workflows/dialog-proto.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        working-directory: proto/file-dialog
+        run: cargo build
+      - name: Probe
+        shell: pwsh
+        run: ./proto/file-dialog/probe.ps1
