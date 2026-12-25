@@ -37,7 +37,9 @@ async function until(fn, ms, what) {
     await sleep(150);
   }
 }
-const mouse = (...a) => execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(here, "mouse.ps1"), ...a.map(String)], { encoding: "utf8" }).trim();
+const mouse = (...a) => { const o = mouse0(...a); console.log(`info mouse ${a[0]}: ${JSON.stringify(o.slice(0, 200))}`); return o; };
+const nums = (o) => (o.split(/\r?\n/).filter((l) => /^-?\d+ -?\d+$/.test(l.trim())).pop() ?? "").trim().split(" ").map(Number);
+const mouse0 = (...a) => execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(here, "mouse.ps1"), ...a.map(String)], { encoding: "utf8" }).trim();
 
 let failed = 0;
 const app = spawn(exe, [work], { env: { ...process.env, TSUKIMI_DATA_DIR: data, TSUKIMI_DEBUG_PORT: String(PORT) }, stdio: ["ignore", "pipe", "pipe"] });
@@ -56,8 +58,8 @@ try {
   eb = await until(() => chromium.connectOverCDP(`http://127.0.0.1:${EPORT}`), 30000, "Edge");
   const ep = await until(() => eb.contexts().flatMap((c) => c.pages()).find((p) => p.url().startsWith("file:")), 15000, "drop page");
 
-  const [ax, ay] = mouse("place", app.pid, 0, 0, 520, 680).split(/\s+/).map(Number);
-  const [ex, ey] = mouse("place", "DROPZONE", 540, 0, 480, 680).split(/\s+/).map(Number);
+  const [ax, ay] = nums(mouse("place", app.pid, 0, 0, 520, 680));
+  const [ex, ey] = nums(mouse("place", "DROPZONE", 540, 0, 480, 680));
   await sleep(800);
   const dpr = await page.evaluate(() => devicePixelRatio);
   const r = await page.evaluate(() => { const n = [...document.querySelectorAll("#rows .row")].find((x) => x.textContent.includes("pigeon")); const s = (n.querySelector(".stem") ?? n).getBoundingClientRect(); return { x: s.x + Math.min(s.width / 2, 20), y: s.y + s.height / 2 }; });
@@ -66,7 +68,7 @@ try {
   const to = [ex + 240, ey + 400];
   console.log(`info drag from ${from} to ${to} (dpr ${dpr})`);
   const out = mouse("drag", ...from, ...to, "list");
-  for (const l of out.split(/\r?\n/)) if (l.startsWith("SHOT")) console.log(l);
+  for (const l of out.split(/\r?\n/)) if (l.trim().startsWith("SHOT")) console.log(l);
   let got = [];
   try { got = await until(async () => { const g = await ep.evaluate(() => window.got); return g.length ? g : null; }, 5000, "the drop"); } catch { /* reported below */ }
   console.log(`info page saw: ${JSON.stringify(await ep.evaluate(() => window.seen))}`);
