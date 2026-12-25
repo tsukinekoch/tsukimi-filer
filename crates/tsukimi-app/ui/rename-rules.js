@@ -2,7 +2,7 @@
 // be unit-tested with plain Node: `node --test ui/rename-rules.test.mjs`.
 
 export const DEFAULT_RULE = {
-  template: "{name}{ext}",
+  template: "{name}.{ext}",
   find: "",
   replace: "",
   regex: false,
@@ -75,10 +75,13 @@ export function applyRule(rule, items, existingNames = []) {
     if (r.extMode === "upper") ext = ext.toUpperCase();
     const n = r.start + r.step * i;
     const { date, time } = dateParts(item.modified_unix_ms);
-    const to = r.template.replace(/\{(name|ext|n|date|time|parent|orig)(?::(\d+))?\}/g, (_, key, arg) => {
+    // {ext} has no dot ("jpg"); ".{ext}" with no extension leaves no dot.
+    const bare = ext.replace(/^\./, "");
+    const tmpl = bare ? r.template : r.template.replace(/\.\{ext\}/g, "");
+    const to = tmpl.replace(/\{(name|ext|n|date|time|parent|orig)(?::(\d+))?\}/g, (_, key, arg) => {
       switch (key) {
         case "name": return stem;
-        case "ext": return ext;
+        case "ext": return bare;
         case "n": return String(n).padStart(arg ? +arg : width, "0");
         case "date": return date;
         case "time": return time;
@@ -106,4 +109,9 @@ export function applyRule(rule, items, existingNames = []) {
     else if (others.has(key)) row.problem = "同じ名前のファイルがもうある";
   }
   return out;
+}
+
+/** Rules saved before {ext} lost its dot: "{name}{ext}" -> "{name}.{ext}". */
+export function migrateExt(template) {
+  return typeof template === "string" ? template.replace(/(^|[^.])\{ext\}/g, "$1.{ext}") : template;
 }

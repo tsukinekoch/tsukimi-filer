@@ -7,7 +7,7 @@ import { isDenied, retryElevated } from "./elevate.js";
 import { uiIcon } from "./icons.js";
 
 const listen = window.__TAURI__.event.listen;
-export const DEFAULT_DUP = "{name} ({n}){ext}";
+export const DEFAULT_DUP = "{name} ({n})";
 
 /** Paths currently cut (shown dimmed until pasted). */
 export const cutPaths = new Set();
@@ -82,7 +82,7 @@ function askConflict(names, dest) {
         el("div", { id: "cf-list" }),
         el("label", { class: "cf-template" }, "両方残すときの名前 ",
           el("input", { id: "cf-template", spellcheck: "false", autocomplete: "off" })),
-        el("div", { class: "cf-help" }, "{name} 元の名前、{n} 番号、{ext} 拡張子。例：{name} ({n}){ext} → 写真 (1).jpg ／ {name}_{n}{ext} → 写真_1.jpg"),
+        el("div", { class: "cf-help" }, "{name} 元の名前、{n} 番号（拡張子はそのまま）"),
         el("menu", {},
           el("button", { value: "cancel" }, "キャンセル"),
           el("button", { value: "skip" }, "スキップ"),
@@ -98,7 +98,8 @@ function askConflict(names, dest) {
     d.onclose = () => {
       const v = d.returnValue;
       if (v === "keep") {
-        const template = $("cf-template").value.includes("{n}") ? $("cf-template").value : DEFAULT_DUP;
+        const typed = $("cf-template").value.replace(/\{ext\}/g, "").trim();
+        const template = typed.includes("{n}") ? typed : DEFAULT_DUP;
         settings.transfer = { ...(settings.transfer ?? {}), duplicateTemplate: template };
         saveSettings();
         resolve({ type: "keep_both", template });

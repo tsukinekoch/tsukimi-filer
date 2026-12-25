@@ -28,8 +28,9 @@ pub enum TransferMode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Conflict {
-    /// Keep both: the new one gets a name from `template`
-    /// (`{name}`, `{ext}`, `{n}`), e.g. `{name} ({n}){ext}`.
+    /// Keep both: the new one gets a name from `template` (`{name}`,
+    /// `{n}`), e.g. `{name} ({n})`. The extension is always added back as
+    /// it was; an `{ext}` from older settings is ignored.
     KeepBoth { template: String },
     Skip,
     /// Send the existing entry to Tsukimi's trash first (so it can be
@@ -45,7 +46,7 @@ impl Default for Conflict {
     }
 }
 
-pub const DEFAULT_DUPLICATE_TEMPLATE: &str = "{name} ({n}){ext}";
+pub const DEFAULT_DUPLICATE_TEMPLATE: &str = "{name} ({n})";
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Progress {
@@ -102,12 +103,10 @@ pub(crate) fn name_or_free(dir: &Path, name: &str, is_dir: bool) -> String {
 /// First free name in `dir` for `name`, using `template`.
 pub(crate) fn free_name(dir: &Path, name: &str, is_dir: bool, template: &str) -> String {
     let (stem, ext) = split_name(name, is_dir);
-    let template = if template.contains("{n}") { template } else { DEFAULT_DUPLICATE_TEMPLATE };
+    let template = template.replace("{ext}", "");
+    let template = if template.contains("{n}") { template.as_str() } else { DEFAULT_DUPLICATE_TEMPLATE };
     for n in 1.. {
-        let candidate = template
-            .replace("{name}", stem)
-            .replace("{ext}", ext)
-            .replace("{n}", &n.to_string());
+        let candidate = template.replace("{name}", stem).replace("{n}", &n.to_string()) + ext;
         if crate::rename::validate_name(&candidate).is_ok() && dir.join(&candidate).symlink_metadata().is_err() {
             return candidate;
         }
@@ -253,4 +252,28 @@ pub(crate) fn is_inside(to: &Path, from: &Path) -> bool {
 
 pub(crate) fn is_cross_device(e: &std::io::Error) -> bool {
     e.kind() == ErrorKind::CrossesDevices
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_names_keep_the_extension_whatever_the_template() {
+        let tmp = std::env::temp_dir().join(format!("tsukimi-dup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        for n in ["写真.jpg", ".gitignore", "a.tar.gz", "noext"] {
+            fs::write(tmp.join(n), "").unwrap();
+        }
+        assert_eq!(free_name(&tmp, "写真.jpg", false, "{name} ({n})"), "写真 (1).jpg");
+        // Older settings with {ext}: the same result, never two dots.
+        assert_eq!(free_name(&tmp, "写真.jpg", false, "{name} ({n}){ext}"), "写真 (1).jpg");
+        assert_eq!(free_name(&tmp, ".gitignore", false, "{name} ({n})"), ".gitignore (1)");
+        assert_eq!(free_name(&tmp, "a.tar.gz", false, "{name} ({n})"), "a.tar (1).gz");
+        assert_eq!(free_name(&tmp, "noext", false, "{name}_{n}"), "noext_1");
+        // Without {n} the default is used.
+        assert_eq!(free_name(&tmp, "写真.jpg", false, "{name}"), "写真 (1).jpg");
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

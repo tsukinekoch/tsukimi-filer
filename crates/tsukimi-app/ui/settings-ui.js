@@ -95,15 +95,21 @@ function renderFiles(pane) {
     row("隠しファイルを表示", toggle(!!settings.view.showHidden, (on) => { settings.view.showHidden = on; saveSettings(); hooks.onChange(); })),
     row("ボードの全体図", toggle(settings.view.boardMap !== false, (on) => { settings.view.boardMap = on; saveSettings(); hooks.onChange(); })),
     row("フォルダを先に並べる", toggle(settings.view.foldersFirst !== false, (on) => hooks.setFoldersFirst(on))),
-    row("同じ名前があるときの名前", (() => {
-      const input = el("input", { value: settings.transfer?.duplicateTemplate ?? "{name} ({n}){ext}", spellcheck: "false" });
+    row("重複時の名前", (() => {
+      const cur = () => settings.transfer?.duplicateTemplate ?? "{name} ({n})";
+      const sample = el("span", { class: "dup-sample" });
+      const show = (v) => { sample.textContent = v.replace(/\{ext\}/g, "").replace("{name}", "写真").replace("{n}", "1") + ".jpg"; };
+      const input = el("input", { value: cur(), spellcheck: "false", "aria-label": "重複時の名前（{name} 元の名前、{n} 番号）" });
+      input.oninput = () => show(input.value);
       input.onchange = () => {
-        const v = input.value.trim();
-        if (!v.includes("{n}")) { toast("{n} を入れてください"); input.value = settings.transfer?.duplicateTemplate ?? "{name} ({n}){ext}"; return; }
+        const v = input.value.replace(/\{ext\}/g, "").trim();
+        if (!v.includes("{n}")) { toast("{n} を入れてください"); input.value = cur(); show(cur()); return; }
+        input.value = v;
         settings.transfer = { ...(settings.transfer ?? {}), duplicateTemplate: v };
         saveSettings();
       };
-      return input;
+      show(cur());
+      return el("span", { class: "dup-row" }, input, sample);
     })()),
     row("Tsukimi のゴミ箱", el("button", { onclick: () => { $("settings").close(); hooks.openTrash(); } }, "中身を見る")));
 }

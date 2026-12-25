@@ -833,3 +833,5 @@ dialog.tour { width: min(460px, 92vw); }
 .ai-work-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .ai-work button { width: 90px; }
 .ai-state.leftover { color: var(--muted); }
+.dup-row { display: inline-flex; align-items: center; gap: 10px; }
+.dup-sample { color: var(--muted); font-size: var(--fs-cap); white-space: nowrap; }

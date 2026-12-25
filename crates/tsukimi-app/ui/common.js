@@ -1,4 +1,5 @@
 // Shared helpers and the persisted settings document.
+import { migrateExt } from "./rename-rules.js";
 
 export const invoke = window.__TAURI__.core.invoke;
 export const convertFileSrc = window.__TAURI__.core.convertFileSrc;
@@ -255,14 +256,14 @@ addEventListener("keydown", (ev) => {
 
 // ---------- settings ----------
 export const settings = {
-  version: 2, // 2: the created column is shown (see loadSettings)
+  version: 3, // 2: the created column is shown; 3: {ext} has no dot (see loadSettings)
   sidebar: null, // filled with defaults on first start
   sidebarLoose: null, // entries kept when their category was deleted
   view: { showHidden: false, foldersFirst: true, group: "none", show: { type: false, created: true }, preview: false, previewW: 340, sidebarW: 220, mode: "details", cols: { name: 420, size: 100, type: 130, modified: 150, created: 150, location: 320 }, zoom: { details: 1, tiles: 1, large: 1 } },
   sort: { key: "name", desc: false },
   rename: { presets: [], last: null },
   appearance: { preset: "system", custom: null, presets: [], ambient: null },
-  transfer: { duplicateTemplate: "{name} ({n}){ext}" },
+  transfer: { duplicateTemplate: "{name} ({n})" },
   delete: { target: "tsukimi" },
   system: { resident: true, openInTab: true },
   keys: {}, // command id -> keys, only where changed (see keys.js)
@@ -289,6 +290,19 @@ export async function loadSettings() {
       if (!(saved.version >= 2)) {
         settings.view.show = { ...settings.view.show, created: true };
         settings.version = 2;
+        saveSettings();
+      }
+      // Version 3: the duplicate name no longer has {ext} (the extension is
+      // always kept), and in rename rules {ext} has no dot. Once only.
+      if (!(saved.version >= 3)) {
+        const dup = settings.transfer?.duplicateTemplate;
+        if (dup) settings.transfer.duplicateTemplate = dup.replace(/\{ext\}/g, "") || "{name} ({n})";
+        const fix = (r) => (r && typeof r === "object" ? { ...r, template: migrateExt(r.template) } : r);
+        if (settings.rename) {
+          settings.rename.presets = (settings.rename.presets ?? []).map((p) => (p?.rule ? { ...p, rule: fix(p.rule) } : fix(p)));
+          settings.rename.last = fix(settings.rename.last);
+        }
+        settings.version = 3;
         saveSettings();
       }
     }
