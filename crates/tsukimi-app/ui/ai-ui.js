@@ -39,17 +39,30 @@ export async function renderAi(pane, { openTour }) {
       el("button", { class: "ld-close", title: "外す", onclick: () => { a.hidden = a.hidden.filter((x) => x !== p); saveSettings(); renderAi(pane, { openTour }); } }, uiIcon("close")))),
     el("button", { class: "add-row", onclick: () => toast("フォルダの選択は次の段階で入る") }, "＋ 見せないフォルダを追加"));
 
-  const rows = CLIENTS.map((c) => {
+  // State is the icon at the start of the row (its word on hover); the
+  // columns are fixed so rows line up whatever the name.
+  const STATE = {
+    linked: ["linked", "つないでいる"], ready: ["ready", "見つかった（まだつないでいない）"],
+    absent: ["absent", "この PC に見つからない"], failed: ["failed", "つなげなかった"],
+  };
+  const row = (c) => {
     const s = info(c.id);
+    const st = s.error ? "failed" : s.connected ? "linked" : s.found ? "ready" : "absent";
     const only = !!a.only[c.id];
-    return el("div", { class: "ai-row" + (s.found ? "" : " missing") },
-      el("div", { class: "ai-name" }, el("span", { class: "ai-dot" + (s.connected ? " on" : "") }), c.name,
-        el("span", { class: "ai-sub" }, s.connected ? "つないでいる" : s.found ? "見つかった" : "見つからない")),
-      el("label", { class: "ai-only" + (c.lock === "no" ? " off" : ""), title: LOCK_TEXT[c.lock] },
-        c.lock === "no" ? null : (() => { const i = el("input", { type: "checkbox" }); i.checked = only; i.onchange = () => { a.only[c.id] = i.checked; saveSettings(); }; return i; })(),
-        c.lock === "no" ? LOCK_TEXT.no : c.lock === "part" ? "コマンド実行を止める" : "Tsukimi 経由だけにする"),
-      el("button", { class: s.connected ? "" : "primary", disabled: !s.found, onclick: () => toast("つなぐ処理は次の段階で入る") }, s.connected ? "外す" : "つなぐ"));
-  });
+    const lock = c.lock === "no"
+      ? el("span", { class: "ai-only off" }, LOCK_TEXT.no)
+      : el("label", { class: "ai-only", title: LOCK_TEXT[c.lock] }, (() => { const i = el("input", { type: "checkbox", disabled: !s.found }); i.checked = only; i.onchange = () => { a.only[c.id] = i.checked; saveSettings(); }; return i; })(),
+        c.lock === "part" ? "コマンド実行を止める" : "Tsukimi 経由だけにする");
+    return el("div", { class: "ai-row " + st },
+      el("span", { class: "ai-state " + st, title: STATE[st][1], role: "img", "aria-label": STATE[st][1] }, uiIcon(STATE[st][0])),
+      el("span", { class: "ai-name" }, c.name),
+      lock,
+      el("button", { class: st === "linked" ? "" : "primary", disabled: !s.found, onclick: () => toast("つなぐ処理は次の段階で入る") }, st === "linked" ? "外す" : "つなぐ"));
+  };
+  const here = CLIENTS.filter((c) => info(c.id).found);
+  const away = CLIENTS.filter((c) => !info(c.id).found);
+  const more = el("details", { class: "ai-more" }, el("summary", {}, `この PC に見つからない AI（${away.length}）`), ...away.map(row));
+  const rows = [...here.map(row), away.length ? more : null].filter(Boolean);
 
   pane.replaceChildren(
     el("section", { class: "ai-sec" },

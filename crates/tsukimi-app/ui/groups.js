@@ -201,6 +201,7 @@ export function syncBoard() {
     board.oncontextmenu = (ev) => { if (ev.target.classList.contains("board-scroll") || ev.target.classList.contains("board-canvas")) { ev.preventDefault(); boardMenu(ev, boardGroup()); } };
     main.insertBefore(board, $("view"));
     initMap();
+    initPan();
   }
   board.hidden = false;
   fitInside(g);
@@ -258,6 +259,73 @@ function drawMap() {
   const view = box({ x: sc.scrollLeft, y: sc.scrollTop, w: sc.clientWidth, h: sc.clientHeight }, "map-view");
   map.replaceChildren(...items, view);
   map.dataset.k = k;
+  // Out of the way: the first corner where no panel is under it; faint if none.
+  const mw = Math.round(W * k) + 2, mh = Math.round(H * k) + 2, pad = 22;
+  const vis = all.map(([, r]) => ({ x: r.x - sc.scrollLeft, y: r.y - sc.scrollTop, w: r.w, h: r.h }));
+  const corners = [["right", "bottom"], ["left", "bottom"], ["right", "top"], ["left", "top"]];
+  const spot = (h1, v1) => ({ x: h1 === "left" ? pad : sc.clientWidth - pad - mw, y: v1 === "top" ? pad : sc.clientHeight - pad - mh, w: mw, h: mh });
+  const free = corners.find(([h1, v1]) => !vis.some((r) => overlaps(r, spot(h1, v1))));
+  const [hx, vy] = free ?? corners[0];
+  map.style.left = hx === "left" ? pad + "px" : "auto"; map.style.right = hx === "right" ? pad + "px" : "auto";
+  map.style.top = vy === "top" ? pad + "px" : "auto"; map.style.bottom = vy === "bottom" ? pad + "px" : "auto";
+  map.classList.toggle("faint", !free);
+}
+
+/**
+ * Pan the board like a CAD drawing: hold the wheel (or Space with the left
+ * button) and the board follows the pointer one to one, from anywhere,
+ * even over a panel. A wheel press without moving still clicks (a folder
+ * opens in a new tab); a wheel double press shows every panel. Esc puts
+ * the view back.
+ */
+function initPan() {
+  const sc = scroller();
+  const board = $("board");
+  let space = false, moved = false, lastMid = 0;
+  addEventListener("keydown", (e) => { if (e.code === "Space" && !e.repeat && boardGroup() && !e.target.closest?.("input, textarea, [contenteditable]")) { space = true; board.classList.add("pan-ready"); } });
+  addEventListener("keyup", (e) => { if (e.code === "Space") { space = false; board.classList.remove("pan-ready"); } });
+  // A wheel press that panned is not a click.
+  board.addEventListener("auxclick", (e) => { if (e.button === 1 && moved) { e.preventDefault(); e.stopPropagation(); } }, true);
+  board.addEventListener("pointerdown", (ev) => {
+    const mid = ev.button === 1, spaced = ev.button === 0 && space;
+    if (!mid && !spaced) return;
+    if (!sc.contains(ev.target)) return;
+    ev.preventDefault(); ev.stopPropagation(); // no browser auto-scroll, no panel drag
+    if (mid && (ev.detail === 2 || Date.now() - lastMid < 400)) { moved = true; showAll(); lastMid = 0; return; }
+    if (mid) lastMid = Date.now();
+    const x0 = ev.clientX, y0 = ev.clientY, l0 = sc.scrollLeft, t0 = sc.scrollTop;
+    moved = false;
+    board.classList.add("panning");
+    const move = (e) => {
+      const dx = e.clientX - x0, dy = e.clientY - y0;
+      if (!moved && Math.hypot(dx, dy) < 4) return;
+      moved = true;
+      sc.scrollLeft = l0 - dx;
+      sc.scrollTop = t0 - dy;
+    };
+    const done = () => {
+      removeEventListener("pointermove", move, true);
+      removeEventListener("pointerup", done, true);
+      removeEventListener("blur", done);
+      removeEventListener("keydown", esc, true);
+      board.classList.remove("panning");
+    };
+    const esc = (e) => { if (e.key === "Escape") { e.stopPropagation(); sc.scrollLeft = l0; sc.scrollTop = t0; done(); } };
+    addEventListener("pointermove", move, true);
+    addEventListener("pointerup", done, true);
+    addEventListener("blur", done);
+    addEventListener("keydown", esc, true);
+  }, true);
+  const showAll = () => {
+    const g = boardGroup();
+    const all = g ? Object.values(rectsOf(g)).filter(Boolean) : [];
+    if (!all.length) return;
+    const x1 = Math.min(...all.map((r) => r.x)), y1 = Math.min(...all.map((r) => r.y));
+    const x2 = Math.max(...all.map((r) => r.x + r.w)), y2 = Math.max(...all.map((r) => r.y + r.h));
+    // The zoom cannot change, so: the top-left when it all fits, else the middle.
+    sc.scrollLeft = x2 - x1 <= sc.clientWidth ? x1 - GAP : (x1 + x2) / 2 - sc.clientWidth / 2;
+    sc.scrollTop = y2 - y1 <= sc.clientHeight ? y1 - GAP : (y1 + y2) / 2 - sc.clientHeight / 2;
+  };
 }
 
 /** Press or drag on the map to look there; pressing a panel also selects it. */
@@ -346,8 +414,10 @@ function drawBoard(g) {
   canvas.replaceChildren(...items);
   // Room to scroll to panels pushed past the edge.
   const all = Object.values(rectsOf(g)).filter(Boolean);
-  canvas.style.width = Math.max(...all.map((r) => r.x + r.w + GAP), 0) + "px";
-  canvas.style.height = Math.max(...all.map((r) => r.y + r.h + GAP), 0) + "px";
+  // A little room past the last panel, so it can be panned off the edge.
+  const sc = scroller();
+  canvas.style.width = Math.max(...all.map((r) => r.x + r.w + GAP), 0) + Math.round(sc.clientWidth * 0.3) + "px";
+  canvas.style.height = Math.max(...all.map((r) => r.y + r.h + GAP), 0) + Math.round(sc.clientHeight * 0.3) + "px";
   mapLater();
   if (active && groupOf(active) === g) {
     const body = canvas.querySelector(`.panel[data-key="t${active.id}"] .panel-body`);
