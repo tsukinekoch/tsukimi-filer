@@ -1518,7 +1518,8 @@ function typeAhead(t, ch) {
   // Drives come and go (USB sticks, network drives).
   const refreshPlaces = async () => { try { setPlaces(await invoke("places")); } catch {} };
   addEventListener("focus", refreshPlaces);
-  setInterval(() => { if (!document.hidden) refreshPlaces(); }, 5000);
+  // Only while in front; coming back to the window refreshes once.
+  setInterval(() => { if (!document.hidden && document.hasFocus()) refreshPlaces(); }, 5000);
   syncSystemSettings();
   initGroups({ state, tab, activate, stillView, openPath: (path) => openEntry(tab(), { kind: "file", path }),
     thumbSrc: (path, size) => (SHELL_THUMBS ? convertFileSrc(path, "thumb") + "?s=" + Math.round(size * devicePixelRatio) : convertFileSrc(path)), navigate: (p) => navigate(tab(), p), newTab, closeTab, renderAll, baseName, transfer, afterMove: () => requestAnimationFrame(renderList),

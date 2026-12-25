@@ -132,7 +132,8 @@ async function refreshSpaces() {
   }));
   renderSidebar();
 }
-setInterval(() => { if (!document.hidden) refreshSpaces(); }, 30000);
+setInterval(() => { if (!document.hidden && document.hasFocus()) refreshSpaces(); }, 30000);
+addEventListener("focus", () => refreshSpaces());
 
 const glyph = (kind) => placeIcon(kind);
 

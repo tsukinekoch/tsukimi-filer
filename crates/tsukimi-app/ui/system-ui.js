@@ -43,7 +43,9 @@ export async function renderSystem(pane) {
     row("外から開いたフォルダはタブで開く", null,
       toggle(settings.system?.openInTab !== false, (on) => setSystem("openInTab", on))),
     IS_WINDOWS ? row("起動時に、Tsukimi で開くか確認する", null,
-      toggle(settings.system?.askDefaultApp !== false, (on) => setSystem("askDefaultApp", on))) : null);
+      toggle(settings.system?.askDefaultApp !== false, (on) => setSystem("askDefaultApp", on))) : null,
+    IS_WINDOWS ? row("描画に GPU を使う", "Tsukimi を終了して開き直すと変わる",
+      toggle(settings.system?.gpu !== false, (on) => setSystem("gpu", on))) : null);
 }
 
 function defaultAppRow(status) {

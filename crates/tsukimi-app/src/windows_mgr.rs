@@ -60,17 +60,35 @@ pub fn open_window(app: &AppHandle, path: Option<&str>) -> tauri::Result<()> {
             .inner_size(c.width, c.height)
             .min_inner_size(c.min_width.unwrap_or(640.0), c.min_height.unwrap_or(400.0));
     }
-    // For the end-to-end test (CI): open WebView2's debugging port so the
-    // window can be driven. Every window must get the same arguments.
+    // Every window must get the same arguments (they share one WebView2
+    // process). The first part is wry's default, which this replaces.
     #[cfg(windows)]
-    if let Some(port) = std::env::var("TSUKIMI_DEBUG_PORT").ok().filter(|p| p.parse::<u16>().is_ok()) {
-        b = b.additional_browser_args(&format!(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
-        ));
+    {
+        let mut args = String::from("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection");
+        // The person can turn the GPU off (settings), to rule it out when the
+        // screen stutters.
+        if !gpu_on() {
+            args.push_str(" --disable-gpu --disable-gpu-compositing");
+        }
+        // For the end-to-end test (CI): open WebView2's debugging port so the
+        // window can be driven.
+        if let Some(port) = std::env::var("TSUKIMI_DEBUG_PORT").ok().filter(|p| p.parse::<u16>().is_ok()) {
+            args.push_str(&format!(" --remote-debugging-port={port}"));
+        }
+        b = b.additional_browser_args(&args);
     }
     let w = b.build()?;
     let _ = w.set_focus();
     Ok(())
+}
+
+/// settings.json `system.gpu` (on unless set to false). Read when a window
+/// is made, so a change applies after Tsukimi is opened again.
+#[cfg(windows)]
+fn gpu_on() -> bool {
+    let p = tsukimi_core::default_data_dir().join("settings.json");
+    let v: serde_json::Value = std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    v["system"]["gpu"].as_bool() != Some(false)
 }
 
 /// The window the person used last, if any is open.

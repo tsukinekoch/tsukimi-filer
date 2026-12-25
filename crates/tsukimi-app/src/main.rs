@@ -9,6 +9,7 @@
 //! can never freeze the window or the other tabs.
 
 mod ai_clients;
+mod stall;
 mod clipboard;
 mod jobs;
 mod shell_menu;
@@ -888,9 +889,13 @@ fn main() {
         ))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        // Tsukimi needs no raw mouse or keyboard events; asking for none keeps
+        // it out of the system's input path entirely.
+        .device_event_filter(tauri::DeviceEventFilter::Always)
         .register_asynchronous_uri_scheme_protocol("thumb", |_ctx, request, responder| thumbs::handle(request, responder))
         .setup(|app| {
             let dir = default_data_dir();
+            stall::watch(dir.join("stall.log"));
             let engine = Engine::open(&dir, Scope::unrestricted())?;
             app.manage(update::Updater::default());
             app.manage(watch::Watch::default());

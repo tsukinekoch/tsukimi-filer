@@ -2,9 +2,8 @@
 // and clouds for 月夜, sunbeams and leaves for 森, soft lights otherwise.
 //
 // One canvas over the window, ignoring the mouse. Kept cheap: sprites are
-// drawn once and stamped, at most 30 frames a second (15 when the window
-// is not focused or on battery), and nothing runs while the window is
-// hidden. The amount is a number from 0 (off) to 1 (a lot).
+// drawn once and stamped, at most 30 frames a second (15 on battery), and
+// nothing runs while the window is in the background. The amount is a number from 0 (off) to 1 (a lot).
 
 import { $ } from "./common.js";
 
@@ -250,7 +249,7 @@ const target = () => Math.round(EFFECTS[kind].per * area() * scale());
 function frame(now) {
   raf = 0;
   if (!running()) return;
-  const slow = !document.hasFocus() || onBattery;
+  const slow = onBattery;
   const gap = slow ? 1000 / 15 : 1000 / 30;
   if (now - last >= gap - 2) {
     const dt = Math.min(0.1, (now - last) / 1000 || 0.033);
@@ -279,7 +278,9 @@ function draw(dt) {
 }
 
 const on = () => !!kind && amount > 0.01;
-const running = () => on() && !document.hidden;
+// Only while the window is in front: behind other windows it would keep
+// the GPU busy for nothing.
+const running = () => on() && !document.hidden && document.hasFocus();
 
 function kick() {
   canvas.hidden = !on();
@@ -316,6 +317,7 @@ export function setAmbient(themeId, base, amt) {
 export const defaultAmount = () => (reducedMotion.matches ? 0 : 0.42);
 
 document.addEventListener("visibilitychange", kick);
+addEventListener("focus", kick);
 addEventListener("resize", () => { if (on()) rebuild(); });
 navigator.getBattery?.().then((b) => {
   const upd = () => { onBattery = !b.charging; };
