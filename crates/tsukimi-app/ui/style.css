@@ -47,7 +47,7 @@ button:disabled { opacity: .35; cursor: default; background: transparent; }
 #tabbar { display: flex; align-items: end; gap: 4px; padding: 8px 8px 0; background: var(--chrome-bg); }
 #tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 6px var(--r-l) 0; margin: -6px calc(-1 * var(--r-l)) 0; }
 .tab {
-  display: flex; align-items: center; gap: 6px; max-width: 220px; min-width: 90px; height: 30px;
+  display: flex; align-items: center; gap: 6px; flex: 0 1 200px; width: 200px; min-width: 110px; max-width: 200px; height: 30px; box-sizing: border-box;
   padding: 0 6px 0 12px; border-radius: var(--r-l) var(--r-l) 0 0; color: var(--muted); cursor: default;
 }
 .tab:hover { background: color-mix(in srgb, var(--panel) 45%, transparent); color: var(--text); }
@@ -835,3 +835,7 @@ dialog.tour { width: min(460px, 92vw); }
 .ai-state.leftover { color: var(--muted); }
 .dup-row { display: inline-flex; align-items: center; gap: 10px; }
 .dup-sample { color: var(--muted); font-size: var(--fs-cap); white-space: nowrap; }
+/* Closing tabs in a row: the width is held (see holdTabWidths). */
+.hold > .tab { flex: 0 0 var(--tab-hold); width: var(--tab-hold); max-width: none; }
+/* Second-row tabs are pills: no feet. */
+.sub-tabs .tab.active::before, .sub-tabs .tab.active::after { display: none; }

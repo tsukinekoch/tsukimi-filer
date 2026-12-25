@@ -397,6 +397,19 @@ function onDirChanged(dir) {
   }
 }
 
+// Every tab in a row has the same width. While tabs are closed one after
+// another with the pointer on the tab bar, the width stays as it was, so
+// the next × stays under the pointer; it settles when the pointer leaves.
+function holdTabWidths(tabEl) {
+  const row = tabEl.parentElement;
+  if (!row) return;
+  row.style.setProperty("--tab-hold", tabEl.offsetWidth + "px");
+  row.classList.add("hold");
+  $("tabbar").addEventListener("pointerleave", () => {
+    for (const r of document.querySelectorAll(".hold")) r.classList.remove("hold");
+  }, { once: true });
+}
+
 function renderTabs() {
   syncWatches();
   const tabEl = (t) => {
@@ -404,9 +417,9 @@ function renderTabs() {
       el("span", { class: "title" }, (t.search ? "🔍 " : "") + baseName(t.path)),
       t.status === "loading" || t.search?.status === "loading" ? el("span", { class: "busy" }) : null,
       t.locked ? el("span", { class: "lock", title: "ロック中" }, uiIcon("lock"))
-        : el("button", { class: "close", title: withKey("閉じる", "closeTab"), onclick: () => closeTab(t.id) }, uiIcon("close")));
+        : el("button", { class: "close", title: withKey("閉じる", "closeTab"), onclick: () => { holdTabWidths(e); closeTab(t.id); } }, uiIcon("close")));
     e.onmousedown = (ev) => {
-      if (ev.button === 1) { ev.preventDefault(); closeTab(t.id); }
+      if (ev.button === 1) { ev.preventDefault(); holdTabWidths(e); closeTab(t.id); }
       else if (ev.button === 0 && !ev.target.closest(".close")) activate(t.id);
     };
     e.onpointerdown = (ev) => { if (!ev.target.closest(".close")) beginDrag(ev, () => {
