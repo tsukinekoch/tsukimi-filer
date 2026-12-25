@@ -57,15 +57,20 @@ function lookOf(t) {
     zoom: { ...(settings.view.zoom ?? {}), ...(l.zoom ?? {}) },
     sort: l.sort ?? settings.sort,
     group: l.group ?? settings.view.group ?? "none",
+    cols: { ...settings.view.cols, ...(l.cols ?? {}) },
   };
 }
-function setLook(t, patch) {
-  t.look = { ...(t.look ?? {}), ...patch };
+function setLook(t, patch, save = true) {
+  const old = t.look ?? {};
+  t.look = { ...old, ...patch };
+  if (patch.zoom) t.look.zoom = { ...(old.zoom ?? {}), ...patch.zoom };
+  if (patch.cols) t.look.cols = { ...(old.cols ?? {}), ...patch.cols };
   if (patch.mode) settings.view.mode = patch.mode;
   if (patch.zoom) settings.view.zoom = { ...settings.view.zoom, ...patch.zoom };
   if (patch.sort) settings.sort = patch.sort;
   if (patch.group) settings.view.group = patch.group;
-  saveSettings();
+  if (patch.cols) settings.view.cols = { ...settings.view.cols, ...patch.cols };
+  if (save) saveSettings();
 }
 const mode = () => lookOf(lookTab ?? tab()).mode;
 const zoomOf = (m = mode()) => clampZoom(m, lookOf(lookTab ?? tab()).zoom?.[m] ?? 1);
@@ -79,7 +84,7 @@ function newTab(path, activate = true) {
     status: "loading", error: null, seq: 0, selected: new Set(), cursor: 0, anchor: 0, scrollTop: 0,
     group: null, locked: false,
     // Starts with the last look used; changes to it stay with this tab.
-    look: { mode: settings.view.mode, zoom: { ...(settings.view.zoom ?? {}) }, sort: { ...settings.sort }, group: settings.view.group ?? "none" },
+    look: { mode: settings.view.mode, zoom: { ...(settings.view.zoom ?? {}) }, sort: { ...settings.sort }, group: settings.view.group ?? "none", cols: { ...settings.view.cols } },
   };
   state.tabs.push(t);
   if (activate) state.active = t.id;
@@ -268,7 +273,7 @@ function pumpSizes() {
 
 // ---------- layout ----------
 function columns(t) {
-  const c = settings.view.cols;
+  const c = lookOf(t).cols;
   const show = settings.view.show ?? {};
   const cols = [["name", "名前", c.name], ["size", "サイズ", c.size]];
   if (show.type) cols.push(["type", "種類", c.type ?? 130]);
@@ -769,7 +774,20 @@ function setZoom(z, y = null) {
   renderRows();
   refreshStills();
   saveSettings();
-  if (Math.round(next * 100) !== Math.round(prev * 100)) toast(`大きさ ${Math.round(next * 100)}%`);
+  if (Math.round(next * 100) !== Math.round(prev * 100)) showZoom(next);
+}
+
+/** On a board the size shows inside the panel being zoomed, not at the bottom. */
+let zoomTimer = null;
+function showZoom(z) {
+  const panel = $("view").closest(".panel");
+  if (!panel) return toast(`大きさ ${Math.round(z * 100)}%`);
+  let b = panel.querySelector(".zoom-badge");
+  if (!b) { b = el("div", { class: "zoom-badge" }); panel.append(b); }
+  b.textContent = `${Math.round(z * 100)}%`;
+  b.classList.add("on");
+  clearTimeout(zoomTimer);
+  zoomTimer = setTimeout(() => b.classList.remove("on"), 900);
 }
 
 $("view").addEventListener("wheel", (ev) => {
@@ -1157,7 +1175,7 @@ function setGroup(key) {
 /** Give every open tab the look of the current one. */
 function lookToAll() {
   const l = lookOf(tab());
-  for (const t of state.tabs) { t.look = { mode: l.mode, zoom: { ...l.zoom }, sort: { ...l.sort }, group: l.group }; rebuildView(t); }
+  for (const t of state.tabs) { t.look = { mode: l.mode, zoom: { ...l.zoom }, sort: { ...l.sort }, group: l.group, cols: { ...l.cols } }; rebuildView(t); }
   renderAll();
   toast("すべてのタブを同じ見た目にした");
 }
@@ -1236,11 +1254,12 @@ $("header").addEventListener("pointerdown", (ev) => {
   const col = grip.dataset.col;
   const startX = ev.clientX;
   // The name column may be shown narrower than saved; drag from what is on screen.
-  const startW = col === "name" ? Math.min(settings.view.cols.name, grip.parentElement.offsetWidth) : settings.view.cols[col];
+  const cols0 = lookOf(tab()).cols;
+  const startW = col === "name" ? Math.min(cols0.name, grip.parentElement.offsetWidth) : cols0[col];
   document.body.classList.add("resizing");
   grip.setPointerCapture(ev.pointerId);
   const move = (e) => {
-    settings.view.cols[col] = Math.max(50, Math.min(2000, Math.round(startW + (e.clientX - startX) / (col === "name" ? 1 : zoomOf("details")))));
+    setLook(tab(), { cols: { [col]: Math.max(50, Math.min(2000, Math.round(startW + (e.clientX - startX) / (col === "name" ? 1 : zoomOf("details"))))) } }, false);
     applyColumns(tab());
   };
   const up = () => {

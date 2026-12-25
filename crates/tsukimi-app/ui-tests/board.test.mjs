@@ -41,3 +41,18 @@ test("new panels fill a free cell; windows that shrink keep panels reachable", (
   const inside = keepInside({ a: { x: 1500, y: 900, w: 400, h: 300 } }, { w: 800, h: 500 });
   assert.ok(inside.a.x < 800 && inside.a.y < 500);
 });
+
+test("resizing snaps the moved edge to a neighbour's edge and keeps the other edges", async () => {
+  const { snapResize } = await import("../ui/board.js");
+  const r = snapResize({ x: 0, y: 0, w: 1195, h: 300 }, "e", [{ x: 0, y: 320, w: 1208, h: 300 }], { w: 2000, h: 2000 });
+  assert.deepEqual([r.x, r.y, r.w, r.h], [0, 0, 1208, 300]);
+  const l = snapResize({ x: 100, y: 0, w: 400, h: 300 }, "w", [{ x: 0, y: 400, w: 500, h: 300 }], { w: 2000, h: 2000 });
+  assert.equal(l.x + l.w, 500);
+});
+
+test("guides mark lined-up edges", async () => {
+  const { guides } = await import("../ui/board.js");
+  const g = guides({ x: 0, y: 0, w: 500, h: 300 }, [{ x: 0, y: 308, w: 500, h: 300 }], null);
+  assert.ok(g.some((l) => l.axis === "x" && l.at === 500));
+  assert.ok(g.some((l) => l.axis === "y" && l.at === 300));
+});

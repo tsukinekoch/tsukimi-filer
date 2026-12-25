@@ -10,7 +10,7 @@ export const SNAP = 12;
 export const MIN_W = 260;
 export const MIN_H = 180;
 
-const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+export const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 /** Move `r` so its edges line up with nearby edges (within SNAP px). */
 export function snapRect(r, others, bounds, snap = SNAP) {
@@ -32,14 +32,65 @@ export function snapRect(r, others, bounds, snap = SNAP) {
 }
 
 /**
+ * Resize `r` by moving the edges named in `edges` ("n", "s", "e", "w"),
+ * snapping each moved edge to nearby edges, gaps, the board's edges, and
+ * the other panels' widths and heights. The opposite edges stay put.
+ */
+export function snapResize(r, edges, others, bounds, snap = SNAP + 4, minW = MIN_W, minH = MIN_H) {
+  const xs = [0, bounds.w], ys = [0, bounds.h];
+  for (const o of others) {
+    xs.push(o.x, o.x + o.w, o.x - GAP, o.x + o.w + GAP);
+    ys.push(o.y, o.y + o.h, o.y - GAP, o.y + o.h + GAP);
+  }
+  const near = (pos, cands) => {
+    let out = pos, d = snap + 1;
+    for (const c of cands) if (Math.abs(pos - c) < d) { d = Math.abs(pos - c); out = c; }
+    return out;
+  };
+  let { x, y, w, h } = r;
+  const ws = others.map((o) => o.w), hs = others.map((o) => o.h);
+  if (edges.includes("e")) w = near(x + w, [...xs, ...ws.map((v) => x + v)]) - x;
+  if (edges.includes("w")) { const nx = near(x, [...xs, ...ws.map((v) => x + w - v)]); w += x - nx; x = nx; }
+  if (edges.includes("s")) h = near(y + h, [...ys, ...hs.map((v) => y + v)]) - y;
+  if (edges.includes("n")) { const ny = near(y, [...ys, ...hs.map((v) => y + h - v)]); h += y - ny; y = ny; }
+  // Keep the size above the minimum without moving the edge that stays.
+  if (w < minW) { if (edges.includes("w")) x -= minW - w; w = minW; }
+  if (h < minH) { if (edges.includes("n")) y -= minH - h; h = minH; }
+  if (x < 0) { w += x; x = 0; }
+  if (y < 0) { h += y; y = 0; }
+  return { ...r, x, y, w, h };
+}
+
+/** Lines to draw where `r`'s edges meet another panel's edge or the board's. */
+export function guides(r, others, bounds) {
+  const out = [];
+  const add = (axis, at, a, b) => out.push({ axis, at, from: Math.min(a, b), to: Math.max(a, b) });
+  for (const o of others) {
+    for (const ex of [r.x, r.x + r.w]) for (const ox of [o.x, o.x + o.w]) {
+      if (ex === ox || Math.abs(ex - ox) === GAP) add("x", ex, Math.min(r.y, o.y), Math.max(r.y + r.h, o.y + o.h));
+    }
+    for (const ey of [r.y, r.y + r.h]) for (const oy of [o.y, o.y + o.h]) {
+      if (ey === oy || Math.abs(ey - oy) === GAP) add("y", ey, Math.min(r.x, o.x), Math.max(r.x + r.w, o.x + o.w));
+    }
+  }
+  if (bounds) {
+    if (r.x + r.w === bounds.w) add("x", bounds.w, r.y, r.y + r.h);
+    if (r.y + r.h === bounds.h) add("y", bounds.h, r.x, r.x + r.w);
+  }
+  const seen = new Set();
+  return out.filter((g) => { const k = `${g.axis}${g.at}`; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+/**
  * Push the panels that `moving` (its id in `rects`) overlaps sideways,
  * in a chain. Returns new rects (the input is not changed). A panel that
  * would go past the left edge goes to the right of the one pushing it.
  */
-export function pushApart(rects, movingId, bounds = null) {
+export function pushApart(rects, movingId, bounds = null, pinned = new Set()) {
   const out = Object.fromEntries(Object.entries(rects).map(([k, v]) => [k, { ...v }]));
   const queue = [movingId];
-  const fixed = new Set([movingId]);
+  // Pinned (locked) panels are never pushed.
+  const fixed = new Set([movingId, ...pinned]);
   let guard = 0;
   while (queue.length && guard++ < 500) {
     const aId = queue.shift();
@@ -64,10 +115,10 @@ export function pushApart(rects, movingId, bounds = null) {
 }
 
 /** Push apart everything that overlaps now (when overlapping is switched off). */
-export function settle(rects, bounds = null) {
+export function settle(rects, bounds = null, pinned = new Set()) {
   let out = rects;
   const ids = Object.keys(rects).sort((p, q) => rects[p].x - rects[q].x || rects[p].y - rects[q].y);
-  for (const id of ids) out = pushApart(out, id, bounds);
+  for (const id of ids) out = pushApart(out, id, bounds, pinned);
   return out;
 }
 

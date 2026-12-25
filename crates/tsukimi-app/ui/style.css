@@ -649,3 +649,29 @@ dialog::-webkit-scrollbar-track { margin: var(--r-l) 0; }
 .card-name { display: flex; min-width: 0; }
 .card-name .stem { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .card-name .ext { flex: none; }
+/* Locks: a closed padlock stays visible; the disabled close keeps its place. */
+.panel-close:disabled { opacity: .25 !important; cursor: default; }
+.panel.locked .panel-head, .card.locked { cursor: default; }
+.panel.locked .panel-grip { display: none; }
+.card .panel-lock { opacity: 0; } .card:hover .panel-lock, .card .panel-lock.on { opacity: 1; }
+.card.locked .panel-close { opacity: 0; }
+.panel-lock.nudge { animation: lock-nudge .45s ease; }
+@keyframes lock-nudge { 0%, 100% { transform: none; } 25% { transform: translateX(-2px); color: var(--accent); } 75% { transform: translateX(2px); color: var(--accent); } }
+.sub-cards { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; color: var(--muted); }
+.sub-cards .ti { width: 14px; height: 14px; }
+/* 重ねる: the box sits on the text's middle. */
+.sub-tools label.check { display: inline-flex; align-items: center; gap: 4px; }
+.sub-tools label.check input { margin: 0; }
+.zoom-badge { position: absolute; right: 10px; bottom: 10px; z-index: 5; padding: 3px 8px; border-radius: var(--r-s); background: var(--panel); border: 1px solid var(--border); font-size: var(--fs-cap); color: var(--muted); pointer-events: none; opacity: 0; transition: opacity .15s; }
+.zoom-badge.on { opacity: 1; }
+/* Resize from any side or corner; the corner grip stays as the visible hint. */
+.size-edge { position: absolute; z-index: 3; }
+.size-edge.n, .size-edge.s { left: 8px; right: 8px; height: 6px; cursor: ns-resize; }
+.size-edge.e, .size-edge.w { top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
+.size-edge.n { top: -3px; } .size-edge.s { bottom: -3px; } .size-edge.e { right: -3px; } .size-edge.w { left: -3px; }
+.size-edge.ne, .size-edge.nw, .size-edge.se, .size-edge.sw { width: 12px; height: 12px; }
+.size-edge.ne { top: -3px; right: -3px; cursor: nesw-resize; } .size-edge.sw { bottom: -3px; left: -3px; cursor: nesw-resize; }
+.size-edge.nw { top: -3px; left: -3px; cursor: nwse-resize; } .size-edge.se { bottom: -3px; right: -3px; cursor: nwse-resize; }
+.panel.locked .size-edge, .card.locked .size-edge { display: none; }
+.snap-guide { position: absolute; z-index: 9999; pointer-events: none; background: var(--accent); opacity: .7; }
+.snap-guide.x { width: 1px; } .snap-guide.y { height: 1px; }

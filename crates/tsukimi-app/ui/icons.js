@@ -62,6 +62,7 @@ const UI = {
   right: '<path d="M9.5 6l6 6-6 6"/>',
   history: '<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/><path d="M12 8v4.5l3 2"/>',
   lock: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
+  unlock: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 6.8-1.2"/>',
   board: '<rect x="3.5" y="4.5" width="8" height="7" rx="1.2"/><rect x="13.5" y="4.5" width="7" height="10" rx="1.2"/><rect x="3.5" y="14" width="8" height="5.5" rx="1.2"/>',
   tabs: '<path d="M3.5 19.5V7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v9.5z"/>',
 };

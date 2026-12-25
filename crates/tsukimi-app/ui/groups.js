@@ -10,7 +10,7 @@
 import { $, el, toast, showMenu, ask, settings, saveSettings, uid, editInPlace } from "./common.js";
 import { uiIcon, iconFor, folderIcon, IMAGE_EXTS, extOf } from "./icons.js";
 import { beginDrag, dropMode, modeLabel } from "./dnd.js";
-import { snapRect, pushApart, settle, freeSpot, keepInside, GAP, MIN_W, MIN_H } from "./board.js";
+import { snapRect, snapResize, guides, pushApart, settle, freeSpot, keepInside, overlaps, GAP, MIN_W, MIN_H } from "./board.js";
 
 const COLORS = ["#6aa9ff", "#f2b84b", "#5fcf8f", "#f27a9b", "#b48cf2", "#4fd0d0"];
 const COLOR_NAMES = ["青", "黄", "緑", "桃", "紫", "水色"];
@@ -81,11 +81,13 @@ export function subStrip(tabEl) {
   row.style.setProperty("--g", g.color);
   const saved = g.savedId && savedList().some((x) => x.id === g.savedId);
   row.replaceChildren(
-    el("div", { class: "sub-tabs" }, ...membersOf(g).map((t) => decorate(tabEl(t), t))),
+    el("div", { class: "sub-tabs" }, ...membersOf(g).map((t) => decorate(tabEl(t), t)),
+      // Cards live on the board; in the tabs view they are one button away.
+      g.mode !== "board" && g.cards.length ? el("button", { class: "sub-cards", title: "札", onclick: (ev) => cardsMenu(ev, g) }, uiIcon("board"), `札 ${g.cards.length}`) : null),
     el("div", { class: "sub-tools" },
       g.mode === "board" ? el("label", { class: "check", title: "オフにすると、動かした窓がぶつかった窓を押しのける" }, el("input", { type: "checkbox", checked: g.overlap, onchange: (ev) => {
         g.overlap = ev.target.checked;
-        if (!g.overlap) apply(g, settle(rectsOf(g), bounds()));
+        if (!g.overlap) apply(g, settle(rectsOf(g), bounds(), pinnedOf(g)));
         drawBoard(g);
       } }), "重ねる") : null,
       el("button", { title: g.mode === "board" ? "タブで表示" : "ボードで表示", onclick: () => setMode(g, g.mode === "board" ? "tabs" : "board") },
@@ -103,7 +105,8 @@ function decorate(e, t) {
 }
 
 function groupTab(g, on) {
-  const n = membersOf(g).length;
+  // Panels and cards both count.
+  const n = membersOf(g).length + g.cards.length;
   const e = el("div", { class: "tab group-tab" + (on ? " active" : ""), style: `--g:${g.color}`, dataset: { group: g.id }, title: g.name },
     uiIcon(g.mode === "board" ? "board" : "tabs"), el("span", { class: "title" }, g.name), el("span", { class: "gcount" }, String(n)));
   e.onmousedown = (ev) => {
@@ -220,6 +223,22 @@ export function refreshStills() {
 const scroller = () => $("board").querySelector(".board-scroll");
 function bounds() { const b = scroller(); return { w: b.clientWidth, h: b.clientHeight }; }
 
+/** Board items that are locked: they do not move, resize or get pushed. */
+function pinnedOf(g) {
+  const out = new Set();
+  for (const t of membersOf(g)) if (t.locked) out.add("t" + t.id);
+  for (const c of g.cards) if (c.locked) out.add(c.id);
+  return out;
+}
+function isPinned(g, key) { return pinnedOf(g).has(key); }
+
+/** A locked item that was pulled: its lock lights up for a moment. */
+function nudgeLock(node) {
+  const b = node.querySelector(".panel-lock");
+  if (!b) return;
+  b.classList.remove("nudge"); void b.offsetWidth; b.classList.add("nudge");
+}
+
 function rectsOf(g) {
   const out = {};
   for (const t of membersOf(g)) out["t" + t.id] = g.layout["t" + t.id];
@@ -280,11 +299,12 @@ function panel(g, t, active) {
   const head = el("div", { class: "panel-head" },
     iconFor({ kind: "dir", name: h.baseName(t.path) }),
     el("span", { class: "panel-title", title: t.path }, h.baseName(t.path) || t.path),
-    el("button", { class: "panel-lock" + (t.locked ? " on" : ""), title: t.locked ? "ロックを外す" : "ロック", onclick: () => { t.locked = !t.locked; h.renderAll(); } }, uiIcon("lock")),
-    t.locked ? null : el("button", { class: "panel-close", title: "閉じる", onclick: () => h.closeTab(t.id) }, uiIcon("close")));
+    // Open padlock when free, closed when locked; the close button keeps its place.
+    el("button", { class: "panel-lock" + (t.locked ? " on" : ""), title: t.locked ? "ロックを外す" : "ロック", onclick: () => { t.locked = !t.locked; h.renderAll(); } }, uiIcon(t.locked ? "lock" : "unlock")),
+    el("button", { class: "panel-close", title: t.locked ? "ロック中" : "閉じる", disabled: t.locked, onclick: () => h.closeTab(t.id) }, uiIcon("close")));
   const body = el("div", { class: "panel-body" }, active ? null : copyOf(t, r));
   const grip = el("div", { class: "panel-grip" });
-  const node = el("div", { class: "panel" + (active ? " active" : "") + (t.locked ? " locked" : ""), dataset: { key: k } }, head, body, grip);
+  const node = el("div", { class: "panel" + (active ? " active" : "") + (t.locked ? " locked" : ""), dataset: { key: k } }, head, body, grip, ...sizeEdges(g, k));
   place(node, r);
   node.addEventListener("pointerdown", (ev) => {
     r.z = g.z++;
@@ -292,7 +312,7 @@ function panel(g, t, active) {
     if (!active && !ev.target.closest("button")) h.activate(t.id);
   }, true);
   head.onpointerdown = (ev) => { if (!ev.target.closest("button")) moveStart(ev, g, k, node, "move"); };
-  grip.onpointerdown = (ev) => moveStart(ev, g, k, node, "size");
+  grip.onpointerdown = (ev) => moveStart(ev, g, k, node, "se");
   head.oncontextmenu = (ev) => { ev.preventDefault(); tabMenu(ev, t); };
   head.ondblclick = (ev) => { if (!ev.target.closest("button")) setMode(g, "tabs"); };
   return node;
@@ -339,16 +359,23 @@ function card(g, c) {
   const dot = name.lastIndexOf(".");
   const isFile = cardKind(c) === "file";
   const isImage = isFile && IMAGE_EXTS.has(extOf(name));
-  const node = el("div", { class: "card" + (isFile ? " file" : "") + (isImage ? " image" : ""), dataset: { key: c.id }, title: c.path },
+  const node = el("div", { class: "card" + (isFile ? " file" : "") + (isImage ? " image" : "") + (c.locked ? " locked" : ""), dataset: { key: c.id }, title: c.path },
     cardFace(c),
     // The extension stays visible when a long name is cut.
     isFile && dot > 0 ? el("span", { class: "card-name" }, el("span", { class: "stem" }, name.slice(0, dot)), el("span", { class: "ext" }, name.slice(dot)))
       : el("span", { class: "card-name" }, name),
-    el("button", { class: "panel-close", title: "はがす", onclick: (ev) => { ev.stopPropagation(); g.cards = g.cards.filter((x) => x !== c); delete g.layout[c.id]; drawBoard(g); } }, uiIcon("close")));
+    el("button", { class: "panel-lock" + (c.locked ? " on" : ""), title: c.locked ? "ロックを外す" : "ロック", onclick: (ev) => { ev.stopPropagation(); c.locked = !c.locked; drawBoard(g); h.renderAll(); } }, uiIcon(c.locked ? "lock" : "unlock")),
+    el("button", { class: "panel-close", title: c.locked ? "ロック中" : "はがす", disabled: !!c.locked, onclick: (ev) => { ev.stopPropagation(); g.cards = g.cards.filter((x) => x !== c); delete g.layout[c.id]; drawBoard(g); } }, uiIcon("close")));
   place(node, r);
+  node.append(...sizeEdges(g, c.id));
   node.onpointerdown = (ev) => { if (!ev.target.closest("button")) { r.z = g.z++; node.style.zIndex = r.z; moveStart(ev, g, c.id, node, "move"); } };
   node.ondblclick = () => openCard(g, c);
   return node;
+}
+
+function cardsMenu(ev, g) {
+  const r = ev.currentTarget.getBoundingClientRect();
+  showMenu(r.left, r.bottom + 4, g.cards.map((c) => ({ label: h.baseName(c.path) || c.path, action: () => openCard(g, c) })));
 }
 
 function openCard(g, c) {
@@ -377,31 +404,68 @@ export function pinCard(g, path, at, kind) {
   // Image cards are tall enough to show the picture.
   const img = cardKind(c) === "file" && IMAGE_EXTS.has(extOf(path));
   g.layout[id] = { x: Math.max(0, at.x - 80), y: Math.max(0, at.y - 22), w: img ? 200 : 170, h: img ? 120 : 44, z: g.z++ };
-  if (!g.overlap) apply(g, pushApart(rectsOf(g), id, bounds()));
+  if (!g.overlap) apply(g, pushApart(rectsOf(g), id, bounds(), pinnedOf(g)));
   drawBoard(g);
 }
 
 /** Drag a panel by its title (or its corner to resize). Shift: no snapping. Esc: put everything back. */
+/** Invisible strips on every side and corner that resize the panel or card. */
+function sizeEdges(g, key) {
+  return ["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((e) => {
+    const d = el("div", { class: "size-edge " + e });
+    d.onpointerdown = (ev) => { ev.stopPropagation(); moveStart(ev, g, key, d.parentElement, e); };
+    return d;
+  });
+}
+
+/** Thin lines where the panel being moved or resized lines up with another. */
+function drawGuides(lines) {
+  const canvas = $("board").querySelector(".board-canvas");
+  if (!canvas) return;
+  canvas.querySelectorAll(".snap-guide").forEach((n) => n.remove());
+  for (const l of lines) {
+    canvas.append(el("div", { class: "snap-guide " + l.axis, style: l.axis === "x"
+      ? `left:${l.at}px;top:${l.from}px;height:${l.to - l.from}px`
+      : `top:${l.at}px;left:${l.from}px;width:${l.to - l.from}px` }));
+  }
+}
+
 function moveStart(ev, g, key, node, kind) {
   if (ev.button !== 0) return;
   ev.preventDefault();
+  if (isPinned(g, key)) return nudgeLock(node);
+  const pinned = pinnedOf(g);
+  let last = { ...g.layout[key] };
   const start = { x: ev.clientX, y: ev.clientY };
   const before = structuredClone(g.layout);
   const r0 = { ...g.layout[key] };
   const nodes = () => Object.fromEntries([...$("board").querySelectorAll("[data-key]")].map((n) => [n.dataset.key, n]));
   const move = (e) => {
     const dx = e.clientX - start.x, dy = e.clientY - start.y;
-    let r = kind === "move" ? { ...r0, x: Math.max(0, r0.x + dx), y: Math.max(0, r0.y + dy) }
-      : { ...r0, w: Math.max(key.startsWith("c") ? 120 : MIN_W, r0.w + dx), h: Math.max(key.startsWith("c") ? 40 : MIN_H, r0.h + dy) };
+    const card = key.startsWith("c");
+    const minW = card ? 120 : MIN_W, minH = card ? 40 : MIN_H;
+    let r;
+    if (kind === "move") r = { ...r0, x: Math.max(0, r0.x + dx), y: Math.max(0, r0.y + dy) };
+    else {
+      // kind names the edges being dragged: "e", "sw", ...
+      r = { ...r0 };
+      if (kind.includes("e")) r.w = r0.w + dx;
+      if (kind.includes("s")) r.h = r0.h + dy;
+      if (kind.includes("w")) { r.x = r0.x + dx; r.w = r0.w - dx; }
+      if (kind.includes("n")) { r.y = r0.y + dy; r.h = r0.h - dy; }
+    }
     // Start each step from where the others were before the drag, so
     // panels that were pushed come back when the moved one goes back.
     const rects = structuredClone(Object.fromEntries(Object.entries(before).filter(([k]) => k in rectsOf(g))));
-    if (!e.shiftKey) {
-      const others = Object.entries(rects).filter(([k]) => k !== key).map(([, o]) => o);
-      if (kind === "move") r = snapRect(r, others, bounds());
-    }
+    const others = Object.entries(rects).filter(([k]) => k !== key).map(([, o]) => o);
+    if (kind === "move") { if (!e.shiftKey) r = snapRect(r, others, bounds()); }
+    else r = snapResize(r, kind, e.shiftKey ? [] : others, e.shiftKey ? { w: -1e9, h: -1e9 } : bounds(), e.shiftKey ? 0 : undefined, minW, minH);
+    drawGuides(e.shiftKey ? [] : guides(r, others, bounds()));
     rects[key] = { ...rects[key], ...r };
-    const out = g.overlap ? rects : pushApart(rects, key, bounds());
+    // A locked panel stops the one being moved when overlapping is off.
+    if (!g.overlap && [...pinned].some((k) => rects[k] && overlaps(rects[key], rects[k]))) rects[key] = { ...rects[key], ...last };
+    last = { x: rects[key].x, y: rects[key].y, w: rects[key].w, h: rects[key].h };
+    const out = g.overlap ? rects : pushApart(rects, key, bounds(), pinned);
     apply(g, out);
     const ns = nodes();
     for (const [k, rr] of Object.entries(out)) if (ns[k]) place(ns[k], g.layout[k]);
@@ -411,6 +475,7 @@ function moveStart(ev, g, key, node, kind) {
     removeEventListener("pointerup", up);
     removeEventListener("keydown", esc, true);
     if (!commit) g.layout = before;
+    drawGuides([]);
     drawBoard(g);
   };
   const up = () => end(true);
@@ -470,7 +535,7 @@ const savedList = () => (settings.savedGroups ??= []);
 
 function snapshotOf(g, id, name) {
   const tabs = membersOf(g).map((t) => ({ path: t.path, locked: !!t.locked, rect: g.layout["t" + t.id] ?? null, look: t.look ?? null }));
-  const cards = g.cards.map((c) => ({ path: c.path, kind: c.kind, rect: g.layout[c.id] ?? null }));
+  const cards = g.cards.map((c) => ({ path: c.path, kind: c.kind, locked: !!c.locked, rect: g.layout[c.id] ?? null }));
   return { id, name, color: g.color, mode: g.mode, overlap: g.overlap, tabs, cards, at: Date.now() };
 }
 
@@ -555,7 +620,7 @@ function openSnapshot(s, savedId, activate = true) {
   s.tabs.forEach((x, i) => { if (x.rect) g.layout["t" + made[i].id] = { ...x.rect, z: g.z++ }; });
   for (const c of s.cards ?? []) {
     const id = "c" + uid();
-    g.cards.push(c.kind ? { id, path: c.path, kind: c.kind } : { id, path: c.path });
+    g.cards.push({ id, path: c.path, ...(c.kind ? { kind: c.kind } : {}), ...(c.locked ? { locked: true } : {}) });
     g.layout[id] = { ...(c.rect ?? { x: GAP, y: GAP, w: 170, h: 44 }), z: g.z++ };
   }
   if (activate) h.activate(made[0].id);
@@ -599,7 +664,7 @@ export function renderSaved() {
     const name = el("span", { class: "place-name" }, s.name);
     const tw = el("span", { class: "twisty sub" }, uiIcon(s.open ? "down" : "right", "ti tw"));
     const b = el("button", { class: "place saved-group" + (openIds.has(s.id) ? " open" : ""), dataset: { saved: s.id }, style: `--g:${s.color ?? COLORS[0]}`, title: s.tabs.map((x) => x.path).join("\n") },
-      tw, uiIcon(s.mode === "board" ? "board" : "tabs"), name, el("span", { class: "gcount" }, String(s.tabs.length)));
+      tw, uiIcon(s.mode === "board" ? "board" : "tabs"), name, el("span", { class: "gcount" }, String(s.tabs.length + (s.cards?.length ?? 0))));
     tw.onclick = (ev) => { ev.stopPropagation(); s.open = !s.open; saveSettings(); renderSaved(); };
     b.onclick = (ev) => {
       if (ev.detail === 2) return editInPlace(b.querySelector(".place-name"), s.name, (n) => renameSaved(s, n));
@@ -612,6 +677,11 @@ export function renderSaved() {
       const f = el("button", { class: "place saved-item", title: x.path }, folderIcon(), " ", el("span", { class: "place-name" }, h.baseName(x.path) || x.path));
       f.onclick = () => h.navigate(x.path);
       f.onauxclick = (ev) => { if (ev.button === 1) h.newTab(x.path, false); };
+      return f;
+    }), ...(s.cards ?? []).map((c) => {
+      const isFile = cardKind(c) === "file";
+      const f = el("button", { class: "place saved-item", title: c.path }, isFile ? iconFor({ kind: "file", name: h.baseName(c.path) }) : folderIcon(), " ", el("span", { class: "place-name" }, h.baseName(c.path) || c.path));
+      f.onclick = () => (isFile ? h.openPath(c.path) : h.navigate(c.path));
       return f;
     })];
   })), folded ? null : el("button", { class: "add-row", onclick: createSavedGroup }, "＋ 新規グループを作成"));
