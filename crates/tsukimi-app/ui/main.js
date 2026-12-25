@@ -699,9 +699,11 @@ async function renameItems() {
   renameInList(t, items[0]);
 }
 
+const sameName = (a, b) => (IS_WINDOWS ? a.toLowerCase() === b.toLowerCase() : a === b);
+
 /** Types the new name over the item itself, in the list. */
 function renameInList(t, e) {
-  const at = t.path, parent = parentOf(e.path);
+  const at = t.path;
   const i = () => t.view.findIndex((x) => x.path === e.path);
   ensureVisible(t, Math.max(0, i()));
   renderRows();
@@ -723,11 +725,13 @@ function renameInList(t, e) {
         if (!isDenied(err)) return "変えられなかった: " + err;
         if (!(await retryElevated({ op: "rename", path: e.path, name }, "名前の変更"))) return "変えられなかった";
       }
-      const to = join(parent, name);
-      t.selected = new Set([to]);
-      await load(t, { keepSelection: true, quiet: true });
-      const k = t.view.findIndex((x) => x.path === to);
-      if (k >= 0) { t.cursor = k; t.anchor = k; renderRows(); }
+      let k = -1;
+      for (let tries = 0; tries < 10 && k < 0; tries++) {
+        if (tries) await new Promise((r) => setTimeout(r, 100));
+        await load(t, { keepSelection: true, quiet: true });
+        k = t.view.findIndex((x) => sameName(x.name, name));
+      }
+      if (k >= 0) { t.selected = new Set([t.view[k].path]); t.cursor = k; t.anchor = k; renderRows(); }
       refreshAll();
       return true;
     },
@@ -745,10 +749,17 @@ async function createInList(kind) {
   catch (err) {
     if (!(kind === "dir" && isDenied(err) && (await retryElevated({ op: "mkdir", dest: t.path, name }, "フォルダの作成")))) return toast("作れなかった: " + err);
   }
-  t.selected = new Set([path]);
-  await load(t, { keepSelection: true, quiet: true });
-  const k = t.view.findIndex((x) => x.path === path);
+  // Found by name: the folder's path as listed can be spelled another way
+  // than the one joined here (short 8.3 names, case). A load started by
+  // the folder watcher can overtake this one, so look again a few times.
+  let k = -1;
+  for (let tries = 0; tries < 10 && k < 0; tries++) {
+    if (tries) await new Promise((r) => setTimeout(r, 100));
+    await load(t, { keepSelection: true, quiet: true });
+    k = t.view.findIndex((x) => sameName(x.name, name));
+  }
   if (k < 0) return refreshAll();
+  t.selected = new Set([t.view[k].path]);
   t.cursor = k; t.anchor = k;
   renameInList(t, t.view[k]);
 }
