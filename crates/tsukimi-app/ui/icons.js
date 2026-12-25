@@ -64,6 +64,7 @@ const UI = {
   lock: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
   unlock: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 6.8-1.2"/>',
   board: '<rect x="3.5" y="4.5" width="8" height="7" rx="1.2"/><rect x="13.5" y="4.5" width="7" height="10" rx="1.2"/><rect x="3.5" y="14" width="8" height="5.5" rx="1.2"/>',
+  filter: '<path d="M4 5.5h16l-6 7.5v5l-4 1.5v-6.5z"/>',
   trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>',
   move: '<path d="M4 12h13M13 7l5 5-5 5"/><path d="M20.5 5v14"/>',
   copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>',

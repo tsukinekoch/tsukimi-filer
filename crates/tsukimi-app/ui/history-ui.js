@@ -174,9 +174,54 @@ async function blocker(c) {
   return bad < 0 ? null : checks[bad][2];
 }
 
-export async function openHistory({ onChange, navigate }) {
+const KINDS = [["move", "移動"], ["copy", "コピー"], ["rename", "名前の変更"], ["trash", "ゴミ箱"], ["create", "作成"], ["delete", "削除"]];
+function kindOf(op) {
+  switch (op.type) {
+    case "move": return isRename(op) ? "rename" : "move";
+    case "rename_batch": return "rename";
+    case "copy": return "copy";
+    case "transfer": return op.mode === "copy" ? "copy" : "move";
+    case "trash": case "restore": return "trash";
+    case "delete": case "recycle": return "delete";
+    default: return "create";
+  }
+}
+const PERIODS = [["today", "今日"], ["yesterday", "昨日"], ["7", "7日以内"], ["30", "30日以内"]];
+function periodRange(p) {
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const day = 86400000;
+  switch (p.kind) {
+    case "today": return [start.getTime(), Infinity];
+    case "yesterday": return [start.getTime() - day, start.getTime()];
+    case "7": return [start.getTime() - 6 * day, Infinity];
+    case "30": return [start.getTime() - 29 * day, Infinity];
+    default: return [p.from ? new Date(p.from + "T00:00").getTime() : 0, p.to ? new Date(p.to + "T00:00").getTime() + day : Infinity];
+  }
+}
+const whoKey = (a) => (isAgent(a) ? "ai:" + agentName(a) : "me");
+const norm = (p) => String(p).replaceAll("\\", "/").toLowerCase();
+
+/** Filters, all applied together. Nothing is set when the screen opens. */
+function emptyFilter() { return { q: "", period: null, kinds: new Set(), who: new Set(), state: null, folder: null }; }
+
+function matches(c, f) {
+  if (f.kinds.size && !f.kinds.has(kindOf(c.op))) return false;
+  if (f.who.size && !f.who.has(whoKey(c.actor))) return false;
+  if (f.state && (f.state === "undone") !== c.undone) return false;
+  if (f.period) { const [a, b] = periodRange(f.period); if (!c.events.some((e) => e.at_unix_ms >= a && e.at_unix_ms < b)) return false; }
+  if (f.q || f.folder) {
+    const paths = itemsOf(c.op).flatMap((x) => [x.from, x.to]).filter((p) => p && !p.startsWith("Tsukimi")).map(norm);
+    if (f.folder) { const dir = norm(f.folder).replace(/\/$/, "") + "/"; if (!paths.some((p) => p.startsWith(dir) || p + "/" === dir)) return false; }
+    if (f.q) { const q = f.q.toLowerCase(); if (!paths.some((p) => p.includes(q)) && !describe(c.op).toLowerCase().includes(q)) return false; }
+  }
+  return true;
+}
+
+export async function openHistory({ onChange, navigate, folder = null }) {
   const { d, body, tools } = dialog("history", "履歴", "history");
-  let list = [], picked = null, who = "all";
+  let list = [], picked = null, chains = [], shownMax = 300;
+  const f = emptyFilter();
+  f.folder = folder;
   const run = async (c) => {
     try {
       if (c.undone) { await invoke("redo_entry", { id: c.redoFrom.id }); toast("もう一度行った"); }
@@ -231,8 +276,8 @@ export async function openHistory({ onChange, navigate }) {
   };
 
   const render = () => {
-    const all = chainsOf(list);
-    const shown = all.filter((c) => who === "all" || (who === "ai") === isAgent(c.actor));
+    const shownAll = chains.filter((c) => matches(c, f));
+    const shown = shownAll.slice(0, shownMax);
     if (picked && !shown.some((c) => c.id === picked)) picked = null;
     const rows = [];
     let day = null;
@@ -254,15 +299,85 @@ export async function openHistory({ onChange, navigate }) {
         } }, action) : el("span", { class: "h-btn-space" }));
       rows.push(row);
     }
-    const listEl = el("div", { class: "h-list" }, ...(rows.length ? rows : [el("p", { class: "ld-empty" }, who === "ai" ? "AI の操作はまだない" : "まだ何もしていない")]));
+    if (shownAll.length > shown.length) rows.push(el("button", { class: "h-more", onclick: () => { shownMax += 300; render(); } }, `さらに表示（残り ${shownAll.length - shown.length} 件）`));
+    const filtered = activeChips().length > 0;
+    const empty = filtered
+      ? el("div", { class: "ld-empty" }, el("p", {}, "条件に合う操作がない"), el("button", { onclick: () => { Object.assign(f, emptyFilter()); render(); } }, "条件をすべて外す"))
+      : el("p", { class: "ld-empty" }, "まだ何もしていない");
+    const listEl = el("div", { class: "h-list" }, ...(rows.length ? rows : [empty]));
     const c = shown.find((x) => x.id === picked);
-    body.replaceChildren(el("div", { class: "h-split" + (c ? " with-detail" : "") }, listEl, c ? detail(c) : null));
-    tools.replaceChildren(el("div", { class: "seg" }, ...[["all", "すべて"], ["me", "自分"], ["ai", "AI"]].map(([k, label]) =>
-      el("button", { class: who === k ? "on" : "", onclick: () => { who = k; render(); } }, label))));
+    const chips = activeChips();
+    body.replaceChildren(...[
+      chips.length ? el("div", { class: "h-chips" }, ...chips.map(([label, off]) => el("span", { class: "h-chip" }, label,
+        el("button", { title: "外す", onclick: () => { off(); render(); } }, uiIcon("close")))),
+        chips.length > 1 ? el("button", { class: "h-clear", onclick: () => { Object.assign(f, emptyFilter()); render(); } }, "すべて外す") : null) : null,
+      el("div", { class: "h-split" + (c ? " with-detail" : "") }, listEl, c ? detail(c) : null)].filter(Boolean));
+    if (!tools.firstChild) {
+      const q = el("input", { class: "h-q", type: "search", placeholder: "ファイル名・場所で探す", spellcheck: "false" });
+      q.oninput = () => { f.q = q.value.trim(); render(); };
+      tools.replaceChildren(q, el("button", { class: "h-filter-btn", onclick: (ev) => filterPanel(ev.currentTarget) }, uiIcon("filter"), "絞り込み"));
+    }
+    tools.querySelector(".h-q").value = f.q;
+    tools.querySelector(".h-filter-btn").classList.toggle("on", chips.some((x) => x[2] !== "q"));
+  };
+  /** The conditions in force, as [label, remove, kind]. */
+  const activeChips = () => {
+    const out = [];
+    if (f.q) out.push([`「${f.q}」`, () => { f.q = ""; }, "q"]);
+    if (f.folder) out.push([`場所: ${base(f.folder)}`, () => { f.folder = null; }]);
+    if (f.period) {
+      const p = PERIODS.find(([k]) => k === f.period.kind);
+      out.push([p ? p[1] : `${f.period.from ?? ""}〜${f.period.to ?? ""}`, () => { f.period = null; }]);
+    }
+    for (const k of f.kinds) out.push([KINDS.find((x) => x[0] === k)[1], () => f.kinds.delete(k)]);
+    for (const w of f.who) out.push([w === "me" ? "自分" : `AI（${w.slice(3)}）`, () => f.who.delete(w)]);
+    if (f.state) out.push([f.state === "undone" ? "戻し済み" : "実行済み", () => { f.state = null; }]);
+    return out;
+  };
+  /** A small panel under the button: period, kind, who, state. */
+  const filterPanel = (anchor) => {
+    d.querySelector(".h-panel")?.remove();
+    const agents = [...new Set(chains.filter((c) => isAgent(c.actor)).map((c) => agentName(c.actor)))].sort();
+    const check = (label, on, set) => {
+      const i = el("input", { type: "checkbox" }); i.checked = on;
+      i.onchange = () => { set(i.checked); render(); };
+      return el("label", { class: "h-opt" }, i, label);
+    };
+    const radio = (name, label, on, set) => {
+      const i = el("input", { type: "radio", name }); i.checked = on;
+      i.onchange = () => { set(); render(); };
+      return el("label", { class: "h-opt" }, i, label);
+    };
+    const from = el("input", { type: "date", value: f.period?.kind === "range" ? f.period.from ?? "" : "" });
+    const to = el("input", { type: "date", value: f.period?.kind === "range" ? f.period.to ?? "" : "" });
+    const range = () => { f.period = from.value || to.value ? { kind: "range", from: from.value || null, to: to.value || null } : null; render(); };
+    from.onchange = range; to.onchange = range;
+    const toggle = (set, k) => (on) => (on ? set.add(k) : set.delete(k));
+    const panel = el("div", { class: "h-panel" },
+      el("div", { class: "h-sec" }, el("h3", {}, "期間"),
+        radio("hp", "すべて", !f.period, () => { f.period = null; }),
+        ...PERIODS.map(([k, label]) => radio("hp", label, f.period?.kind === k, () => { f.period = { kind: k }; })),
+        el("div", { class: "h-range" }, from, "〜", to)),
+      el("div", { class: "h-sec" }, el("h3", {}, "種類"), ...KINDS.map(([k, label]) => check(label, f.kinds.has(k), toggle(f.kinds, k)))),
+      el("div", { class: "h-sec" }, el("h3", {}, "操作した人"),
+        check("自分", f.who.has("me"), toggle(f.who, "me")),
+        ...agents.map((a) => check(`AI（${a}）`, f.who.has("ai:" + a), toggle(f.who, "ai:" + a)))),
+      el("div", { class: "h-sec" }, el("h3", {}, "状態"),
+        radio("hs", "すべて", !f.state, () => { f.state = null; }),
+        radio("hs", "実行済み", f.state === "done", () => { f.state = "done"; }),
+        radio("hs", "戻し済み", f.state === "undone", () => { f.state = "undone"; })));
+    const r0 = anchor.getBoundingClientRect(), rd = d.getBoundingClientRect();
+    panel.style.top = r0.bottom - rd.top + 6 + "px";
+    panel.style.right = rd.right - r0.right + "px";
+    d.append(panel);
+    const away = (ev) => { if (!ev.target.closest(".h-panel, .h-filter-btn")) { panel.remove(); d.removeEventListener("pointerdown", away); } };
+    d.addEventListener("pointerdown", away);
   };
   const refresh = async () => {
-    try { list = await invoke("history", { limit: 500 }); }
+    // The whole journal, so filters reach old changes too.
+    try { list = await invoke("history", { limit: 1000000 }); }
     catch (e) { body.replaceChildren(el("p", {}, "読めなかった: " + e)); return; }
+    chains = chainsOf(list);
     render();
   };
   d.showModal();
