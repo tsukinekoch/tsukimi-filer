@@ -196,9 +196,10 @@ export function syncBoard() {
     return;
   }
   if (!board) {
-    board = el("section", { id: "board" }, el("div", { class: "board-scroll" }, el("div", { class: "board-canvas" })), el("div", { class: "board-park", hidden: true }));
+    board = el("section", { id: "board" }, el("div", { class: "board-scroll" }, el("div", { class: "board-canvas" })), el("div", { class: "board-map", hidden: true }), el("div", { class: "board-park", hidden: true }));
     board.oncontextmenu = (ev) => { if (ev.target.classList.contains("board-scroll") || ev.target.classList.contains("board-canvas")) { ev.preventDefault(); boardMenu(ev, boardGroup()); } };
     main.insertBefore(board, $("view"));
+    initMap();
   }
   board.hidden = false;
   fitInside(g);
@@ -221,6 +222,74 @@ export function refreshStills() {
 }
 
 const scroller = () => $("board").querySelector(".board-scroll");
+
+// ---- Overview map: where every panel is when the board is bigger than the view.
+
+const MAP_W = 180, MAP_H = 120;
+let mapFrame = 0, mapMoving = false;
+function mapLater() { if (!mapFrame) mapFrame = requestAnimationFrame(() => { mapFrame = 0; drawMap(); }); }
+
+function drawMap() {
+  const map = $("board")?.querySelector(".board-map");
+  const g = boardGroup();
+  if (!map) return;
+  const sc = scroller();
+  const all = g ? Object.entries(rectsOf(g)).filter(([, r]) => r) : [];
+  const W = Math.max(sc.scrollWidth, ...all.map(([, r]) => r.x + r.w));
+  const H = Math.max(sc.scrollHeight, ...all.map(([, r]) => r.y + r.h));
+  const bigger = W > sc.clientWidth + 1 || H > sc.clientHeight + 1;
+  if (!g || settings.view.boardMap === false || (!bigger && !mapMoving)) { map.hidden = true; return; }
+  map.hidden = false;
+  const k = Math.min(MAP_W / W, MAP_H / H);
+  map.style.width = Math.round(W * k) + "px";
+  map.style.height = Math.round(H * k) + "px";
+  const box = (r, cls, title) => el("div", { class: cls, title, style: `left:${r.x * k}px;top:${r.y * k}px;width:${Math.max(2, r.w * k)}px;height:${Math.max(2, r.h * k)}px` });
+  const active = h.tab();
+  const items = all.map(([key, r]) => {
+    const t = key.startsWith("t") ? membersOf(g).find((x) => "t" + x.id === key) : null;
+    const c = t ? null : g.cards.find((x) => x.id === key);
+    const b = box(r, "map-item" + (c ? " card" : "") + (t && t === active ? " active" : ""), h.baseName((t ?? c)?.path ?? "") || (t ?? c)?.path);
+    b.dataset.key = key;
+    return b;
+  });
+  const view = box({ x: sc.scrollLeft, y: sc.scrollTop, w: sc.clientWidth, h: sc.clientHeight }, "map-view");
+  map.replaceChildren(...items, view);
+  map.dataset.k = k;
+}
+
+/** Press or drag on the map to look there; pressing a panel also selects it. */
+function initMap() {
+  const map = $("board").querySelector(".board-map");
+  const sc = scroller();
+  sc.addEventListener("scroll", mapLater, { passive: true });
+  addEventListener("resize", mapLater);
+  map.onpointerdown = (ev) => {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    const g = boardGroup();
+    const hit = ev.target.closest(".map-item");
+    const k = Number(map.dataset.k) || 1;
+    const look = (e) => {
+      const b = map.getBoundingClientRect();
+      sc.scrollLeft = (e.clientX - b.left) / k - sc.clientWidth / 2;
+      sc.scrollTop = (e.clientY - b.top) / k - sc.clientHeight / 2;
+    };
+    if (hit && g) {
+      const r = rectsOf(g)[hit.dataset.key];
+      if (r) {
+        // Bring the whole panel into view when it fits, else its top-left.
+        sc.scrollLeft = r.w <= sc.clientWidth ? r.x + r.w / 2 - sc.clientWidth / 2 : r.x - GAP;
+        sc.scrollTop = r.h <= sc.clientHeight ? r.y + r.h / 2 - sc.clientHeight / 2 : r.y - GAP;
+      }
+      if (hit.dataset.key.startsWith("t")) h.activate(Number(hit.dataset.key.slice(1)));
+      return;
+    }
+    look(ev);
+    const up = () => { removeEventListener("pointermove", look); removeEventListener("pointerup", up); };
+    addEventListener("pointermove", look);
+    addEventListener("pointerup", up);
+  };
+}
 function bounds() { const b = scroller(); return { w: b.clientWidth, h: b.clientHeight }; }
 
 /** Board items that are locked: they do not move, resize or get pushed. */
@@ -276,6 +345,7 @@ function drawBoard(g) {
   const all = Object.values(rectsOf(g)).filter(Boolean);
   canvas.style.width = Math.max(...all.map((r) => r.x + r.w + GAP), 0) + "px";
   canvas.style.height = Math.max(...all.map((r) => r.y + r.h + GAP), 0) + "px";
+  mapLater();
   if (active && groupOf(active) === g) {
     const body = canvas.querySelector(`.panel[data-key="t${active.id}"] .panel-body`);
     if (body && $("view").parentElement !== body) {
@@ -469,6 +539,7 @@ function moveStart(ev, g, key, node, kind) {
     apply(g, out);
     const ns = nodes();
     for (const [k, rr] of Object.entries(out)) if (ns[k]) place(ns[k], g.layout[k]);
+    mapMoving = true; mapLater();
   };
   const end = (commit) => {
     removeEventListener("pointermove", move);
@@ -476,6 +547,7 @@ function moveStart(ev, g, key, node, kind) {
     removeEventListener("keydown", esc, true);
     if (!commit) g.layout = before;
     drawGuides([]);
+    mapMoving = false;
     drawBoard(g);
   };
   const up = () => end(true);
