@@ -105,8 +105,15 @@ button:disabled { opacity: .35; cursor: default; background: transparent; }
 #crumbs button.drop-into { outline: 2px solid var(--accent); }
 
 #main { display: grid; grid-template-columns: var(--sw, 220px) minmax(0, 1fr); min-height: 0; position: relative; }
-.sb-grip { position: absolute; top: 0; bottom: 0; left: calc(var(--sw, 220px) - 3px); width: 6px; cursor: col-resize; z-index: 3; }
-.sb-grip:hover, .sb-grip.on { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+/* The edge is one tall button (press: open or close, drag: width). It is
+   wider than its line, mostly over the list's margin, off the scrollbar. */
+.sb-grip { position: absolute; top: 0; bottom: 0; left: calc(var(--sw, 220px) - 3px); width: 11px; cursor: col-resize; z-index: 3; }
+.sb-grip::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 6px; transition: background .12s; }
+.sb-grip:hover::before, .sb-grip.on::before { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.sb-chev { position: absolute; left: -7px; top: 50%; width: 20px; height: 28px; margin-top: -14px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--panel); color: var(--text); opacity: 0; pointer-events: none; transition: opacity .12s; }
+.sb-chev .ti { width: 12px; height: 12px; }
+.sb-grip:hover .sb-chev { opacity: 1; }
+.sb-grip.on .sb-chev { opacity: 0; }
 #sidebar { background: var(--panel2-bg); padding: 8px 6px; overflow-y: auto; border-right: 1px solid var(--border); }
 #sidebar .place { display: block; width: 100%; text-align: left; padding: 0 10px 0 16px; height: 30px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #sidebar .place, #sidebar .place:hover { border-radius: 0; }
@@ -897,17 +904,13 @@ dialog.tour { width: min(460px, 92vw); }
 #viewbtn, #searchbox, #undo, #theme { margin-left: 8px; }
 /* Sidebar open / close: a small button on the edge, shown on hover; when
    closed, a thin rail on the left keeps it in view. */
-.sb-toggle { position: absolute; z-index: 4; top: 50%; left: calc(var(--sw, 220px) - 9px); width: 18px; height: 36px; margin-top: -18px; padding: 0; display: grid; place-items: center; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--panel); color: var(--muted); opacity: 0; transition: opacity .12s; }
-.sb-toggle .ti { width: 12px; height: 12px; }
-.sb-grip:hover + .sb-toggle, .sb-toggle:hover, .sb-toggle:focus-visible, .sb-grip.on + .sb-toggle { opacity: 1; }
-.sb-toggle:hover { color: var(--text); background: var(--hover); }
 #main.sb-hidden #sidebar { display: none; }
-#main.sb-hidden .sb-grip { display: none; }
-#main.sb-hidden .sb-toggle { left: 0; width: 14px; height: 48px; margin-top: -24px; border-left: 0; border-radius: 0 var(--r-m) var(--r-m) 0; opacity: .7; }
-#main.sb-hidden .sb-toggle:hover, #main.sb-hidden .sb-toggle.drop-into { opacity: 1; }
+#main.sb-hidden .sb-grip { left: 0; width: 14px; cursor: pointer; }
+#main.sb-hidden .sb-grip::before { width: 14px; }
+#main.sb-hidden .sb-chev { left: 0; width: 14px; border-left: 0; border-radius: 0 var(--r-m) var(--r-m) 0; }
+#main.sb-hidden .sb-grip.drop-into::before { background: color-mix(in srgb, var(--accent) 35%, transparent); }
 #main.sb-hidden::before { content: ""; grid-column: 1; grid-row: 1; background: var(--panel2-bg); border-right: 1px solid var(--border); }
 #main.sb-closing #sidebar { opacity: .45; }
-@media (prefers-reduced-motion: reduce) { .sb-toggle { transition: none; } }
 #main.sb-hidden > #view { grid-column: 2; grid-row: 1; }
 #main.sb-hidden > #preview { grid-column: 3; grid-row: 1; }
 /* 表示 and 元に戻す: the button's own icon plus a small chevron for its menu. */

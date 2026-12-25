@@ -54,8 +54,8 @@ function applySidebar() {
   const hidden = !!settings.view.sidebarHidden && !tempOpen;
   main.classList.toggle("sb-hidden", hidden);
   main.style.setProperty("--sw", (hidden ? 14 : settings.view.sidebarW ?? 220) + "px");
-  const b = main.querySelector(".sb-toggle");
-  if (b) { b.title = hidden ? "サイドバーを開く (Ctrl+B)" : "サイドバーを閉じる (Ctrl+B)"; b.setAttribute("aria-label", hidden ? "サイドバーを開く" : "サイドバーを閉じる"); b.replaceChildren(uiIcon(hidden ? "right" : "left")); }
+  const g = main.querySelector(".sb-grip");
+  if (g) { g.title = hidden ? "サイドバーを開く (Ctrl+B)" : "サイドバーを閉じる (Ctrl+B)"; g.setAttribute("aria-label", hidden ? "サイドバーを開く" : "サイドバーを閉じる"); g.firstChild.replaceChildren(uiIcon(hidden ? "right" : "left")); }
   dispatchEvent(new Event("resize"));
 }
 
@@ -72,18 +72,23 @@ export function toggleSidebar(open = !!settings.view.sidebarHidden) {
 function initResize() {
   const main = $("main");
   const set = (w) => { settings.view.sidebarW = w; main.style.setProperty("--sw", w + "px"); };
-  const grip = el("div", { class: "sb-grip" });
-  const toggle = el("button", { class: "sb-toggle", onclick: () => toggleSidebar() });
-  toggle.onpointerdown = (ev) => ev.stopPropagation();
-  main.append(grip, toggle);
+  // The whole edge is one tall button: a press opens or closes, a drag
+  // (more than a few pixels) sets the width. The arrow follows the pointer.
+  const chev = el("span", { class: "sb-chev" });
+  const grip = el("div", { class: "sb-grip", role: "button" }, chev);
+  grip.addEventListener("pointermove", (e) => { chev.style.top = (e.clientY - grip.getBoundingClientRect().top) + "px"; });
+  main.append(grip);
   applySidebar();
   grip.addEventListener("pointerdown", (ev) => {
-    if (settings.view.sidebarHidden) return;
+    if (ev.button !== 0) return;
     ev.preventDefault();
+    if (settings.view.sidebarHidden) { toggleSidebar(true); return; }
     const startX = ev.clientX, startW = settings.view.sidebarW ?? 220;
     grip.classList.add("on");
-    let closing = false;
+    let closing = false, dragged = false;
     const move = (e) => {
+      if (!dragged && Math.abs(e.clientX - startX) < 4) return;
+      dragged = true;
       const w = Math.round(startW + e.clientX - startX);
       closing = w < SB_MIN - 40;
       main.classList.toggle("sb-closing", closing);
@@ -93,13 +98,12 @@ function initResize() {
       grip.classList.remove("on");
       main.classList.remove("sb-closing");
       removeEventListener("pointermove", move); removeEventListener("pointerup", up);
-      if (closing) { set(startW); toggleSidebar(false); return; }
+      if (!dragged || closing) { set(startW); toggleSidebar(false); return; }
       saveSettings(); dispatchEvent(new Event("resize"));
     };
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
   });
-  grip.addEventListener("dblclick", () => { set(220); saveSettings(); dispatchEvent(new Event("resize")); });
   // Files dragged to the closed sidebar's rail: wait a moment and it opens
   // until the drag ends.
   addEventListener("tsukimi-dragend", () => { if (tempOpen) { tempOpen = false; applySidebar(); } });
@@ -109,7 +113,7 @@ registerDropZone((pt, payload) => {
   if (!settings.view.sidebarHidden || tempOpen || payload.kind !== "files") return null;
   const r = $("main").getBoundingClientRect();
   if (pt.x > r.left + 16 || pt.y < r.top || pt.y > r.bottom) return null;
-  const rail = $("main").querySelector(".sb-toggle");
+  const rail = $("main").querySelector(".sb-grip");
   return { el: rail, cls: "drop-into", label: "", hover: () => springOpen("sb-rail", () => { tempOpen = true; applySidebar(); }, 500), drop: () => {} };
 });
 
