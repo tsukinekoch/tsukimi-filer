@@ -59,9 +59,43 @@ pub struct Progress {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct Side {
+    pub dir: bool,
+    /// Files only (a folder's size is not counted here).
+    pub size: Option<u64>,
+    pub modified_unix_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Clash {
+    pub name: String,
+    /// What is being brought in.
+    pub incoming: Side,
+    /// What is already there.
+    pub existing: Side,
+}
+
+impl Side {
+    pub(crate) fn of(path: &Path) -> Side {
+        let meta = path.symlink_metadata().ok();
+        let dir = meta.as_ref().is_some_and(|m| m.is_dir());
+        Side {
+            dir,
+            size: meta.as_ref().filter(|_| !dir).map(|m| m.len()),
+            modified_unix_ms: meta
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct Plan {
     /// Names (in the destination) that already exist.
     pub conflicts: Vec<String>,
+    /// The same, with both sides' size and date, so a person can compare.
+    pub clashes: Vec<Clash>,
     pub total_bytes: u64,
     pub total_files: u64,
 }

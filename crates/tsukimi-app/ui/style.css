@@ -396,12 +396,18 @@ dialog select { height: 28px; color: var(--text); background: var(--bg); border:
 .job.cancelled .bar > div, .job.failed .bar > div { background: var(--muted); }
 .job-meta, .job-current { font-size: var(--fs-cap); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row.cut, .tile.cut { opacity: .45; }
-#conflict { width: min(520px, 92vw); }
+#conflict { width: min(720px, 94vw); }
 #conflict h2 { margin: 0 0 10px; font-size: var(--fs-title); }
 #cf-list { max-height: 180px; overflow: auto; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--r-m); font-size: var(--fs-body); margin-bottom: 10px; }
-#cf-list .more { color: var(--muted); }
-.cf-template { display: grid !important; grid-template-columns: auto 1fr; gap: 8px; align-items: center; }
-.cf-help { font-size: var(--fs-cap); color: var(--muted); margin-top: 6px; }
+/* Name | incoming (size, date) | existing (size, date), in fixed columns; the newer or larger side in the accent colour. */
+.cf-row { display: grid; grid-template-columns: minmax(0, 1fr) 190px 190px; gap: 10px; align-items: center; height: 24px; }
+.cf-head { color: var(--muted); font-size: var(--fs-cap); height: 20px; }
+.cf-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-side { display: grid; grid-template-columns: 64px 1fr; gap: 6px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.cf-head .cf-side { display: block; }
+.cf-side .cf-size { text-align: right; }
+.cf-side .more { color: var(--accent); font-weight: 600; }
+#cf-list .cf-rest { color: var(--muted); }
 #conflict menu button { border: 1px solid var(--border); padding: 0 12px; }
 button.primary, dialog button.primary, .ld-body button.primary, .sys-row button.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
 button.primary:hover { background: color-mix(in srgb, var(--accent) 85%, var(--text)); }

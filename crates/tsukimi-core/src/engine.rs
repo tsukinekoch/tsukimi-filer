@@ -326,18 +326,24 @@ impl Engine {
     pub fn plan_transfer(&self, sources: &[PathBuf], dest_dir: &Path) -> Result<Plan> {
         let dest = self.scope.existing(dest_dir)?;
         let mut conflicts = Vec::new();
+        let mut clashes = Vec::new();
         let mut resolved = Vec::new();
         for src in sources {
             let src = self.scope.existing(src)?;
             if let Some(name) = src.file_name() {
                 if src.parent() != Some(dest.as_path()) && dest.join(name).symlink_metadata().is_ok() {
                     conflicts.push(name.to_string_lossy().into_owned());
+                    clashes.push(crate::transfer::Clash {
+                        name: name.to_string_lossy().into_owned(),
+                        incoming: crate::transfer::Side::of(&src),
+                        existing: crate::transfer::Side::of(&dest.join(name)),
+                    });
                 }
             }
             resolved.push(src);
         }
         let (total_bytes, total_files) = measure(&resolved, &AtomicBool::new(false));
-        Ok(Plan { conflicts, total_bytes, total_files })
+        Ok(Plan { conflicts, clashes, total_bytes, total_files })
     }
 
     /// Copy or move `sources` into `dest_dir`. Runs without holding the

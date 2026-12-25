@@ -2,7 +2,7 @@
 // and cancel. All disk work happens in background jobs; this file only
 // starts them and draws their progress.
 
-import { $, el, invoke, settings, saveSettings, toast, fmtSize, baseName, parentOf, isVirtual } from "./common.js";
+import { $, el, invoke, settings, toast, fmtSize, fmtDate, baseName, parentOf, isVirtual } from "./common.js";
 import { isDenied, retryElevated } from "./elevate.js";
 import { uiIcon } from "./icons.js";
 
@@ -65,7 +65,7 @@ export async function transfer(sources, dest, mode) {
   catch (e) { toast("始められなかった: " + e); return false; }
   let conflict = { type: "keep_both", template: settings.transfer?.duplicateTemplate || DEFAULT_DUP };
   if (plan.conflicts.length) {
-    conflict = await askConflict(plan.conflicts, dest);
+    conflict = await askConflict(plan.clashes ?? plan.conflicts.map((name) => ({ name })), dest);
     if (!conflict) return false;
   }
   const id = await invoke("start_transfer", { sources, dest, mode, conflict });
@@ -73,16 +73,23 @@ export async function transfer(sources, dest, mode) {
   return true;
 }
 
-function askConflict(names, dest) {
+// One side of a clash: size and date, the newer / larger one marked.
+function sideCells(a, b) {
+  const size = a?.dir ? "フォルダ" : a?.size != null ? fmtSize(a.size) : "";
+  const big = !a?.dir && a?.size != null && b?.size != null && a.size > b.size;
+  const newer = a?.modified_unix_ms != null && b?.modified_unix_ms != null && a.modified_unix_ms > b.modified_unix_ms;
+  return [el("span", { class: "cf-size" + (big ? " more" : "") }, size),
+    el("span", { class: "cf-date" + (newer ? " more" : "") }, a?.modified_unix_ms != null ? fmtDate(a.modified_unix_ms) : "")];
+}
+
+function askConflict(clashes, dest) {
+  const names = clashes.map((c) => c.name);
   return new Promise((resolve) => {
     let d = $("conflict");
     if (!d) {
       d = el("dialog", { id: "conflict" }, el("form", { method: "dialog" },
         el("h2", { id: "cf-title" }),
         el("div", { id: "cf-list" }),
-        el("label", { class: "cf-template" }, "両方残すときの名前 ",
-          el("input", { id: "cf-template", spellcheck: "false", autocomplete: "off" })),
-        el("div", { class: "cf-help" }, "{name} 元の名前、{n} 番号（拡張子はそのまま）"),
         el("menu", {},
           el("button", { value: "cancel" }, "キャンセル"),
           el("button", { value: "skip" }, "スキップ"),
@@ -91,23 +98,20 @@ function askConflict(names, dest) {
       document.body.append(d);
     }
     $("cf-title").textContent = `「${baseName(dest)}」に同じ名前が ${names.length} 個ある`;
-    $("cf-list").replaceChildren(...names.slice(0, 8).map((n) => el("div", {}, n)),
-      ...(names.length > 8 ? [el("div", { class: "more" }, `ほか ${names.length - 8} 個`)] : []));
-    $("cf-template").value = settings.transfer?.duplicateTemplate || DEFAULT_DUP;
+    $("cf-list").replaceChildren(
+      el("div", { class: "cf-row cf-head" }, el("span"), el("span", { class: "cf-side" }, "入れるもの"), el("span", { class: "cf-side" }, "今あるもの")),
+      ...clashes.slice(0, 50).map((c) => el("div", { class: "cf-row" },
+        el("span", { class: "cf-name", title: c.name }, c.name),
+        el("span", { class: "cf-side" }, ...sideCells(c.incoming, c.existing)),
+        el("span", { class: "cf-side" }, ...sideCells(c.existing, c.incoming)))),
+      ...(names.length > 50 ? [el("div", { class: "cf-rest" }, `ほか ${names.length - 50} 個`)] : []));
     d.returnValue = "";
     d.onclose = () => {
       const v = d.returnValue;
-      if (v === "keep") {
-        const typed = $("cf-template").value.replace(/\{ext\}/g, "").trim();
-        const template = typed.includes("{n}") ? typed : DEFAULT_DUP;
-        settings.transfer = { ...(settings.transfer ?? {}), duplicateTemplate: template };
-        saveSettings();
-        resolve({ type: "keep_both", template });
-      } else if (v === "skip") resolve({ type: "skip" });
+      if (v === "keep") resolve({ type: "keep_both", template: settings.transfer?.duplicateTemplate || DEFAULT_DUP }); else if (v === "skip") resolve({ type: "skip" });
       else if (v === "replace") resolve({ type: "replace" });
       else resolve(null);
     };
-    $("cf-template").onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); d.close("keep"); } };
     d.showModal();
     d.querySelector("button.primary").focus();
   });
