@@ -709,7 +709,7 @@ async function redo() { await redoLast(); refreshAll(); }
 function historyMenu(ev) {
   const r = ev.currentTarget.getBoundingClientRect();
   showMenu(r.left, r.bottom + 4, [
-    { label: "履歴…", action: () => openHistory({ onChange: refreshAll }) },
+    { label: "履歴…", action: () => openHistory({ onChange: refreshAll, navigate: (p) => navigate(tab(), p) }) },
     { label: "Tsukimi のゴミ箱の中身…", action: () => openTrash({ onChange: refreshAll }) },
   ]);
 }
@@ -912,7 +912,7 @@ function backgroundMenu(ev) {
     "-",
     { label: "このフォルダをサイドバーに追加", action: () => pinMenu(ev.clientX, ev.clientY, t.path) },
     { label: "新しいウィンドウ", key: K("newWindow"), action: () => newWindow(t.path) },
-    { label: "履歴…", action: () => openHistory({ onChange: refreshAll }) },
+    { label: "履歴…", action: () => openHistory({ onChange: refreshAll, navigate: (p) => navigate(tab(), p) }) },
     { label: "Tsukimi のゴミ箱の中身…", action: () => openTrash({ onChange: refreshAll }) },
     { label: "設定…", action: () => openSettings() },
     IS_WINDOWS && !t.search ? "-" : null,

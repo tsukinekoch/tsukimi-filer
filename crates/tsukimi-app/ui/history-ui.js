@@ -29,12 +29,14 @@ export function describe(op) {
   }
 }
 
-const who = (a) => (a?.type === "agent" || a?.agent ? `AI（${a.name ?? a.agent?.name ?? "?"}）` : "自分");
+const isAgent = (a) => a?.type === "agent" || !!a?.agent;
+const agentName = (a) => a?.name ?? a?.agent?.name ?? "AI";
+const whoText = (a) => (isAgent(a) ? `AI（${agentName(a)}）` : "自分");
 
-function dialog(id, title) {
+function dialog(id, title, cls = "") {
   let d = $(id);
   if (!d) {
-    d = el("dialog", { id, class: "list-dialog" });
+    d = el("dialog", { id, class: "list-dialog" + (cls ? " " + cls : "") });
     document.body.append(d);
   }
   const body = el("div", { class: "ld-body" });
@@ -47,29 +49,222 @@ function dialog(id, title) {
 }
 
 // ---------- history ----------
-export async function openHistory({ onChange }) {
-  const { d, body, tools } = dialog("history", "履歴");
-  const refresh = async () => {
-    let list;
-    try { list = await invoke("history", { limit: 300 }); }
-    catch (e) { body.replaceChildren(el("p", {}, "読めなかった: " + e)); return; }
-    const shown = list.filter((x) => x.op.type !== "undo");
-    body.replaceChildren(shown.length ? el("table", {}, ...shown.map((x) => {
-      const canUndo = !x.undone && !["delete", "recycle"].includes(x.op.type);
-      return el("tr", { class: x.undone ? "undone" : "" },
-        el("td", { class: "ld-time" }, when(x.at_unix_ms)),
-        el("td", { class: "ld-who" }, who(x.actor)),
-        el("td", { class: "ld-what" }, describe(x.op), x.undone ? el("span", { class: "ld-tag" }, "戻し済み") : null),
-        el("td", {}, canUndo ? el("button", { onclick: async () => {
-          try { await invoke("undo_entry", { id: x.id }); toast("元に戻した"); }
-          catch (e) { toast("戻せなかった: " + e); }
-          onChange(); refresh();
-        } }, "これを戻す") : null));
-    })) : el("p", { class: "ld-empty" }, "まだ何もしていない"));
+
+/** The op that was actually done: a redo stands for the op it made again. */
+const baseOp = (op) => (op.type === "redo" ? baseOp(op.op) : op);
+
+const isRename = (op) => op.type === "move" && dirOf(op.from) === dirOf(op.to);
+
+function opIcon(op) {
+  switch (op.type) {
+    case "trash": return "trash";
+    case "delete": case "recycle": return "erase";
+    case "restore": return "restore";
+    case "copy": return "copy";
+    case "transfer": return op.mode === "copy" ? "copy" : "move";
+    case "move": return isRename(op) ? "rename" : "move";
+    case "rename_batch": return "rename";
+    default: return "newitem";
+  }
+}
+
+/** What pressing the row's button does, in words, while the change stands. */
+function undoVerb(op) {
+  switch (op.type) {
+    case "trash": return "ゴミ箱から戻す";
+    case "move": return isRename(op) ? "元の名前に戻す" : "元の場所へ戻す";
+    case "rename_batch": return "元の名前に戻す";
+    case "copy": return "コピーした物をゴミ箱へ";
+    case "transfer": return op.mode === "copy" ? "コピーした物をゴミ箱へ" : "元の場所へ戻す";
+    case "mkdir": return "作ったフォルダを消す";
+    case "create": return "作った物をゴミ箱へ";
+    case "restore": return "もう一度ゴミ箱へ";
+    default: return null;
+  }
+}
+
+/** Each item the op touched: where it was and where it went. */
+function itemsOf(op) {
+  const TRASH = "Tsukimi のゴミ箱";
+  switch (op.type) {
+    case "mkdir": case "create": return [{ name: base(op.path), to: op.path }];
+    case "move": case "copy": return [{ name: base(op.from), from: op.from, to: op.to }];
+    case "trash": return [{ name: base(op.path), from: op.path, to: TRASH }];
+    case "restore": return [{ name: base(op.path), from: TRASH, to: op.path }];
+    case "rename_batch": return op.pairs.map((x) => ({ name: base(x.from), from: x.from, to: x.to }));
+    case "transfer": return op.items.map((x) => ({ name: base(x.from), from: x.from, to: x.to }));
+    case "delete": case "recycle": return op.paths.map((x) => ({ name: base(x), from: x }));
+    default: return [];
+  }
+}
+
+/**
+ * One row per change: a change, its undos and its redos are one story.
+ * `list` is newest first and includes the undo entries.
+ */
+export function chainsOf(list) {
+  const byId = new Map(list.map((x) => [x.id, x]));
+  const rootOf = (e) => {
+    let cur = e;
+    for (let i = 0; cur && i < 200; i++) {
+      if (cur.op.type === "undo") cur = byId.get(cur.op.target);
+      else if (cur.op.type === "redo") { const u = byId.get(cur.op.undo); const t = u && byId.get(u.op.target); if (!t) break; cur = t; }
+      else break;
+    }
+    return cur ?? e;
   };
-  tools.replaceChildren(
-    el("button", { onclick: async () => { await undoLast(); onChange(); refresh(); } }, "元に戻す"),
-    el("button", { onclick: async () => { await redoLast(); onChange(); refresh(); } }, "やり直す"));
+  const redone = new Set(list.filter((x) => x.op.type === "redo").map((x) => x.op.undo));
+  const chains = new Map();
+  for (const e of [...list].reverse()) {
+    const root = rootOf(e);
+    let c = chains.get(root.id);
+    if (!c) chains.set(root.id, (c = { id: root.id, root, events: [] }));
+    c.events.push(e);
+  }
+  const out = [];
+  for (const c of chains.values()) {
+    const acts = c.events.filter((x) => x.op.type !== "undo");
+    if (!acts.length) continue; // only an undo whose change scrolled out of the list
+    c.last = acts[acts.length - 1];
+    c.op = baseOp(c.last.op);
+    c.undone = !!c.last.undone;
+    c.redoFrom = c.undone ? [...c.events].reverse().find((x) => x.op.type === "undo" && !redone.has(x.id)) ?? null : null;
+    c.at = c.events[c.events.length - 1].at_unix_ms;
+    c.actor = c.root.actor;
+    out.push(c);
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+
+const dayKey = (ms) => new Date(ms).toDateString();
+function dayLabel(ms) {
+  const d = new Date(ms), now = new Date();
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === now.toDateString()) return "今日";
+  if (d.toDateString() === y.toDateString()) return "昨日";
+  return d.toLocaleDateString("ja-JP", { month: "long", day: "numeric", weekday: "short" });
+}
+// Paths are cut on the left (right-to-left box); marks keep the slashes in place.
+const ltr = (p) => "\u200E" + p + "\u200E";
+const hhmm = (ms) => new Date(ms).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+
+/**
+ * Why the button would fail right now, checked before it is pressed.
+ * Returns null when it should work.
+ */
+async function blocker(c) {
+  const op = c.op;
+  if (op.type === "delete") return "完全に削除したので戻せない";
+  if (op.type === "recycle") return "Windows のごみ箱から戻せる";
+  // [path, must it be there?, what to say when it is not as needed]
+  const checks = [];
+  const moves = op.type === "move" || op.type === "rename_batch" || (op.type === "transfer" && op.mode === "move");
+  const inTrash = (p) => !p || p.startsWith("Tsukimi");
+  for (const it of itemsOf(op)) {
+    // Where it is now, and where pressing the button would put it.
+    const [now, next] = c.undone ? [it.from, it.to] : [it.to, it.from];
+    if (!c.undone && (op.type === "trash")) { checks.push([it.from, false, `元の場所に同じ名前「${it.name}」がある`]); continue; }
+    if (!inTrash(now)) checks.push([now, true, `「${base(now)}」がもう無い`]);
+    if (moves && !inTrash(next)) checks.push([next, false, `${c.undone ? "行き先" : "元の場所"}に同じ名前「${base(next)}」がある`]);
+  }
+  if (!checks.length) return null;
+  let ex;
+  try { ex = await invoke("paths_exist", { paths: checks.map((x) => x[0]) }); } catch { return null; }
+  const bad = checks.findIndex((x, i) => ex[i] !== x[1]);
+  return bad < 0 ? null : checks[bad][2];
+}
+
+export async function openHistory({ onChange, navigate }) {
+  const { d, body, tools } = dialog("history", "履歴", "history");
+  let list = [], picked = null, who = "all";
+  const run = async (c) => {
+    try {
+      if (c.undone) { await invoke("redo_entry", { id: c.redoFrom.id }); toast("もう一度行った"); }
+      else { await invoke("undo_entry", { id: c.last.id }); toast("元に戻した"); }
+    } catch (e) { toast((c.undone ? "やり直せなかった: " : "戻せなかった: ") + e); }
+    onChange(); refresh();
+  };
+  const actionOf = (c) => {
+    if (c.undone) return c.redoFrom ? "もう一度行う" : null;
+    return undoVerb(c.op);
+  };
+  const open = (p) => { if (!p || p.startsWith("Tsukimi")) return; d.close(); navigate(dirOf(p)); };
+
+  const detail = (c) => {
+    const pane = el("div", { class: "hd" });
+    const items = itemsOf(c.op);
+    const size = el("span", {}, "…");
+    const action = actionOf(c);
+    const btn = action ? el("button", { class: "primary", disabled: true, onclick: () => run(c) }, action) : null;
+    const why = el("div", { class: "hd-why" });
+    pane.append(
+      el("div", { class: "hd-title" }, uiIcon(opIcon(c.op)), el("span", {}, describe(c.op))),
+      el("div", { class: "hd-state" + (c.undone ? " undone" : "") }, c.undone ? "戻し済み" : "実行済み"),
+      el("dl", { class: "hd-facts" },
+        el("dt", {}, "日時"), el("dd", {}, when(c.root.at_unix_ms)),
+        el("dt", {}, "操作"), el("dd", {}, whoText(c.actor)),
+        el("dt", {}, "個数"), el("dd", {}, `${items.length} 個`),
+        el("dt", {}, "大きさ"), el("dd", {}, size)),
+      el("div", { class: "hd-items" }, ...items.slice(0, 200).map((it) => el("div", { class: "hd-item" },
+        el("div", { class: "hd-name" }, it.name),
+        it.from ? el("div", { class: "hd-path" }, el("span", { class: "hd-k" }, "元"), el("span", { class: "hd-p", title: it.from }, ltr(it.from)),
+          it.from.startsWith("Tsukimi") ? null : el("button", { class: "hd-open", title: "この場所を開く", onclick: () => open(it.from) }, uiIcon("open"))) : null,
+        it.to ? el("div", { class: "hd-path" }, el("span", { class: "hd-k" }, "先"), el("span", { class: "hd-p", title: it.to }, ltr(it.to)),
+          it.to.startsWith("Tsukimi") ? null : el("button", { class: "hd-open", title: "この場所を開く", onclick: () => open(it.to) }, uiIcon("open"))) : null)),
+        items.length > 200 ? el("div", { class: "hd-more" }, `ほか ${items.length - 200} 個`) : null),
+      c.events.length > 1 ? el("div", { class: "hd-log" }, ...c.events.map((e) => el("div", {},
+        el("span", { class: "hd-t" }, when(e.at_unix_ms)),
+        e.op.type === "undo" ? "戻した" : e.op.type === "redo" ? "もう一度行った" : "行った",
+        isAgent(e.actor) ? `（${whoText(e.actor)}）` : ""))) : null,
+      el("div", { class: "hd-act" }, why, btn));
+    // Size of what is there now, and whether the button can work.
+    const now = items.map((it) => (c.undone ? it.from : it.to)).filter((p) => p && !p.startsWith("Tsukimi"));
+    Promise.all(now.slice(0, 50).map((p) => invoke("folder_size", { path: p }).catch(() => null))).then((r) => {
+      const got = r.filter(Boolean);
+      size.textContent = got.length ? fmtSize(got.reduce((n, x) => n + x.bytes, 0)) + (now.length > 50 ? " 以上" : "") : "—";
+    });
+    blocker(c).then((reason) => {
+      why.textContent = reason ?? "";
+      if (btn) btn.disabled = !!reason;
+    });
+    return pane;
+  };
+
+  const render = () => {
+    const all = chainsOf(list);
+    const shown = all.filter((c) => who === "all" || (who === "ai") === isAgent(c.actor));
+    if (picked && !shown.some((c) => c.id === picked)) picked = null;
+    const rows = [];
+    let day = null;
+    for (const c of shown) {
+      if (dayKey(c.at) !== day) { day = dayKey(c.at); rows.push(el("div", { class: "h-day" }, dayLabel(c.at))); }
+      const action = actionOf(c);
+      const row = el("div", { class: "h-row" + (c.undone ? " undone" : "") + (picked === c.id ? " picked" : ""), onclick: () => { picked = c.id; render(); } },
+        el("span", { class: "h-icon" }, uiIcon(opIcon(c.op))),
+        el("span", { class: "h-what" }, describe(c.op)),
+        isAgent(c.actor) ? el("span", { class: "h-ai", title: whoText(c.actor) }, uiIcon("agent"), agentName(c.actor)) : null,
+        c.undone ? el("span", { class: "h-state" }, "戻し済み") : null,
+        el("span", { class: "h-time" }, hhmm(c.at)),
+        action ? el("button", { class: "h-btn", onclick: async (ev) => {
+          ev.stopPropagation();
+          // Say why before trying, rather than failing half way.
+          const reason = await blocker(c);
+          if (reason) { picked = c.id; render(); toast(reason); return; }
+          run(c);
+        } }, action) : el("span", { class: "h-btn-space" }));
+      rows.push(row);
+    }
+    const listEl = el("div", { class: "h-list" }, ...(rows.length ? rows : [el("p", { class: "ld-empty" }, who === "ai" ? "AI の操作はまだない" : "まだ何もしていない")]));
+    const c = shown.find((x) => x.id === picked);
+    body.replaceChildren(el("div", { class: "h-split" + (c ? " with-detail" : "") }, listEl, c ? detail(c) : null));
+    tools.replaceChildren(el("div", { class: "seg" }, ...[["all", "すべて"], ["me", "自分"], ["ai", "AI"]].map(([k, label]) =>
+      el("button", { class: who === k ? "on" : "", onclick: () => { who = k; render(); } }, label))));
+  };
+  const refresh = async () => {
+    try { list = await invoke("history", { limit: 500 }); }
+    catch (e) { body.replaceChildren(el("p", {}, "読めなかった: " + e)); return; }
+    render();
+  };
   d.showModal();
   await refresh();
 }

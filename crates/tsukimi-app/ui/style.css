@@ -685,3 +685,48 @@ dialog::-webkit-scrollbar-track { margin: var(--r-l) 0; }
 .map-view { position: absolute; border: 1.5px solid var(--text); border-radius: 1px; pointer-events: none; }
 .saved-group.drop-before-v { box-shadow: inset 0 2px 0 var(--accent); }
 .saved-group.drop-after-v { box-shadow: inset 0 -2px 0 var(--accent); }
+/* History: one row per change, details of the picked one on the right. */
+dialog.list-dialog.history { width: min(1040px, 94vw); height: min(640px, 86vh); }
+dialog.history .ld-body { padding: 0; display: flex; }
+.h-split { display: flex; flex: 1; min-height: 0; }
+.h-list { flex: 1; overflow: auto; padding: 6px 0 12px; min-width: 0; }
+.h-day { padding: 14px 18px 6px; font-size: var(--fs-cap); color: var(--muted); font-weight: 600; }
+.h-row { display: flex; align-items: center; gap: 10px; padding: 0 12px 0 18px; height: 36px; cursor: default; }
+.h-row:hover { background: color-mix(in srgb, var(--sel) 45%, transparent); }
+.h-row.picked { background: var(--sel); color: var(--sel-text); }
+.h-icon { display: grid; place-items: center; width: 22px; color: var(--muted); }
+.h-icon .ti { width: 17px; height: 17px; }
+.h-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.h-row.undone .h-what, .h-row.undone .h-icon { opacity: .5; }
+.h-state { font-size: var(--fs-cap); color: var(--muted); }
+.h-ai { display: inline-flex; align-items: center; gap: 3px; font-size: var(--fs-cap); padding: 1px 6px; border-radius: var(--r-s); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); }
+.h-ai .ti { width: 13px; height: 13px; }
+.h-time { width: 44px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; font-size: var(--fs-cap); }
+.ld-body .h-btn { height: 26px; padding: 0 10px; width: 176px; flex: none; opacity: 0; }
+.h-btn-space { width: 176px; flex: none; }
+.h-row:hover .h-btn, .h-row.picked .h-btn { opacity: 1; }
+.hd { width: 360px; flex: none; border-left: 1px solid var(--border); overflow: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+.hd-title { display: flex; gap: 8px; align-items: flex-start; font-size: var(--fs-title); font-weight: 600; line-height: 1.4; word-break: break-all; }
+.hd-title .ti { width: 20px; height: 20px; flex: none; margin-top: 2px; color: var(--muted); }
+.hd-state { align-self: flex-start; font-size: var(--fs-cap); padding: 2px 8px; border-radius: var(--r-s); background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.hd-state.undone { background: var(--border); color: var(--muted); }
+.hd-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; }
+.hd-facts dt { color: var(--muted); } .hd-facts dd { margin: 0; }
+.hd-items { display: flex; flex-direction: column; gap: 10px; }
+.hd-name { font-weight: 600; word-break: break-all; }
+.hd-path { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-cap); min-width: 0; }
+.hd-k { flex: none; width: 1.5em; }
+.hd-p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.ld-body .hd-open { height: 22px; width: 24px; padding: 0; display: grid; place-items: center; border: 0; background: none; color: var(--muted); }
+.ld-body .hd-open:hover { color: var(--text); }
+.hd-open .ti { width: 14px; height: 14px; }
+.hd-log { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-cap); color: var(--muted); border-top: 1px solid var(--border); padding-top: 10px; }
+.hd-t { display: inline-block; width: 92px; font-variant-numeric: tabular-nums; }
+.hd-more { color: var(--muted); font-size: var(--fs-cap); }
+.hd-act { margin-top: auto; display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.hd-why { color: var(--muted); font-size: var(--fs-cap); }
+.hd-why:empty { display: none; }
+.ld-body .hd-act button.primary:disabled { opacity: .45; cursor: default; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--r-m); overflow: hidden; }
+.ld-tools .seg button { border: 0; border-radius: 0; height: 26px; background: none; color: var(--muted); }
+.ld-tools .seg button.on { background: var(--sel); color: var(--sel-text); }

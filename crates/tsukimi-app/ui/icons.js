@@ -64,6 +64,15 @@ const UI = {
   lock: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
   unlock: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 6.8-1.2"/>',
   board: '<rect x="3.5" y="4.5" width="8" height="7" rx="1.2"/><rect x="13.5" y="4.5" width="7" height="10" rx="1.2"/><rect x="3.5" y="14" width="8" height="5.5" rx="1.2"/>',
+  trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>',
+  move: '<path d="M4 12h13M13 7l5 5-5 5"/><path d="M20.5 5v14"/>',
+  copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>',
+  rename: '<path d="M4 18.5h5M14.5 5.5l4 4L9 19H5v-4z"/>',
+  newitem: '<path d="M13 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-9z"/><path d="M12 11v6M9 14h6"/>',
+  erase: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7"/>',
+  restore: '<path d="M4.5 7h15M6.5 7l1 13h9l1-13"/><path d="M12 17v-6M9.5 13.5L12 11l2.5 2.5"/>',
+  agent: '<rect x="4.5" y="7.5" width="15" height="11" rx="3"/><path d="M12 7.5V4.5"/><circle cx="9.5" cy="13" r="1"/><circle cx="14.5" cy="13" r="1"/>',
+  open: '<path d="M13.5 4.5h6v6M19.5 4.5l-8 8"/><path d="M17.5 13.5v4a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2h4"/>',
   tabs: '<path d="M3.5 19.5V7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v9.5z"/>',
 };
 export function uiIcon(name, cls = "ti") {

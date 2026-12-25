@@ -354,6 +354,20 @@ async fn undo_entry(state: State<'_, AppState>, id: String) -> CmdResult<Journal
     blocking(&state, move |e| e.undo(&id, Actor::Human)).await
 }
 
+/// Which of `paths` exist now (links count as there). For the history
+/// screen, to say before a press why something cannot be taken back.
+#[tauri::command]
+async fn paths_exist(paths: Vec<PathBuf>) -> Vec<bool> {
+    tauri::async_runtime::spawn_blocking(move || paths.iter().map(|p| p.symlink_metadata().is_ok()).collect())
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn redo_entry(state: State<'_, AppState>, id: String) -> CmdResult<JournalEntry> {
+    blocking(&state, move |e| e.redo_entry(&id, Actor::Human)).await
+}
+
 /// The newest `limit` history entries, newest first, each with whether it
 /// has been undone.
 #[tauri::command]
@@ -865,6 +879,8 @@ fn main() {
             start_extract,
             redo_last,
             undo_entry,
+            redo_entry,
+            paths_exist,
             history,
             delete_permanently,
             recycle,

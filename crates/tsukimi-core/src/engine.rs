@@ -637,6 +637,30 @@ impl Engine {
         self.journal.record(actor, Op::Redo { undo: undo_id, op: Box::new(op) })
     }
 
+    /// Make again the change that the undo `undo_id` took back, unless
+    /// it was already made again. Used by the history screen, where any
+    /// undone change can be redone, not only the last one.
+    pub fn redo_entry(&self, undo_id: &str, actor: Actor) -> Result<JournalEntry> {
+        let _lock = self.lock()?;
+        let entries = self.journal.entries()?;
+        if entries.iter().any(|e| matches!(&e.op, Op::Redo { undo, .. } if undo == undo_id)) {
+            return Err(Error::NotUndoable(undo_id.to_owned()));
+        }
+        let (target, trashed) = entries
+            .iter()
+            .find_map(|e| match &e.op {
+                Op::Undo { target, trashed } if e.id == undo_id => Some((target.clone(), trashed.clone())),
+                _ => None,
+            })
+            .ok_or_else(|| Error::EntryNotFound(undo_id.to_owned()))?;
+        let original = entries
+            .iter()
+            .find(|e| e.id == target)
+            .ok_or_else(|| Error::EntryNotFound(target.clone()))?;
+        let op = self.redo_op(&target, &original.op, &trashed)?;
+        self.journal.record(actor, Op::Redo { undo: undo_id.to_owned(), op: Box::new(op) })
+    }
+
     /// Delete for good. Cannot be undone.
     pub fn delete_permanently(&self, paths: &[PathBuf], actor: Actor) -> Result<JournalEntry> {
         let _lock = self.lock()?;
