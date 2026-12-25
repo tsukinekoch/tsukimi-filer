@@ -9,7 +9,8 @@
 // the window, colors are changed by clicking the part in a picture of the
 // window, and the image strength is one slider between two little images.
 
-import { $, el, settings, saveSettings, convertFileSrc, toast, ask, uid, invoke } from "./common.js";
+import { $, el, settings, saveSettings, convertFileSrc, toast, uid, invoke, editInPlace } from "./common.js";
+import { freshName } from "./inline-name.js";
 import { setAmbient, defaultAmount, amountValue } from "./ambient.js";
 import { DEFAULT_SPACING } from "./zoom.js";
 import { uiIcon } from "./icons.js";
@@ -225,6 +226,8 @@ export function startLookPane(d) {
     const card = ev.target.closest(".theme");
     if (x && card) return deleteTheme(card.dataset.id);
     if (card?.dataset.add !== undefined) return saveTheme();
+    // A double click on an own theme's name renames it.
+    if (card && ev.detail === 2 && ev.target.closest(".name") && card.dataset.id.startsWith("u-")) return renameTheme(card.dataset.id);
     if (card) chooseTheme(card.dataset.id);
   });
 
@@ -314,15 +317,22 @@ function chooseTheme(id) {
   refresh();
 }
 
-async function saveTheme() {
-  const name = await ask("テーマの名前", "マイテーマ");
-  if (!name) return;
+/** Saves the colours at once under a free name, typed over right away. */
+function saveTheme() {
+  const name = freshName("マイテーマ", [...BUILTIN, ...settings.appearance.presets].map((x) => x.name));
   const t = { id: "u-" + uid(), name, base: draft.base, vars: { ...draft.vars } };
   settings.appearance.presets.push(t);
   themeId = t.id;
   draft.themeId = t.id;
   saveSettings();
   refresh();
+  renameTheme(t.id);
+}
+
+function renameTheme(id) {
+  const t = settings.appearance.presets.find((x) => x.id === id);
+  const span = $("ap-themes").querySelector(`.theme[data-id="${id}"] .name`);
+  if (t && span) editInPlace(span, t.name, (n) => { t.name = n; saveSettings(); renderThemes(); });
 }
 
 function deleteTheme(id) {

@@ -106,6 +106,28 @@ try {
     await until(() => fs.existsSync(path.join(work, "beta-renamed.txt")) && !fs.existsSync(path.join(work, "beta.txt")), 5000, "renamed on disk");
   });
 
+  await check("Enter that ends an IME word does not end the name", async () => {
+    await row("gamma").click();
+    await page.keyboard.press("F2");
+    const box = page.locator("input.name-edit");
+    await box.fill("");
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "へんかん", selectionStart: 4, selectionEnd: 4 });
+    // While an IME is open, Chromium reports Enter as key code 229.
+    await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 229, nativeVirtualKeyCode: 229 });
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+    await cdp.send("Input.insertText", { text: "変換" });
+    await sleep(300);
+    if (!(await box.count())) throw new Error("the box closed on the IME Enter");
+    if (fs.existsSync(path.join(work, "gamma.md")) === false) throw new Error("renamed before the real Enter");
+    await box.press("End");
+    await page.keyboard.type(".md");
+    await page.keyboard.press("Enter");
+    await until(() => fs.existsSync(path.join(work, "変換.md")), 5000, "renamed with the IME word");
+    fs.renameSync(path.join(work, "変換.md"), path.join(work, "gamma.md"));
+    await until(async () => (await names()).includes("gamma.md"), 5000, "gamma back");
+  });
+
   await check("copy puts files on the Windows clipboard", async () => {
     await row("alpha").click();
     await page.keyboard.press("Control+C");

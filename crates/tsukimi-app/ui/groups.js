@@ -7,10 +7,11 @@
 // that follows their folder. Folders can also be pinned to the board as
 // cards. A locked tab cannot be closed, also not by "close the others".
 
-import { $, el, toast, showMenu, ask, settings, saveSettings, uid, editInPlace } from "./common.js";
+import { $, el, toast, showMenu, settings, saveSettings, uid, editInPlace } from "./common.js";
 import { uiIcon, iconFor, folderIcon, IMAGE_EXTS, extOf } from "./icons.js";
 import { beginDrag, dropMode, modeLabel } from "./dnd.js";
 import { snapRect, snapResize, guides, pushApart, settle, freeSpot, keepInside, overlaps, GAP, MIN_W, MIN_H } from "./board.js";
+import { freshName } from "./inline-name.js";
 
 const COLORS = ["#6aa9ff", "#f2b84b", "#5fcf8f", "#f27a9b", "#b48cf2", "#4fd0d0"];
 const COLOR_NAMES = ["青", "黄", "緑", "桃", "紫", "水色"];
@@ -169,7 +170,7 @@ function groupMenu(ev, g) {
     { label: "名前を変更", action: () => renameGroup(g) },
     g.savedId && savedList().some((x) => x.id === g.savedId)
       ? { label: "上書き保存", action: () => overwrite(g) }
-      : { label: "保存…", action: () => saveGroup(g) },
+      : { label: "保存", action: () => saveGroup(g) },
     { header: "色" },
     ...COLORS.map((c, i) => ({ label: (c === g.color ? "✓ " : "　") + COLOR_NAMES[i], action: () => { g.color = c; h.renderAll(); } })),
     "-",
@@ -760,17 +761,24 @@ function snapshotOf(g, id, name) {
   return { id, name, color: g.color, mode: g.mode, overlap: g.overlap, tabs, cards, at: Date.now() };
 }
 
-async function saveGroup(g) {
-  const name = await ask("グループを保存", g.name, "保存");
-  if (!name) return;
+/** Saves at once under the group's name (numbered if taken); the name can be typed over right away. */
+function saveGroup(g) {
+  const name = freshName(g.name, savedList().map((x) => x.name));
   const id = uid();
   g.name = name;
   g.savedId = id;
+  settings.savedGroupsCollapsed = false;
   savedList().push(snapshotOf(g, id, name));
   saveSettings();
   h.renderAll();
   toast(`「${name}」を保存した`);
+  renameSavedInPlace(id);
 }
+function renameSavedInPlace(id) {
+  const row = document.querySelector(`#saved-groups .saved-group[data-saved="${id}"] .place-name`);
+  editInPlace(row, row?.textContent ?? "", (name) => renameSaved(savedList().find((x) => x.id === id), name), savedCaughtUp);
+}
+const savedCaughtUp = () => setTimeout(() => { if (savedLater) renderSaved(); }, 0);
 
 /** Whether an open saved group differs from what was saved (tabs, cards, layout, look). */
 function unsaved(g) {
@@ -797,8 +805,7 @@ function createSavedGroup() {
   saveSettings();
   h.activate(t.id);
   h.renderAll();
-  const row = document.querySelector(`#saved-groups .saved-group[data-saved="${id}"] .place-name`);
-  editInPlace(row, g.name, (name) => renameSaved(savedList().find((x) => x.id === id), name));
+  renameSavedInPlace(id);
 }
 
 function overwrite(g) {
@@ -872,7 +879,11 @@ export function restoreOpenGroups() {
 }
 
 /** The list in the sidebar. */
+let savedLater = false;
 export function renderSaved() {
+  // Not while a name is typed there (that would drop the text).
+  if ($("saved-groups")?.querySelector("input.inline-edit")) { savedLater = true; return; }
+  savedLater = false;
   const box = $("saved-groups");
   if (!box) return;
   const list = savedList();
@@ -888,7 +899,7 @@ export function renderSaved() {
       tw, uiIcon(s.mode === "board" ? "board" : "tabs"), name, el("span", { class: "gcount" }, String(s.tabs.length + (s.cards?.length ?? 0))));
     tw.onclick = (ev) => { ev.stopPropagation(); s.open = !s.open; saveSettings(); renderSaved(); };
     b.onclick = (ev) => {
-      if (ev.detail === 2) return editInPlace(b.querySelector(".place-name"), s.name, (n) => renameSaved(s, n));
+      if (ev.detail === 2) return renameSavedInPlace(s.id);
       openSaved(s);
     };
     b.oncontextmenu = (ev) => { ev.preventDefault(); savedMenu(ev, s); };
@@ -918,7 +929,7 @@ function renameSaved(s, n) {
 function savedMenu(ev, s) {
   showMenu(ev.clientX, ev.clientY, [
     { label: "開く", action: () => openSaved(s) },
-    { label: "名前を変更", action: async () => { const n = await ask("グループの名前", s.name, "変更"); if (n) renameSaved(s, n); } },
+    { label: "名前を変更", action: () => renameSavedInPlace(s.id) },
     "-",
     { label: "一覧から解除", action: () => {
       const list = savedList();

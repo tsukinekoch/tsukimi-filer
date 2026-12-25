@@ -342,7 +342,7 @@ export function followSettings(onChange) {
  * outside keeps it, Esc puts the old name back, an empty name is ignored.
  * Enter that only confirms the IME does not count.
  */
-export function editInPlace(span, value, commit) {
+export function editInPlace(span, value, commit, onEnd = null) {
   if (!span || span.querySelector("input")) return;
   const input = el("input", { class: "inline-edit", value, spellcheck: "false" });
   let done = false;
@@ -353,6 +353,7 @@ export function editInPlace(span, value, commit) {
     input.remove();
     span.textContent = value;
     if (keep && v && v !== value) commit(v);
+    onEnd?.();
   };
   input.addEventListener("keydown", (ev) => {
     ev.stopPropagation();

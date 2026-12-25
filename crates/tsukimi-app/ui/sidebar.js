@@ -2,9 +2,10 @@
 // Everything can be renamed, removed and reordered by drag and drop.
 // Folders can also be dragged in from the file list.
 
-import { $, el, settings, saveSettings, showMenu, ask, uid, baseName, toast, invoke, fmtSize, editInPlace } from "./common.js";
+import { $, el, settings, saveSettings, showMenu, uid, baseName, toast, invoke, fmtSize, editInPlace } from "./common.js";
 import { folderIcon, iconFor, placeIcon, uiIcon } from "./icons.js";
 import { beginDrag, registerDropZone, dropMode, modeLabel, springOpen } from "./dnd.js";
+import { freshName } from "./inline-name.js";
 
 
 let hooks = { navigate: () => {}, openInNewTab: () => {}, currentPath: () => "", transferInto: () => {}, shellVerb: () => {}, openFile: () => {} };
@@ -82,12 +83,29 @@ function findItem(id) {
   return null;
 }
 
-async function addCategory() {
-  const name = await ask("新しいカテゴリの名前", "新しいカテゴリ", "作成");
-  if (!name) return;
-  settings.sidebar.push({ id: uid(), name, collapsed: false, items: [] });
-  saveSettings(); renderSidebar();
+// Names are typed in place. The sidebar is not redrawn while one is being
+// typed (that would drop the text); it catches up when typing ends.
+let renderLater = false;
+function typingHere() { return !!$("sidebar")?.querySelector("input.inline-edit"); }
+const caughtUp = () => setTimeout(() => { if (renderLater && !typingHere()) renderSidebar(); }, 0);
+
+function renameCategory(cat) {
+  const span = document.querySelector(`.category-head[data-cat="${cat.id}"] .cat-name`);
+  editInPlace(span, cat.name, (n) => { cat.name = n; saveSettings(); renderSidebar(); }, caughtUp);
 }
+function renameEntry(it) {
+  const span = document.querySelector(`[data-item="${it.id}"] .place-name`);
+  editInPlace(span, it.name, (n) => { it.name = n; saveSettings(); renderSidebar(); }, caughtUp);
+}
+
+/** A new category with a free name, its name ready to type over. */
+function newCategory() {
+  const c = { id: uid(), name: freshName("新しいカテゴリ", settings.sidebar.map((x) => x.name)), collapsed: false, items: [] };
+  settings.sidebar.push(c);
+  saveSettings(); renderSidebar();
+  return c;
+}
+function addCategory() { renameCategory(newCategory()); }
 
 export function addShortcut(path, catId, kind = "dir") {
   const cat = settings.sidebar.find((c) => c.id === catId) ?? settings.sidebar[0];
@@ -110,12 +128,10 @@ export function pinItems(path, kind = "dir") {
 
     ...settings.sidebar.map((c) => ({ label: c.name, action: () => addShortcut(path, c.id, kind) })),
     "-",
-    { label: "新しいカテゴリを作って追加", action: async () => {
-      const name = await ask("新しいカテゴリの名前", "新しいカテゴリ", "作成");
-      if (!name) return;
-      const c = { id: uid(), name, collapsed: false, items: [] };
-      settings.sidebar.push(c);
+    { label: "新しいカテゴリを作って追加", action: () => {
+      const c = newCategory();
       addShortcut(path, c.id, kind);
+      renameCategory(c);
     } },
   ];
 }
@@ -177,6 +193,8 @@ function networkMenu(ev, p) {
 }
 
 export function renderSidebar() {
+  if (typingHere()) { renderLater = true; return; }
+  renderLater = false;
   queueMicrotask(() => hooks.sidebarChanged?.());
   const current = hooks.currentPath();
   $("categories").replaceChildren(...allCats().map((cat) => {
@@ -194,7 +212,7 @@ export function renderSidebar() {
         if (ev.detail === 2) {
           cat.collapsed = !cat.collapsed; saveSettings(); renderSidebar();
           const span = document.querySelector(`.category-head[data-cat="${cat.id}"] .cat-name`);
-          return editInPlace(span, cat.name, (n) => { cat.name = n; saveSettings(); renderSidebar(); });
+          return renameCategory(cat);
         }
         cat.collapsed = !cat.collapsed; saveSettings(); renderSidebar();
       };
@@ -379,10 +397,7 @@ function categoryMenu(ev, cat) {
   const i = settings.sidebar.indexOf(cat);
   showMenu(ev.clientX, ev.clientY, [
     { label: "今のフォルダをここに追加", action: () => addShortcut(hooks.currentPath(), cat.id) },
-    { label: "名前を変更", action: async () => {
-      const name = await ask("カテゴリの名前", cat.name, "変更");
-      if (name) { cat.name = name; saveSettings(); renderSidebar(); }
-    } },
+    { label: "名前を変更", action: () => renameCategory(cat) },
     { label: "上へ", disabled: i === 0, action: () => moveCat(i, -1) },
     { label: "下へ", disabled: i === settings.sidebar.length - 1, action: () => moveCat(i, 1) },
     "-",
@@ -493,10 +508,7 @@ function itemMenu(ev, cat, it) {
       ? { label: "場所を開く", action: () => hooks.openInNewTab(parentOfPath(it.path)) }
       : { label: "新しいタブで開く", action: () => hooks.openInNewTab(it.path) },
     "-",
-    { label: "表示名を変更", action: async () => {
-      const name = await ask("サイドバーでの表示名", it.name, "変更");
-      if (name) { it.name = name; saveSettings(); renderSidebar(); }
-    } },
+    { label: "表示名を変更", action: () => renameEntry(it) },
     { label: "上へ", disabled: i === 0, action: () => { cat.items.splice(i, 1); cat.items.splice(i - 1, 0, it); saveSettings(); renderSidebar(); } },
     { label: "下へ", disabled: i === cat.items.length - 1, action: () => { cat.items.splice(i, 1); cat.items.splice(i + 1, 0, it); saveSettings(); renderSidebar(); } },
     { header: "別のカテゴリへ移す" },

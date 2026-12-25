@@ -1,7 +1,8 @@
 // Batch rename dialog: live preview of the rule, saved rule presets, and a
 // single backend call that renames everything as one undoable step.
 
-import { $, el, invoke, settings, saveSettings, ask, toast, baseName, uid } from "./common.js";
+import { $, el, invoke, settings, saveSettings, toast, baseName, uid, editInPlace } from "./common.js";
+import { freshName } from "./inline-name.js";
 import { applyRule, DEFAULT_RULE } from "./rename-rules.js";
 
 const FIELDS = {
@@ -46,6 +47,16 @@ function preview() {
   $("rn-apply").disabled = bad > 0 || changed === 0;
 }
 
+// The saved rule's name is typed where the list stands, which comes back after.
+function renamePreset(p) {
+  const sel = $("rn-presets");
+  const span = el("span", { class: "rn-name-edit" }, p.name);
+  sel.hidden = true;
+  sel.after(span);
+  editInPlace(span, p.name, (n) => { p.name = n; saveSettings(); fillPresets(); sel.value = p.id; },
+    () => { span.remove(); sel.hidden = false; });
+}
+
 function fillPresets() {
   $("rn-presets").replaceChildren(el("option", { value: "" }, "保存したルール…"),
     ...settings.rename.presets.map((p) => el("option", { value: p.id }, p.name)));
@@ -71,12 +82,12 @@ function wire() {
     const p = settings.rename.presets.find((x) => x.id === ev.target.value);
     if (p) { writeRule(p.rule); preview(); }
   };
-  $("rn-save").onclick = async () => {
-    const name = await ask("ルールの名前", "マイルール");
-    if (!name) return;
+  $("rn-save").onclick = () => {
+    const name = freshName("マイルール", settings.rename.presets.map((x) => x.name));
     const p = { id: uid(), name, rule: readRule() };
     settings.rename.presets.push(p);
     saveSettings(); fillPresets(); $("rn-presets").value = p.id;
+    renamePreset(p);
     toast(`ルール「${name}」を保存した`);
   };
   $("rn-delete").onclick = () => {
