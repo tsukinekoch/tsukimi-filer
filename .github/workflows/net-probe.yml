@@ -8,3 +8,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo run -q --manifest-path proto/net-probe/Cargo.toml
+      - run: cargo test -q -p tsukimi-app update -- --include-ignored --nocapture

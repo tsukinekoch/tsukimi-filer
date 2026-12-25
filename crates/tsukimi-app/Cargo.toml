@@ -49,5 +49,4 @@ windows = { workspace = true, features = [
   "Win32_NetworkManagement_WNet",
   "Win32_NetworkManagement_NetManagement",
   "Win32_Networking_WinInet",
-  "Win32_System_Com_Urlmon",
 ] }

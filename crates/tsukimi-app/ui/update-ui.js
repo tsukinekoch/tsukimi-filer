@@ -6,6 +6,7 @@ import { $, el, invoke, toast, settings, saveSettings } from "./common.js";
 import { uiIcon } from "./icons.js";
 
 const CHECK_EVERY = 12 * 60 * 60 * 1000;
+const RELEASES = "https://github.com/tsukinekoch/tsukimi-filer/releases";
 let dismissed = null; // version hidden with the ✕ until the next start
 
 export function initUpdates() {
@@ -54,7 +55,7 @@ async function install() {
 export async function renderAbout(pane) {
   const now = el("div", { class: "sys-detail" });
   const latest = el("div", { class: "sys-detail" });
-  const action = el("div");
+  const action = el("div", { class: "sys-actions" });
   const draw = (c) => {
     now.textContent = c?.current ? `v${c.current}` : "開発版";
     latest.textContent = c?.latest ? `v${c.latest}` : "—";
@@ -68,7 +69,13 @@ export async function renderAbout(pane) {
     if (action.firstChild) action.firstChild.disabled = true;
     latest.textContent = "確かめ中…";
     try { const c = await invoke("update_check", { force: true }); draw(c); showNotice(c); if (!c.newer && c.current) toast("今の版が最新"); }
-    catch (e) { toast("確かめられなかった: " + e); draw(null); latest.textContent = "確かめられなかった"; }
+    catch (e) {
+      draw(null);
+      latest.textContent = String(e);
+      action.replaceChildren(
+        el("button", { onclick: check }, "もう一度"),
+        el("button", { onclick: () => openPage(RELEASES) }, "リリースのページを開く"));
+    }
   };
   pane.replaceChildren(
     el("div", { class: "sys-row" }, el("div", {}, el("div", { class: "sys-label" }, "今の版"), now)),

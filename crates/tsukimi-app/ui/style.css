@@ -505,6 +505,7 @@ dialog.sys { height: auto; max-height: 84vh; width: min(640px, 92vw); }
 .sys-body { padding: 6px 16px 16px; }
 .sys-row { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
 .sys-row > div:first-child { flex: 1; }
+.sys-actions { display: flex; gap: 8px; }
 .sys-label { font-weight: 600; }
 .sys-detail { color: var(--muted); font-size: var(--fs-body); margin-top: 3px; white-space: pre-line; }
 .sys-row button { height: 28px; padding: 0 14px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); color: var(--text); font: inherit; cursor: pointer; white-space: nowrap; }
