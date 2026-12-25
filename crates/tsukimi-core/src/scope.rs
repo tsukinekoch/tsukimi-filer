@@ -24,6 +24,11 @@ pub struct Scope {
     /// Canonical roots. Empty means unrestricted.
     roots: Vec<PathBuf>,
     guarded: Vec<PathBuf>,
+    /// Windows, programs, AppData.
+    system: Vec<PathBuf>,
+    /// Inside a system place but open to changes: the temp folder
+    /// (%LOCALAPPDATA%\Temp lives inside AppData).
+    open: Vec<PathBuf>,
     /// Folder names that are guarded wherever they are (the AI apps' own
     /// settings folders, so that an agent cannot lift its own limits).
     guarded_names: Vec<&'static str>,
@@ -73,8 +78,9 @@ impl Scope {
         P: AsRef<Path>,
     {
         let mut s = Self::new(roots)?;
-        s.guarded = system_places().into_iter().filter_map(|p| p.canonicalize().ok()).collect();
+        s.system = system_places().into_iter().filter_map(|p| p.canonicalize().ok()).collect();
         s.guarded_names = AI_SETTINGS_NAMES.to_vec();
+        s.open = std::env::temp_dir().canonicalize().into_iter().collect();
         s.live = Some(Arc::new(Live { settings: data_dir.join("settings.json"), state: Mutex::new((None, Rules::default())) }));
         Ok(s)
     }
@@ -86,7 +92,7 @@ impl Scope {
     }
 
     pub fn is_unrestricted(&self) -> bool {
-        self.roots.is_empty() && self.live.is_none() && self.guarded.is_empty()
+        self.roots.is_empty() && self.live.is_none() && self.guarded.is_empty() && self.system.is_empty()
     }
 
     fn rules(&self) -> Rules {
@@ -157,7 +163,10 @@ impl Scope {
     /// be moved or deleted): it may not be a guarded place, be inside one,
     /// or hold one.
     pub fn changeable(&self, path: PathBuf) -> Result<PathBuf> {
-        let hit = self.guarded.iter().chain(self.rules().hidden.iter()).any(|g| path.starts_with(g) || g.starts_with(&path));
+        let opened = self.open.iter().any(|o| path.starts_with(o));
+        let near = |g: &PathBuf| path.starts_with(g) || g.starts_with(&path);
+        let guarded = self.guarded.iter().any(near) || (!opened && self.system.iter().any(near));
+        let hit = guarded || self.rules().hidden.iter().any(|g| path.starts_with(g) || g.starts_with(&path));
         let named = path.components().any(|c| matches!(c, Component::Normal(n) if self.guarded_names.iter().any(|g| n.eq_ignore_ascii_case(g))));
         if hit || named {
             return Err(Error::Guarded(path));
