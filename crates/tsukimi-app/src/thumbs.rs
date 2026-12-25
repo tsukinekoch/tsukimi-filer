@@ -23,7 +23,8 @@ pub fn handle(request: Request<Vec<u8>>, responder: UriSchemeResponder) {
 }
 
 fn not_found() -> Response<Vec<u8>> {
-    Response::builder().status(StatusCode::NOT_FOUND).body(Vec::new()).unwrap()
+    // The page fetches thumbnails (to keep them): it is another origin.
+    Response::builder().status(StatusCode::NOT_FOUND).header("Access-Control-Allow-Origin", "*").body(Vec::new()).unwrap()
 }
 
 #[cfg(not(windows))]
@@ -73,7 +74,7 @@ mod imp {
         if jobs.len() >= MAX_WAITING {
             // The oldest requests are for tiles long scrolled away.
             let old = jobs.remove(0);
-            old.responder.respond(Response::builder().status(StatusCode::SERVICE_UNAVAILABLE).body(Vec::new()).unwrap());
+            old.responder.respond(Response::builder().status(StatusCode::SERVICE_UNAVAILABLE).header("Access-Control-Allow-Origin", "*").body(Vec::new()).unwrap());
         }
         jobs.push(Job { path, size, responder });
         q.ready.notify_one();
@@ -95,6 +96,7 @@ mod imp {
             };
             let resp = match thumbnail_png(&job.path, job.size) {
                 Some(png) => Response::builder()
+                    .header("Access-Control-Allow-Origin", "*")
                     .header("Content-Type", "image/png")
                     .header("Cache-Control", "max-age=300")
                     .body(png)

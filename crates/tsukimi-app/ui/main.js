@@ -10,6 +10,7 @@
 // 4. Large folders are rendered virtually: only visible rows exist in the DOM.
 
 import "./dom-safe.js";
+import { thumbInto, shellThumb } from "./thumbs.js";
 
 import {
   $, el, invoke, convertFileSrc, parentOf, join, baseName, crumbsOf, isVirtual, VIRTUAL, homeCategory, fmtSize, fmtDate, toast, ask,
@@ -629,13 +630,12 @@ function thumbFor(e) {
   const isImage = e.kind === "file" && IMAGE_EXTS.has(ext);
   const size = mode() === "large" ? 256 : 128;
   const src = e.kind !== "file" || isLink(e) ? null
-    : SHELL_THUMBS ? convertFileSrc(e.path, "thumb") + "?s=" + Math.round(size * devicePixelRatio)
+    : SHELL_THUMBS ? shellThumb(e.path, size)
     : isImage ? convertFileSrc(e.path) : null;
-  if (!src) return el("div", { class: "thumb" }, iconFor(e));
-  const thumb = el("div", { class: "thumb image" + (SHELL_THUMBS && !isImage ? " shell" : "") },
-    el("img", { src, loading: "lazy", decoding: "async", alt: "", draggable: "false" }));
-  thumb.firstChild.onerror = () => { thumb.className = "thumb"; thumb.replaceChildren(iconFor(e)); };
-  return thumb;
+  const holder = el("div", { class: "thumb" });
+  if (!src) { holder.append(iconFor(e)); return holder; }
+  // The icon until the picture is really there (no empty checkered tile).
+  return thumbInto(holder, src, e.modified_unix_ms, () => iconFor(e), () => { holder.className = "thumb image" + (SHELL_THUMBS && !isImage ? " shell" : ""); });
 }
 
 function renderRows() {
@@ -1721,7 +1721,7 @@ function typeAhead(t, ch) {
   setInterval(() => { if (!document.hidden && document.hasFocus()) refreshPlaces(); }, 5000);
   syncSystemSettings();
   initGroups({ state, tab, activate, stillView, openPath: (path) => openEntry(tab(), { kind: "file", path }),
-    thumbSrc: (path, size) => (SHELL_THUMBS ? convertFileSrc(path, "thumb") + "?s=" + Math.round(size * devicePixelRatio) : convertFileSrc(path)), navigate: (p) => navigate(tab(), p), newTab, closeTab, renderAll, baseName, transfer, afterMove: () => requestAnimationFrame(renderList),
+    thumbSrc: (path, size) => (SHELL_THUMBS ? shellThumb(path, size) : convertFileSrc(path)), navigate: (p) => navigate(tab(), p), newTab, closeTab, renderAll, baseName, transfer, afterMove: () => requestAnimationFrame(renderList),
     isFirstWindow: () => soloWindow });
   initSettings({ onChange: () => { applyKeyHints(); renderSidebar(); renderAll(); }, setFoldersFirst, openTrash: () => openTrash({ onChange: refreshAll }), openHistory: () => openHistory({ onChange: refreshAll, navigate: (p) => navigate(tab(), p) }) });
   applyKeyHints();

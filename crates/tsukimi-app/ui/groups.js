@@ -12,6 +12,7 @@ import { uiIcon, iconFor, folderIcon, IMAGE_EXTS, extOf } from "./icons.js";
 import { beginDrag, dropMode, modeLabel, dragOut } from "./dnd.js";
 import { snapRect, snapResize, guides, pushApart, settle, freeSpot, keepInside, overlaps, GAP, MIN_W, MIN_H } from "./board.js";
 import { freshName } from "./inline-name.js";
+import { thumbInto } from "./thumbs.js";
 
 const COLORS = ["#6aa9ff", "#f2b84b", "#5fcf8f", "#f27a9b", "#b48cf2", "#4fd0d0"];
 const COLOR_NAMES = ["青", "黄", "緑", "桃", "紫", "水色"];
@@ -535,10 +536,9 @@ function cardBody(c) {
   const isDir = cardKind(c) === "dir";
   const icon = () => el("div", { class: "card-icon" }, isDir ? folderIcon() : iconFor({ kind: "file", name, path: c.path }));
   if (isDir || !IMAGE_EXTS.has(extOf(name))) return el("div", { class: "card-body" }, icon());
-  const img = el("img", { class: "card-thumb", alt: "", draggable: "false", src: h.thumbSrc(c.path, 256) });
-  // No thumbnail: back to the icon of its type.
-  img.onerror = () => img.replaceWith(icon());
-  return el("div", { class: "card-body" }, img);
+  // The icon until the picture has arrived; redrawing the board keeps it.
+  const body = el("div", { class: "card-body" });
+  return thumbInto(body, h.thumbSrc(c.path, 256), null, icon, (img) => img.classList.add("card-thumb"));
 }
 
 /**
