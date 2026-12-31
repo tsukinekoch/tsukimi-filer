@@ -1,11 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
     <mask id="moon"><rect width="512" height="512" fill="#000"/>
-      <circle cx="232" cy="285" r="137" fill="#fff"/>
-      <circle cx="288" cy="246" r="120" fill="#000"/></mask>
+      <circle cx="240" cy="290" r="140" fill="#fff"/>
+      <circle cx="298" cy="250" r="122" fill="#000"/></mask>
   </defs>
-  <path d="M24 92 Q24 44 72 44 H200 Q220 44 234 60 L266 96 H444 Q492 96 492 144 V200 H24 Z" fill="#3a3f66"/>
-  <rect x="8" y="104" width="496" height="392" rx="44" fill="#181a30" stroke="#4a5080" stroke-width="12" stroke-linejoin="round"/>
-  <rect width="512" height="512" fill="#f5d678" mask="url(#moon)"/>
-  <rect x="126" y="410" width="260" height="42" rx="14" fill="#f5d678"/>
+  <path d="M24 92 Q24 44 72 44 H200 Q220 44 234 60 L266 96 H444 Q492 96 492 144 V200 H24 Z" fill="#e0a92e"/>
+  <rect x="8" y="104" width="496" height="392" rx="44" fill="#f8cf55" stroke="#b9821c" stroke-width="14"/>
+  <rect width="512" height="512" fill="#262a5e" mask="url(#moon)"/>
 </svg>
