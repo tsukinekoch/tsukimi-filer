@@ -20,19 +20,35 @@ pub fn open(dir: &Path) -> Result<(), String> {
 
 #[cfg(windows)]
 fn spawn(dir: &Path) -> io::Result<()> {
-    match Command::new("wt.exe").args(["-d", "."]).current_dir(dir).spawn() {
-        Ok(_) => Ok(()),
-        // Not installed (no wt.exe on PATH, or its app alias is off).
-        Err(e) if e.kind() == io::ErrorKind::NotFound => powershell(dir, &["-NoExit"]).map(|_| ()),
-        Err(e) => Err(e),
+    // Windows PowerShell 5.1 does not start in a folder whose name has
+    // [ or ] (it reads them as a wildcard and falls back to its own
+    // folder), and Terminal's default profile is often that PowerShell.
+    let wildcard = dir.to_string_lossy().contains(['[', ']']);
+    if !wildcard {
+        match Command::new("wt.exe").args(["-d", "."]).current_dir(dir).spawn() {
+            Ok(_) => return Ok(()),
+            // Not installed (no wt.exe on PATH, or its app alias is off).
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            Err(_) => {}
+        }
     }
+    powershell(dir, &["-NoExit"], "").map(|_| ())
 }
 
+/// PowerShell in `dir`. The folder reaches it only through an environment
+/// variable read with -LiteralPath, never as text in its command.
 #[cfg(windows)]
-fn powershell(dir: &Path, args: &[&str]) -> io::Result<std::process::Child> {
+fn powershell(dir: &Path, flags: &[&str], then: &str) -> io::Result<std::process::Child> {
     use std::os::windows::process::CommandExt;
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-    Command::new("powershell.exe").args(args).current_dir(dir).creation_flags(CREATE_NEW_CONSOLE).spawn()
+    let script = format!("Set-Location -LiteralPath $env:TSUKIMI_HERE; Remove-Item Env:TSUKIMI_HERE{then}");
+    Command::new("powershell.exe")
+        .args(flags)
+        .args(["-Command", &script])
+        .env("TSUKIMI_HERE", dir)
+        .current_dir(dir)
+        .creation_flags(CREATE_NEW_CONSOLE)
+        .spawn()
 }
 
 #[cfg(not(windows))]
@@ -53,7 +69,7 @@ mod tests {
         let tmp = dunce::canonicalize(std::env::temp_dir()).unwrap();
         let base = tmp.join("tsukimi-term");
         let _ = std::fs::remove_dir_all(&base);
-        let names = ["a b", "x & mkdir HACKED", "semi; mkdir HACKED", "it's", "$(mkdir HACKED)", "`mkdir HACKED`", "%PATH%", "月見 フォルダ", "[br]"];
+        let names = ["a b", "x & mkdir HACKED", "semi; mkdir HACKED", "it's", "$(mkdir HACKED)", "`mkdir HACKED`", "%PATH%", "月見 フォルダ", "[br]", "a[1]b"];
         for n in names {
             let dir = base.join(n);
             std::fs::create_dir_all(&dir).unwrap();
@@ -72,7 +88,7 @@ mod tests {
         let _ = std::fs::remove_file(&out);
         // The test's own script: where am I. The folder is only the working directory.
         std::env::set_var("TSUKIMI_TERM_OUT", &out);
-        let mut child = powershell(dir, &["-NoProfile", "-NonInteractive", "-Command", "Set-Content -LiteralPath $env:TSUKIMI_TERM_OUT -Value (Get-Location).ProviderPath -Encoding utf8"]).unwrap();
+        let mut child = powershell(dir, &["-NoProfile", "-NonInteractive"], "; Set-Content -LiteralPath $env:TSUKIMI_TERM_OUT -Value (Get-Location).ProviderPath -Encoding utf8").unwrap();
         assert!(child.wait().unwrap().success());
         let got = std::fs::read_to_string(&out).unwrap();
         let got = got.trim_start_matches('\u{feff}').trim();
