@@ -49,7 +49,9 @@ mod tests {
     /// runs nothing.
     #[test]
     fn powershell_starts_in_odd_folders() {
-        let base = std::env::temp_dir().join("tsukimi-term");
+        // The long form of the temp folder (it can come as RUNNER~1).
+        let tmp = dunce::canonicalize(std::env::temp_dir()).unwrap();
+        let base = tmp.join("tsukimi-term");
         let _ = std::fs::remove_dir_all(&base);
         let names = ["a b", "x & echo HACK > hacked.txt", "semi;colon", "it's", "$(echo HACK)", "%PATH%", "月見 フォルダ", "[br]"];
         for n in names {
@@ -62,7 +64,7 @@ mod tests {
         let s = local.to_string_lossy();
         let unc = format!(r"\\localhost\{}${}", &s[..1], &s[2..]);
         check(Path::new(&unc), Path::new(&unc));
-        assert!(!base.join("hacked.txt").exists() && !std::env::temp_dir().join("hacked.txt").exists());
+        assert!(!base.join("hacked.txt").exists() && !tmp.join("hacked.txt").exists());
     }
 
     fn check(dir: &Path, want: &Path) {
