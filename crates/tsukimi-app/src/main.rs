@@ -23,6 +23,7 @@ mod watch;
 mod winplaces;
 mod elevated;
 mod os_drag;
+mod terminal;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -842,6 +843,12 @@ async fn pick_folder(app: tauri::AppHandle, title: String) -> CmdResult<Option<P
     .map_err(|e| e.to_string())?
 }
 
+/// Open a terminal in a folder (Windows Terminal, otherwise PowerShell).
+#[tauri::command]
+fn open_terminal(path: PathBuf) -> CmdResult<()> {
+    terminal::open(&path)
+}
+
 #[tauri::command]
 async fn open_path(app: tauri::AppHandle, path: PathBuf) -> CmdResult<()> {
     use tauri_plugin_opener::OpenerExt;
@@ -983,6 +990,7 @@ fn main() {
             mkdir,
             undo_last,
             open_path,
+            open_terminal,
             pick_image,
             plan_transfer,
             start_transfer,

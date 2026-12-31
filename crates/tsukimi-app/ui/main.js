@@ -1045,11 +1045,27 @@ function itemMenu(ev, e) {
     items.length === 1 ? { label: "サイドバーに追加", sub: () => pinItems(e.path, e.kind === "dir" ? "dir" : "file") } : null,
     isImage ? { label: "背景画像にする", action: () => setBackgroundImage(e.path) } : null,
     { label: "パスをコピー", action: () => navigator.clipboard.writeText(items.map((x) => x.path).join("\r\n")).then(() => toast("パスをコピーした")) },
+    items.length === 1 && e.kind === "dir" ? { label: "ターミナルを開く", key: K("terminal"), action: () => openTerminal(e.path) } : null,
     items.length === 1 && e.kind === "dir" ? { label: "このフォルダの履歴…", action: () => openHistory({ onChange: refreshAll, navigate: (p) => navigate(tab(), p), folder: e.path }) } : null,
     IS_WINDOWS ? "-" : null,
     IS_WINDOWS ? { label: "Windows のメニュー", key: "Shift+右クリック", action: () => shellMenu(items.map((x) => x.path)) } : null,
     IS_WINDOWS ? { label: "プロパティ", key: K("properties"), action: () => shellMenu(items.map((x) => x.path), { verb: "properties" }) } : null,
   ].filter(Boolean));
+}
+
+/** Where a terminal opens: the one selected folder, else the folder shown. */
+function terminalDir(t) {
+  const sel = targets(t);
+  if (sel.length === 1 && sel[0].kind === "dir") return sel[0].path;
+  return isFolderHere(t.path) ? t.path : null;
+}
+
+// Not a folder a shell can stand in: the start page, network lists, a server's list of shares.
+const isFolderHere = (p) => !isVirtual(p) && !/^\\\\[^\\]+\\?$/.test(p);
+
+function openTerminal(dir) {
+  if (!dir) return toast("ここではターミナルを開けない");
+  invoke("open_terminal", { path: dir }).catch((e) => toast(String(e)));
 }
 
 function backgroundMenu(ev) {
@@ -1078,6 +1094,7 @@ function backgroundMenu(ev) {
     { label: `　大きさを戻す（今 ${Math.round(zoomOf() * 100)}%）`, key: K("zoomReset"), action: () => setZoom(1) },
     { label: "並べ替え・グループ分け", sub: () => sortItems() },
     "-",
+    isFolderHere(t.path) ? { label: "ターミナルを開く", key: K("terminal"), action: () => openTerminal(t.path) } : null,
     { label: "このフォルダをサイドバーに追加", sub: () => pinItems(t.path) },
     { label: "新しいウィンドウ", key: K("newWindow"), action: () => newWindow(t.path) },
     { label: "履歴…", action: () => openHistory({ onChange: refreshAll, navigate: (p) => navigate(tab(), p) }) },
@@ -1618,6 +1635,7 @@ function commandActions(t) {
     newFile: () => newFile(),
     selectAll: () => { t.selected = new Set(t.view.map((e) => e.path)); scheduleRows(); },
     properties: () => (IS_WINDOWS ? shellMenu(targetsOrHere(), { verb: "properties" }) : null),
+    terminal: () => openTerminal(terminalDir(t)),
     undo: () => undo(),
     redo: () => redo(),
     details: () => setMode("details"),

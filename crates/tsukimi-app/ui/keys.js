@@ -27,6 +27,7 @@ export const COMMANDS = [
   { id: "newFolder", group: "ファイル", label: "新しいフォルダ", keys: ["Ctrl+Shift+N"] },
   { id: "newFile", group: "ファイル", label: "新しいファイル", keys: ["Ctrl+Alt+N"] },
   { id: "selectAll", group: "ファイル", label: "すべて選択", keys: ["Ctrl+A"] },
+  { id: "terminal", group: "ファイル", label: "ターミナルを開く", keys: ["Ctrl+Alt+T"] },
   { id: "properties", group: "ファイル", label: "プロパティ", keys: ["Alt+Enter"] },
   { id: "undo", group: "ファイル", label: "元に戻す", keys: ["Ctrl+Z"] },
   { id: "redo", group: "ファイル", label: "やり直す", keys: ["Ctrl+Y", "Ctrl+Shift+Z"] },
