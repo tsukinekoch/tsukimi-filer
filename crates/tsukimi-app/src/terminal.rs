@@ -53,7 +53,7 @@ mod tests {
         let tmp = dunce::canonicalize(std::env::temp_dir()).unwrap();
         let base = tmp.join("tsukimi-term");
         let _ = std::fs::remove_dir_all(&base);
-        let names = ["a b", "x & echo HACK > hacked.txt", "semi;colon", "it's", "$(echo HACK)", "%PATH%", "月見 フォルダ", "[br]"];
+        let names = ["a b", "x & mkdir HACKED", "semi; mkdir HACKED", "it's", "$(mkdir HACKED)", "`mkdir HACKED`", "%PATH%", "月見 フォルダ", "[br]"];
         for n in names {
             let dir = base.join(n);
             std::fs::create_dir_all(&dir).unwrap();
@@ -64,7 +64,7 @@ mod tests {
         let s = local.to_string_lossy();
         let unc = format!(r"\\localhost\{}${}", &s[..1], &s[2..]);
         check(Path::new(&unc), Path::new(&unc));
-        assert!(!base.join("hacked.txt").exists() && !tmp.join("hacked.txt").exists());
+        assert!(!base.join("HACKED").exists() && !tmp.join("HACKED").exists() && !std::env::current_dir().unwrap().join("HACKED").exists());
     }
 
     fn check(dir: &Path, want: &Path) {
