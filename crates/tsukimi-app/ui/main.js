@@ -58,7 +58,8 @@ const tab = () => {
   return state.tabs[0];
 };
 // Each tab (and so each board panel) keeps its own look: view mode, zoom,
-// sort and grouping. A change also becomes the default for new tabs.
+// sort and grouping. A change of mode, zoom or columns also becomes the
+// default for new tabs; sort and grouping are remembered per folder instead.
 // `lookTab` lets the still pictures of board panels draw with their tab's look.
 let lookTab = null;
 function lookOf(t) {
@@ -78,11 +79,33 @@ function setLook(t, patch, save = true) {
   if (patch.cols) t.look.cols = { ...(old.cols ?? {}), ...patch.cols };
   if (patch.mode) settings.view.mode = patch.mode;
   if (patch.zoom) settings.view.zoom = { ...settings.view.zoom, ...patch.zoom };
-  if (patch.sort) settings.sort = patch.sort;
-  if (patch.group) settings.view.group = patch.group;
   if (patch.cols) settings.view.cols = { ...settings.view.cols, ...patch.cols };
   if (save) saveSettings();
 }
+// Sort and grouping per folder: a folder opens the way it was last sorted,
+// in any tab. Folders never sorted use settings.sort / settings.view.group.
+const FOLDER_LOOKS_MAX = 500;
+const folderKey = (p) => (IS_WINDOWS ? p.toLowerCase() : p).replace(/(.)[\\/]+$/, "$1");
+function folderLook(p) {
+  const r = p && settings.folderLooks?.[folderKey(p)];
+  return r ? { sort: { ...r.sort }, group: r.group } : null;
+}
+/** The tab takes the sort and grouping remembered for its folder. */
+function applyFolderLook(t) {
+  const r = folderLook(t.path);
+  t.look = { ...(t.look ?? {}), sort: r?.sort ?? { ...settings.sort }, group: r?.group ?? settings.view.group ?? "none" };
+  t.sorted = !!r;
+}
+function rememberFolderLook(t) {
+  if (t.search || !t.path) return;
+  const l = lookOf(t);
+  const all = { ...(settings.folderLooks ?? {}) };
+  all[folderKey(t.path)] = { sort: { ...l.sort }, group: l.group, at: Date.now() };
+  const keys = Object.keys(all);
+  if (keys.length > FOLDER_LOOKS_MAX) keys.sort((a, b) => all[a].at - all[b].at).slice(0, keys.length - FOLDER_LOOKS_MAX).forEach((k) => delete all[k]);
+  settings.folderLooks = all;
+}
+
 const mode = () => lookOf(lookTab ?? tab()).mode;
 const zoomOf = (m = mode()) => clampZoom(m, lookOf(lookTab ?? tab()).zoom?.[m] ?? 1);
 const spacingOf = (m = mode()) => settings.view.spacing?.[m === "details" ? "details" : "boxes"];
@@ -95,8 +118,9 @@ function newTab(path, activate = true) {
     status: "loading", error: null, seq: 0, selected: new Set(), cursor: 0, anchor: 0, scrollTop: 0,
     group: null, locked: false,
     // Starts with the last look used; changes to it stay with this tab.
-    look: { mode: settings.view.mode, zoom: { ...(settings.view.zoom ?? {}) }, sort: { ...settings.sort }, group: settings.view.group ?? "none", cols: { ...settings.view.cols } },
+    look: { mode: settings.view.mode, zoom: { ...(settings.view.zoom ?? {}) }, cols: { ...settings.view.cols } },
   };
+  applyFolderLook(t);
   state.tabs.push(t);
   if (activate) state.active = t.id;
   load(t);
@@ -133,7 +157,9 @@ function cycleTab(dir) {
 function navigate(t, path, { push = true } = {}) {
   if (!path) return;
   if (push && t.path !== path) { t.back.push(t.path); t.fwd = []; }
+  const moved = t.path !== path;
   t.path = path;
+  if (moved) applyFolderLook(t);
   t.filter = ""; t.search = null;
   t.selected.clear(); t.cursor = 0; t.anchor = 0; t.scrollTop = 0;
   load(t);
@@ -1410,7 +1436,9 @@ function setFoldersFirst(on) {
 }
 
 function setGroup(key) {
-  setLook(tab(), { group: key });
+  setLook(tab(), { group: key }, false);
+  rememberFolderLook(tab());
+  saveSettings();
   rebuildView(tab());
   renderAll();
 }
@@ -1418,7 +1446,8 @@ function setGroup(key) {
 /** Give every open tab the look of the current one. */
 function lookToAll() {
   const l = lookOf(tab());
-  for (const t of state.tabs) { t.look = { mode: l.mode, zoom: { ...l.zoom }, sort: { ...l.sort }, group: l.group, cols: { ...l.cols } }; rebuildView(t); }
+  for (const t of state.tabs) { t.look = { mode: l.mode, zoom: { ...l.zoom }, sort: { ...l.sort }, group: l.group, cols: { ...l.cols } }; rememberFolderLook(t); rebuildView(t); }
+  saveSettings();
   renderAll();
   toast("すべてのタブを同じ見た目にした");
 }
@@ -1451,10 +1480,21 @@ $("header").addEventListener("contextmenu", (ev) => {
   ]);
 });
 
+/** Folders not sorted yet open this way. */
+function setDefaultSort(t) {
+  const l = lookOf(t);
+  settings.sort = { ...l.sort };
+  settings.view.group = l.group;
+  saveSettings();
+  toast("この並びを標準にした");
+}
+
 function setSort(key, desc) {
   const t = tab();
-  setLook(t, { sort: { key, desc } });
+  setLook(t, { sort: { key, desc } }, false);
   t.sorted = true;
+  rememberFolderLook(t);
+  saveSettings();
   rebuildView(t);
   renderAll();
 }
@@ -1485,7 +1525,8 @@ function sortItems() {
     "-",
     { label: (ff ? "✓ " : "　") + "フォルダを先に並べる", action: () => setFoldersFirst(!ff) },
     { label: "グループ化", mark: g !== "none" ? "dot" : null, sub: GROUPS.map(([gk, label]) => ({ label, mark: g === gk ? "dot" : null, action: () => setGroup(gk) })) },
-    state.tabs.length > 1 ? "-" : null,
+    "-",
+    { label: "　この並びを標準にする", action: () => setDefaultSort(t) },
     state.tabs.length > 1 ? { label: "　すべてのタブをこの見た目に", action: lookToAll } : null,
   ].filter(Boolean);
 }
@@ -1517,6 +1558,21 @@ $("header").addEventListener("pointerdown", (ev) => {
 });
 
 $("new-tab").onclick = () => newTab(VIRTUAL.home);
+// Mouse side buttons: back / forward in the tab under the pointer (on the
+// board, the window under it), wherever the pointer is. The WebView's own
+// back is held off, and nothing happens while typing, dragging or in a dialog.
+const isSideButton = (ev) => ev.button === 3 || ev.button === 4;
+for (const type of ["pointerdown", "mousedown", "pointerup", "auxclick", "click"]) {
+  window.addEventListener(type, (ev) => { if (isSideButton(ev)) { ev.preventDefault(); ev.stopPropagation(); } }, true);
+}
+window.addEventListener("mouseup", (ev) => {
+  if (!isSideButton(ev)) return;
+  ev.preventDefault(); ev.stopPropagation();
+  if (document.body.classList.contains("dragging") || !$("menu").hidden || document.querySelector("dialog[open]") || document.activeElement?.matches("input, textarea, [contenteditable]")) return;
+  const key = ev.target.closest?.(".panel")?.dataset.key;
+  if (key?.startsWith("t") && Number(key.slice(1)) !== tab()?.id) activate(Number(key.slice(1)));
+  $(ev.button === 3 ? "back" : "forward").onclick();
+}, true);
 $("back").onclick = () => { const t = tab(); if (t.back.length) { t.fwd.push(t.path); navigate(t, t.back.pop(), { push: false }); } };
 $("forward").onclick = () => { const t = tab(); if (t.fwd.length) { t.back.push(t.path); navigate(t, t.fwd.pop(), { push: false }); } };
 $("up").onclick = () => navigate(tab(), parentOf(tab().path));
